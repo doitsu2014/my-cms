@@ -193,6 +193,20 @@ Every key is read by `apps/api/domain_backup/src/domain/config.rs`. Keys marked 
 | `BACKUP_RETENTION_DAYS` | default `30` (fixed) | Audit and job retention. |
 | `BACKUP_ESCALATION_OWNER` | default `project_owner` (fixed) | Escalation owner shown in status. |
 
+### U2 capture configuration (not wired or enabled)
+
+The U2 real-capture configuration parser is a fail-closed library boundary only; it is not composed into the running gateway or worker. `BACKUP_REAL_DATA_ENABLED` remains false/unset, no real-data capture path is available, and these keys do not authorize live data access. Any eventual integration remains restricted to synthetic disposable-stack verification until all required evidence and explicit security/privacy acceptance exist. The parser requires an already-existing private package directory; it does not create one.
+
+| Key | Default or required value | Notes |
+| --- | --- | --- |
+| `BACKUP_REAL_DATA_ENABLED` | default: unset (disabled) | Must be exactly `true` to request the U2 capability; separate readiness and policy controls are still required. |
+| `BACKUP_PACKAGE_ROOT` | required when requested | Existing absolute private directory, mode 0700 on Unix; distinct from U1 fixture staging. |
+| `BACKUP_MAX_CAPTURE_BYTES` | required when requested | Finite positive cap, to be set only from synthetic benchmark evidence. |
+| `BACKUP_MAX_STORAGE_OBJECTS` | required when requested | Finite positive cap, to be set only from synthetic benchmark evidence. |
+| `BACKUP_JOB_DEADLINE_SECS` | required when requested | Finite positive whole seconds; no U1 fallback. |
+| `BACKUP_STORAGE_DOWNLOAD_CONCURRENCY` | required when requested | Finite positive concurrency bound. |
+| `BACKUP_QUIESCENCE_BUDGET_SECS` | required when requested; strictly less than 30 | Positive whole seconds; invalid/missing value disables the parser state. This setting does not prove an all-writer pause or meet the accepted end-to-end outage ceiling. |
+
 The operator CLI `my-cms-api backup` is a separate, fail-closed surface with its own keys, `BACKUP_S3_ENDPOINT` and `BACKUP_LOCAL_ROOT`. They are unrelated to the keys above.
 
 Backup tables use their own migration table, `seaql_migrations_backup`; the backup migrations run on every `migrate up` and gateway start, whether or not backup is enabled. `my-cms-api migrate down` and `migrate status` cover the posts migrator only; `migrate --list` prints the posts, SEO and backup identities in that order.

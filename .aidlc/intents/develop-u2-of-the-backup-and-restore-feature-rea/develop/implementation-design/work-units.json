@@ -1,0 +1,10 @@
+{
+  "units": [
+    { "id": "WU-01", "title": "Capture safety foundation and quiescence", "criteria": ["AC-001", "AC-002", "AC-005", "AC-006"], "dependsOn": [], "tests": ["TS-001", "TS-002", "TS-003"] },
+    { "id": "WU-02", "title": "PostgreSQL application and GoTrue Auth export", "criteria": ["AC-002", "AC-003", "AC-005", "AC-006"], "dependsOn": ["WU-01"], "tests": ["TS-004", "TS-005", "TS-006", "TS-007"] },
+    { "id": "WU-03", "title": "Supabase Storage object and metadata exporter", "criteria": ["AC-002", "AC-003", "AC-005", "AC-006"], "dependsOn": ["WU-01"], "tests": ["TS-008", "TS-009", "TS-010", "TS-011"] },
+    { "id": "WU-04", "title": "Versioned ZIP manifest and atomic local package store", "criteria": ["AC-002", "AC-003", "AC-005", "AC-007"], "dependsOn": ["WU-01", "WU-02", "WU-03"], "tests": ["TS-012", "TS-013", "TS-014", "TS-015"] },
+    { "id": "WU-05", "title": "Full-job orchestration API UI and authorized retrieval", "criteria": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006", "AC-007"], "dependsOn": ["WU-02", "WU-03", "WU-04"], "tests": ["TS-016", "TS-017", "TS-018"] },
+    { "id": "WU-06", "title": "Retention reconciliation and release-candidate evidence", "criteria": ["AC-002", "AC-003", "AC-004", "AC-005", "AC-006", "AC-007"], "dependsOn": ["WU-05"], "tests": ["TS-019", "TS-020", "TS-021", "TS-022", "TS-023"] }
+  ]
+}

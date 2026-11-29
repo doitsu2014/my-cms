@@ -1,0 +1,97 @@
+
+> admin_side@1.0.0 build /Users/doitsu2014/workspaces/doitsu-technology/my-cms/apps/web
+> rsbuild build
+
+Rsbuild v1.5.12
+
+info    build started...
+Browserslist: browsers data (caniuse-lite) is 10 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+/*! 🌼 daisyUI 5.5.14 */
+Found 1 warning while optimizing generated CSS:
+
+[2m│ }[22m
+[2m│ @layer base {[22m
+[2m│[22m   @property --radialprogress {
+[2m┆[22m            [33m[2m^--[22m Unknown at rule: @property[39m
+[2m┆[22m
+[2m│     syntax: "<percentage>";[22m
+[2m│     inherits: true;[22m
+
+ready   built in 0.85 s
+
+File (web)                              Size        Gzip   
+dist/static/js/async/8266.996eed95.js   0.18 kB     0.16 kB
+dist/static/js/async/4877.4030f8cb.js   0.18 kB     0.16 kB
+dist/static/js/async/8631.b927ec30.js   0.18 kB     0.16 kB
+dist/static/js/async/3311.fefd13ba.js   0.18 kB     0.16 kB
+dist/static/js/async/996.2e77802a.js    0.18 kB     0.16 kB
+dist/static/js/async/2304.7ef5c53f.js   0.18 kB     0.16 kB
+dist/static/js/async/6380.2451f562.js   0.18 kB     0.16 kB
+dist/static/js/async/9860.09ba70ed.js   0.18 kB     0.16 kB
+dist/static/js/async/6579.e2efcc46.js   0.18 kB     0.16 kB
+dist/static/js/async/6845.0ad5ad9c.js   0.18 kB     0.16 kB
+dist/static/js/async/4718.fb33d161.js   0.18 kB     0.17 kB
+dist/static/js/async/341.560bcd32.js    0.18 kB     0.16 kB
+dist/static/js/async/6545.621f9531.js   0.18 kB     0.17 kB
+dist/static/js/async/8716.5f75f426.js   0.18 kB     0.17 kB
+dist/static/js/async/1781.806ce7c2.js   0.19 kB     0.17 kB
+dist/static/js/async/7759.8c149596.js   0.31 kB     0.23 kB
+dist/static/js/async/7047.769fd7b5.js   0.46 kB     0.32 kB
+dist/static/js/async/2708.4475278f.js   0.47 kB     0.33 kB
+dist/static/js/async/9970.71080fcf.js   0.47 kB     0.33 kB
+dist/static/js/async/5599.1f7f5e3a.js   0.53 kB     0.37 kB
+dist/index.html                         0.58 kB     0.31 kB
+dist/static/js/async/1814.dd2a50ca.js   0.62 kB     0.41 kB
+dist/static/js/async/1263.a8158e9f.js   0.99 kB     0.56 kB
+dist/static/js/async/456.d64b31f3.js    1.6 kB      0.75 kB
+dist/static/js/async/4072.286d568a.js   1.8 kB      0.88 kB
+dist/static/js/async/9884.89907412.js   2.0 kB      0.93 kB
+dist/static/js/async/7542.cbd838ad.js   2.0 kB      0.88 kB
+dist/static/js/async/2931.9155ff50.js   4.4 kB      1.9 kB
+dist/static/js/async/4540.abcde85c.js   5.1 kB      2.1 kB
+dist/static/js/async/5021.59791467.js   6.3 kB      2.6 kB
+dist/static/js/async/2621.a1058a6e.js   8.5 kB      3.7 kB
+dist/static/js/async/7969.3dfd60c1.js   10.1 kB     3.5 kB
+dist/static/js/async/8846.ad29d658.js   11.0 kB     3.6 kB
+dist/static/js/async/9426.9cad1266.js   11.0 kB     4.1 kB
+dist/static/js/async/4630.3cb8cf77.js   11.0 kB     4.1 kB
+dist/static/js/async/6963.b9da0056.js   11.7 kB     4.0 kB
+dist/static/js/async/2425.5b7954d5.js   16.1 kB     4.5 kB
+dist/static/js/async/9673.c62cd15a.js   17.4 kB     6.4 kB
+dist/static/js/async/5208.81de5687.js   20.3 kB     7.2 kB
+dist/static/js/async/5446.de855035.js   22.8 kB     8.1 kB
+dist/static/js/async/1659.06f2efa0.js   23.7 kB     8.1 kB
+dist/static/js/async/6307.4132b66f.js   25.3 kB     8.7 kB
+dist/static/js/async/6559.16874bb3.js   25.5 kB     6.6 kB
+dist/static/js/async/6231.eee3f3db.js   28.6 kB     9.2 kB
+dist/static/js/async/3123.2617c750.js   29.7 kB     8.7 kB
+dist/static/js/async/2328.423a4311.js   31.0 kB     10.8 kB
+dist/static/js/async/431.606f190d.js    31.5 kB     10.0 kB
+dist/static/js/async/5094.1f702291.js   33.8 kB     9.7 kB
+dist/static/js/lib-router.6756d70c.js   35.7 kB     12.8 kB
+dist/static/js/async/4199.970af25f.js   35.8 kB     13.0 kB
+dist/static/js/async/3710.85512432.js   39.7 kB     13.1 kB
+dist/static/js/async/1182.fe17bde2.js   40.8 kB     13.3 kB
+dist/static/js/async/1532.39a24858.js   41.1 kB     15.0 kB
+dist/static/js/async/9661.a93e900a.js   42.9 kB     11.6 kB
+dist/static/js/async/1812.f252ae31.js   48.9 kB     16.0 kB
+dist/static/js/async/8271.032a89cc.js   51.7 kB     16.7 kB
+dist/static/js/async/7122.6a9350ef.js   63.6 kB     20.6 kB
+dist/static/js/async/4450.d7b43343.js   66.6 kB     19.0 kB
+dist/static/js/async/3266.4bd1e954.js   80.8 kB     21.6 kB
+dist/static/js/async/9682.cb8de6b5.js   112.8 kB    37.2 kB
+dist/static/js/async/55.1f21035a.js     118.3 kB    31.1 kB
+dist/static/js/async/7356.56e024ed.js   148.6 kB    41.1 kB
+dist/static/js/lib-react.4a5a88a7.js    182.9 kB    57.9 kB
+dist/static/js/index.0dee729c.js        218.4 kB    47.6 kB
+dist/static/js/async/6926.79c9f907.js   264.0 kB    76.8 kB
+dist/static/css/index.64d0a450.css      291.2 kB    31.9 kB
+dist/static/js/async/9876.b98f9eaa.js   430.4 kB    134.8 kB
+dist/static/js/async/1977.5800a36d.js   665.8 kB    143.9 kB
+dist/static/js/async/6294.72461e93.js   722.0 kB    177.0 kB
+dist/static/js/2220.1b20cb55.js         2794.8 kB   850.5 kB
+
+                               Total:   6896.0 kB   1939.0 kB
+

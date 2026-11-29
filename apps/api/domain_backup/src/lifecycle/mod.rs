@@ -4,6 +4,7 @@
 
 pub mod cleaner;
 pub mod fixture_capture;
+pub mod quiescence;
 pub mod reconciler;
 pub mod runtime;
 pub mod sweeper;

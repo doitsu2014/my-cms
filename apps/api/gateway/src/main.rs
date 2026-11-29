@@ -1873,8 +1873,8 @@ mod tests {
     fn readme_env_section_lists_every_backup_key_with_default_or_required_value() {
         let keys = backup_keys_in_config_source();
         assert!(
-            keys.len() >= 18,
-            "expected CFG keys in config source, got {keys:?}"
+            keys.len() >= 18 && keys.iter().any(|key| key == "BACKUP_REAL_DATA_ENABLED"),
+            "expected U1 plus U2 parser keys in config source, got {keys:?}"
         );
         for key in &keys {
             let row =

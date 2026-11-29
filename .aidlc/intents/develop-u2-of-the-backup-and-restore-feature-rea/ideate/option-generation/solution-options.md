@@ -1,0 +1,82 @@
+# U2 solution options — GoTrue/Auth export
+
+**Status:** Draft, evidence-based component options for Ideate `option-generation`; not an approved solution direction. This research addresses Q-15 (GoTrue v2.179.0 user/identity export) only. U2 still requires complete PostgreSQL application-data and Storage components and the selected all-writer quiescence policy; this document does not establish their feasibility, authorize live capture, or authorize implementation.
+
+**Scope constraints carried forward:** self-hosted Supabase, initially the compose-pinned GoTrue v2.179.0; user and identity records only; exclude password hashes, MFA secrets/factors, active sessions and tokens; disclose that credential continuity is not preserved and password reset/MFA re-enrollment will be needed. U2 does not execute restore. A future restore intent must consume a versioned package contract.
+
+## Findings from the pinned GoTrue source
+
+The exact `v2.179.0` source has an authenticated Admin API route `GET /admin/users` (at the service's `/auth/v1` prefix, normally `GET /auth/v1/admin/users`). It is a paginated user-list endpoint, not a separate export operation. `adminUsers` processes one page per request and responds with `{"users":[...],"aud":"..."}`, plus `Link` and `X-Total-Count` headers. Query parameters are `page` and `per_page`; `per_page` defaults to 50. The implementation parses a supplied `per_page` as an unsigned number without an apparent maximum in `internal/api/pagination.go`. Its user query is audience-filtered and defaults to `created_at` descending. There is no loop that exports all pages and no snapshot token.
+
+`models.User` defines JSON-visible fields including `id`, `aud`, `role`, `email`, `phone`, confirmation/invitation and sign-in timestamps, `new_email`, `new_phone`, `app_metadata`, `user_metadata`, `identities`, `created_at`, `updated_at`, `banned_until`, `deleted_at`, and `is_anonymous`. `encrypted_password`, confirmation/recovery/change/reauthentication tokens, `is_sso_user`, and `instance_id` are explicitly `json:"-"`. Importantly, the list query calls `FindUsersInAudience` without `Eager()`, while the single-user loader uses `tx.Eager()`. Thus, although the User JSON type has an `identities` field, the bulk list does not establish that identities are populated. `GET /admin/users/{user_id}` uses the eager-loaded single-user object and returns its identities (and factors unless filtered by the exporter). The Admin API has a per-user factors route; factors must be omitted regardless of what is visible in JSON.
+
+`models.Identity` exposes `identity_id` (the database identity UUID), `id` (provider ID), `user_id`, `identity_data`, `provider`, `last_sign_in_at`, `created_at`, `updated_at`, and `email`. `identity_data` is provider-controlled metadata, so it needs an explicit field policy and review for token-like/provider-specific values. The API `Factor` model hides `secret` and WebAuthn credential data with `json:"-"`, but exposes factor metadata; omitting only the secret is insufficient for this requirement—the factor records themselves are excluded.
+
+No Admin API handler for a full user-plus-identity archive, all-page atomic export, or snapshot guarantee was found in the pinned router/handler. The bulk list endpoint is usable for enumerating users; a complete API-only identity capture would additionally need per-user reads or a separately verified identity-list mechanism.
+
+## Option A — Paginated Admin API user list plus per-user identity reads
+
+**Approach:** Use the supported GoTrue Admin API on the self-hosted service. Page through `GET /auth/v1/admin/users?page=…&per_page=…` and retrieve each user through `GET /auth/v1/admin/users/{id}` to get eagerly loaded identities. Apply a strict export allowlist before the data enters the package. Never pass password hashes or factor/session data through the exporter; do not rely on response JSON shape alone.
+
+**Available permitted record fields:** User identifiers (`id`, `aud`, `role`), current email/phone and their confirmed state/timestamps, selected account timestamps/status fields, `app_metadata` / `user_metadata` where their values pass the data policy, and identity records with identity/provider IDs, parent user ID, provider, reviewed `identity_data`, email and timestamps. The bulk page's user JSON type also declares `identities`, but the pinned query does not eager-load associations; verify response behavior in a disposable instance before treating it as populated.
+
+**Must exclude:** `encrypted_password`; all confirmation, recovery, email/phone-change and reauthentication tokens; every `mfa_factors`/factor record (including TOTP secrets, phone/WebAuthn factor state and WebAuthn credentials); sessions, refresh tokens and session-linked `mfa_amr_claims`; any other active token/session material. Filter/allowlist arbitrary identity and metadata JSON, rather than treating it as inherently safe.
+
+**Atomicity/order:** Serial page traversal (each request returns one page); there is no API-level all-pages transaction, snapshot ID, or atomicity promise. Concurrent changes can affect offset-page membership. To meet the recorded write-quiescence requirement, every relevant writer must be verifiably paused for the entire enumeration and identity retrieval. The API itself offers no evidence that quiescence is in place.
+
+**Feasibility:** Candidate for a local self-hosted instance when service-role Admin API access and all required page/per-user reads are available. It is the least schema-coupled route and GoTrue's own JSON tags avoid password hashes and internal tokens. But it is not a one-call complete user-and-identity export; per-user identity retrieval is serial in a simple bounded implementation and has O(users) API calls. It remains infeasible as a complete Auth component if a complete identity export cannot be verified within the accepted workload bounds or if the requirement is specifically for one supported bulk export covering both users and identities.
+
+**Future restore compatibility:** Useful user/identity data can be represented, but the Admin API is not a lossless import counterpart. Its create-user request supports identity-relevant basics such as email/phone, user metadata and a custom UUID, but the examined API does not offer a generic import of arbitrary existing OAuth identity rows and provider IDs. A future restore may need approved GoTrue flows or a separately designed, version-pinned database adapter. Password hashes are deliberately absent, so users will not retain password login; password recovery/reset and MFA re-enrollment are required. Do not claim restore has been tested in U2.
+
+**Trade-off:** Strongest documented public-API boundary and natural omission of password/token internals; weakest on bulk identities, completeness proof, request count and cross-page snapshot consistency.
+
+## Option B — Direct SQL allowlist export in one read-only snapshot
+
+**Approach:** For the pinned self-hosted deployment only, use an explicitly authorized read-only database connection and export rows from `auth.users` and `auth.identities` with explicit `SELECT` projections / `COPY (SELECT …)`, not `SELECT *`. Keep user and identity reads in a single read-only `REPEATABLE READ` transaction (or another reviewed consistent snapshot mechanism). The export query and field allowlist are versioned against GoTrue v2.179.0; validate schema and grants before enabling. Capture remains subject to the separately chosen and verified write quiescence across all relevant services.
+
+**Candidate user fields:** `id`, `aud`, `role`, `email`, `phone`, `email_confirmed_at`, `phone_confirmed_at`, `invited_at`, `created_at`, `updated_at`, `last_sign_in_at` if approved, `banned_until`, `deleted_at`, `is_anonymous`, `raw_app_meta_data`, and `raw_user_meta_data` (metadata only after a JSON-content policy). Only include change-state fields such as `email_change`/`phone_change` if their recovery semantics are explicitly decided; do not include associated tokens. Do not export platform `instance_id` by default.
+
+**Candidate identity fields:** `id`, `provider_id`, `user_id`, `provider`, reviewed `identity_data`, `email`, `last_sign_in_at`, `created_at`, and `updated_at`. Preserve provider-specific identity information only after confirming it contains no provider credential/token material and the future restore contract needs it.
+
+**Must exclude:** `auth.users.encrypted_password`; confirmation/recovery/email-change/phone-change/reauthentication token values and any one-time-token rows; all `auth.mfa_factors` and any MFA challenge/credential data; `auth.sessions`, `auth.refresh_tokens`, `auth.mfa_amr_claims`, and any other session/token state. Do not export other Auth tables just because they share the schema. The allowlist must be reviewed against the exact deployed migration set before use.
+
+**Atomicity/order:** A single database transaction/snapshot can make the selected `auth.users` and `auth.identities` reads mutually consistent at one PostgreSQL snapshot; the SQL result is streamed serially by a single cursor/connection unless deliberately parallelized with a shared snapshot. This does not coordinate with application PostgreSQL capture or Storage; all-service quiescence remains an independent requirement. The query/snapshot behavior must be exercised on a disposable local v2.179.0 instance, not assumed from source alone.
+
+**Feasibility:** Likeliest technically complete Auth path on a self-hosted stack if a dedicated read-only role can read only the two required tables/columns and local compose connectivity/permissions are confirmed. Database access is already part of the self-hosted topology, but the existing gateway role's permission to read Auth tables has not been proven. Avoid broad service-role/superuser access if a constrained role is possible. Direct SQL is GoTrue schema-coupled and must fail closed on version/schema mismatch. No live DB export or permission probe was performed in this research.
+
+**Future restore compatibility:** Strongest fidelity for preserving user UUIDs and identity/provider associations in a future consumer format, while still discarding excluded credentials. This does not establish a supported GoTrue restore operation: inserting internal Auth rows directly can violate version-specific constraints, triggers, metadata rules or service expectations. The future restore intent must validate the manifest, compatibility matrix, ordered user/identity recreation, and a disposable restore drill; U2 must only define the export contract. Users will need password reset and MFA re-enrollment, and existing sessions remain invalid.
+
+**Trade-off:** Best control over field-level minimization and snapshot consistency; higher privilege/schema coupling and restore risk than the Admin API.
+
+## Option C — `pg_dump` of the Auth schema/tables
+
+**Approach:** Use PostgreSQL `pg_dump` with an `auth` schema or table allowlist, optionally excluding whole MFA/session tables. A plain `pg_dump -n auth` is not acceptable for this U2 data-minimization policy.
+
+**Fields available:** A schema/table dump could capture `auth.users`, `auth.identities`, MFA/session/token tables and other Auth objects present in the deployed schema. It is a broad physical/logical representation, not an application-level list of approved user/identity fields.
+
+**Must exclude:** The same password hash, tokens, MFA factors/secrets/credentials, sessions/refresh tokens and AMR claims as Options A/B. `pg_dump` can include/exclude schemas, tables and table data, but has no built-in column exclusion or row-WHERE filter. Even `-t auth.users -t auth.identities` still dumps every column in those tables, including `encrypted_password` and token columns on `users`; a schema-only dump would not capture real records. Excluding entire MFA/session tables does not solve sensitive columns in the required tables.
+
+**Atomicity/order:** A single `pg_dump` database run uses PostgreSQL snapshot semantics for consistency within the selected database; directory format supports parallel workers. It is not a cross-service snapshot with Storage. This snapshot benefit does not make an over-inclusive dump compliant.
+
+**Feasibility:** Self-hosted database access is technically plausible, and `pg_dump` is a standard tool, but raw `pg_dump` of Auth records is **infeasible under the explicit exclusions** because it cannot omit individual secret-bearing columns. The inspected API Dockerfile did not establish that `pg_dump` is installed in the application image; a separate pinned helper/toolchain would also be required if this path were revisited. Do not run this option on real Auth data as an attempted workaround.
+
+**Future restore compatibility:** Raw dump may appear convenient to restore, but replays internal Auth schema/data wholesale, can overwrite excluded credentials/session state, can conflict with GoTrue migration/version ownership and can be unsafe across versions. It is not compatible with the required field exclusions; do not recommend it. A filtered application-level query is Option B, not a safe `pg_dump` mode.
+
+**Trade-off:** Strong database snapshot and straightforward broad capture, but fails the required minimization and credential-exclusion contract. Reject.
+
+## Provisional recommendation and evidence boundary
+
+For the Auth component, carry **Option B (direct allowlisted SQL snapshot of users and identities)** as the leading technical candidate, with **Option A (Admin API pagination plus per-user identity reads)** as the lower-schema-coupling alternative to test on a disposable local GoTrue v2.179.0 instance. Reject raw `pg_dump` for Auth data under the current exclusions. The Admin API does have paginated bulk user listing, so bulk user enumeration exists; it does not provide a dedicated all-user/all-identity export or snapshot guarantee, and the list query does not eager-load identities. If later verification shows no supported way to enumerate every permitted identity through an Admin API method, an API-only approach is infeasible as a complete Auth export; do not silently omit identities.
+
+This is a component-level recommendation, not approval of the U2 solution direction. Before any implementation or real-data handling, verify v2.179.0 behavior/permissions on a disposable instance, define metadata/identity JSON filtering, prove quiescence, and agree the future-consumer manifest. Future restore execution is not authorized in U2. The package must explicitly state: **password hashes are not backed up, credential continuity is not preserved, users will need password recovery/reset and MFA re-enrollment, and active sessions are not preserved**.
+
+## Sources
+
+**Observed pinned implementation:**
+
+- [GoTrue v2.179.0 Admin route and handlers](https://github.com/supabase/auth/blob/v2.179.0/internal/api/api.go), [admin.go](https://github.com/supabase/auth/blob/v2.179.0/internal/api/admin.go), and [pagination.go](https://github.com/supabase/auth/blob/v2.179.0/internal/api/pagination.go).
+- [GoTrue v2.179.0 User model](https://github.com/supabase/auth/blob/v2.179.0/internal/models/user.go), [Identity model](https://github.com/supabase/auth/blob/v2.179.0/internal/models/identity.go), [MFA Factor model](https://github.com/supabase/auth/blob/v2.179.0/internal/models/factor.go), [Session model](https://github.com/supabase/auth/blob/v2.179.0/internal/models/sessions.go), and [MFA schema migration](https://github.com/supabase/auth/blob/v2.179.0/migrations/20221003041349_add_mfa_schema.up.sql).
+- [Supabase Admin list-users reference](https://supabase.com/docs/reference/javascript/auth-admin-listusers) and [Auth identity guide](https://supabase.com/docs/guides/auth/identities). These document a paginated list API and identity semantics; the tagged GoTrue source above is the version-specific evidence.
+- [PostgreSQL 15 pg_dump reference](https://www.postgresql.org/docs/15/app-pgdump.html). Schema/table filters operate on objects; they do not provide per-column filtering.
+
+**Repository observations (not live service checks):** `deployments/docker-swarm/supabase/docker-compose.yaml` pins GoTrue v2.179.0; `apps/api/gateway/src/backup_cli.rs` uses a database connection; and the U2 evidence log reports no real database/export attempt. No real user data, credentials or package bytes were accessed.

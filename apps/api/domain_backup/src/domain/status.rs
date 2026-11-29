@@ -32,6 +32,9 @@ impl BackupJobStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JobKind {
     BackupDbSlice,
+    /// Reserved U2 operation. It must remain disabled until all mandatory capture,
+    /// quiescence, package, and security controls are composed and verified.
+    BackupFull,
 }
 
 /// A status was refused for a U1 job.
@@ -45,6 +48,7 @@ fn guard(kind: JobKind, status: BackupJobStatus) -> Result<BackupJobStatus, Stat
             JobKind::BackupDbSlice,
             BackupJobStatus::Succeeded | BackupJobStatus::RecoveryRequired,
         ) => Err(StatusRefused(status)),
+        (JobKind::BackupFull, _) => Err(StatusRefused(status)),
         _ => Ok(status),
     }
 }
@@ -122,6 +126,18 @@ mod tests {
                     );
                 }
             }
+        }
+        for s in BackupJobStatus::ALL {
+            assert_eq!(
+                checked_status_for_write(JobKind::BackupFull, s),
+                Err(StatusRefused(s)),
+                "U2 status {s:?} is unreachable until capture is composed"
+            );
+            assert_eq!(
+                project_status(JobKind::BackupFull, s),
+                Err(StatusRefused(s)),
+                "U2 status {s:?} cannot be projected before verified capture"
+            );
         }
     }
 

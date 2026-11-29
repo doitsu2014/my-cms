@@ -50,8 +50,13 @@
 
 - **Observed** (`apps/api/Cargo.toml`, `apps/api/gateway/Cargo.toml`): Rust Cargo workspace; gateway has inline unit tests in `backup_cli.rs`.
 - **Observed** (`apps/web/package.json`): admin tests use Vitest; exact whole-suite command is `pnpm test` from `apps/web`.
-- **Attempted:** `cargo test -p gateway` from the project root; could not run because `cargo` is not recognized in this environment. No duration or baseline test result available. Frontend tests were not run because they are not needed to establish this map and no feature implementation has begun.
-- **Gap:** Rust toolchain availability and current suite baseline remain unverified.
+- **Corrected 2026-11-29** (supersedes the earlier "cargo is not recognized" note, which is stale). Tooling observed on this host: `cargo 1.100.0 (3acc79c0c 2026-11-05)`, `rustc 1.100.0 (0ef1bc386 2026-11-09)`, `node v24.14.1`, `pnpm 10.33.0`, `Docker version 29.9.3` with `docker info` reporting server 29.9.3 on `linux/aarch64`. The dtech-aidlc `docker` prerequisite (`docker info`) is therefore satisfied here, so the Docker-backed testcontainers suites can run.
+- **U1 baseline (Observed, 2026-11-28 final sweep; not a U2 test run).** Source: `.aidlc/intents/use-dtech-aidlc-to-develop-the-backup-and-restor/develop/build-and-verify/WU-15/green-verification-report.md`, on the integrated tree through WU-14 commit `8ceb568` plus WU-15, macOS Darwin 25.6.0, Docker `postgres:15-alpine` testcontainers, debug builds:
+  - `cargo test --workspace --no-fail-fast` (from `apps/api`): 440 passed, 0 failed, 219 ignored — `WU-15/evidence/regression-wu15-rust-normal.log`.
+  - `cargo test --workspace --no-fail-fast -- --ignored --test-threads=4` (from `apps/api`): 219 passed, 0 failed on the first run — `WU-15/evidence/regression-wu15-rust-ignored.log`.
+  - `pnpm test` (from `apps/web`): 33 files, 183 passed, 0 failed — `WU-15/evidence/regression-wu15-web.log`.
+- **Recorded test-harness limitations** (U1 knowledge record and the WU-15 report): the Docker-backed suite needs `--test-threads=4` on a laptop, and at full parallelism (~220 testcontainers) one random test intermittently fails at container start (`PortNotExposed`, "postgres never became ready"); two earlier ignored-run logs in the same `evidence/` directory show that flake.
+- **Gap:** No test suite was run while correcting this section, so the numbers above are the U1 baseline carried forward, not a current or U2 result. CI (`.github/workflows/ci-my-cms.yml`) does not pass `--ignored` and runs no web tests, lint or build, so the Docker-backed backup suite and the admin suite are not covered in CI (RK-09); no green-CI claim is made. Pre-existing in `apps/web`: `pnpm lint` fails at ESLint config load and `pnpm exec tsc --noEmit` reports 23 errors in untouched files.
 
 ## 8. Build and run
 

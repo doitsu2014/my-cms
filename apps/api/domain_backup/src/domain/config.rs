@@ -153,6 +153,148 @@ impl BackupConfigState {
     }
 }
 
+/// Why the U2 real-capture capability was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RealCaptureDisabledReason {
+    NotEnabled,
+    InvalidConfig,
+}
+
+impl RealCaptureDisabledReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::NotEnabled => "REAL_CAPTURE_DISABLED",
+            Self::InvalidConfig => "BACKUP_NOT_READY",
+        }
+    }
+}
+
+/// Result of validating the explicit U2 switch and finite bounds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RealCaptureConfigState {
+    Disabled { reason: RealCaptureDisabledReason },
+    Enabled(RealCaptureConfig),
+}
+
+/// Validated U2-only capture limits. Does not establish source or quiescence readiness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RealCaptureConfig {
+    package_root: PathBuf,
+    max_capture_bytes: u64,
+    max_storage_objects: u64,
+    job_deadline_secs: u64,
+    storage_download_concurrency: u32,
+    quiescence_budget_secs: u32,
+}
+
+impl RealCaptureConfig {
+    pub fn package_root(&self) -> &Path {
+        &self.package_root
+    }
+    pub fn max_capture_bytes(&self) -> u64 {
+        self.max_capture_bytes
+    }
+    pub fn max_storage_objects(&self) -> u64 {
+        self.max_storage_objects
+    }
+    pub fn job_deadline_secs(&self) -> u64 {
+        self.job_deadline_secs
+    }
+    pub fn storage_download_concurrency(&self) -> u32 {
+        self.storage_download_concurrency
+    }
+    pub fn quiescence_budget_secs(&self) -> u32 {
+        self.quiescence_budget_secs
+    }
+}
+
+impl RealCaptureConfigState {
+    pub fn disabled_reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Disabled { reason } => Some(reason.as_str()),
+            Self::Enabled(_) => None,
+        }
+    }
+}
+
+impl RealCaptureConfig {
+    /// Load only explicit U2 configuration. The switch is false unless exactly `true`;
+    /// invalid or missing finite controls fail closed. Configuration alone never enables
+    /// capture: runtime readiness and explicit policy approval are separate controls.
+    pub fn load<F>(lookup: F) -> RealCaptureConfigState
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let disabled = |reason| RealCaptureConfigState::Disabled { reason };
+        if lookup("BACKUP_REAL_DATA_ENABLED").as_deref() != Some("true") {
+            return disabled(RealCaptureDisabledReason::NotEnabled);
+        }
+
+        let Some(package_root) = lookup("BACKUP_PACKAGE_ROOT")
+            .filter(|value| !value.is_empty() && value.trim() == value)
+            .map(PathBuf::from)
+        else {
+            return disabled(RealCaptureDisabledReason::InvalidConfig);
+        };
+        if validate_storage_root(&package_root, &[]).is_err() {
+            return disabled(RealCaptureDisabledReason::InvalidConfig);
+        }
+        let Ok(root_metadata) = std::fs::metadata(&package_root) else {
+            return disabled(RealCaptureDisabledReason::InvalidConfig);
+        };
+        if !root_metadata.is_dir() {
+            return disabled(RealCaptureDisabledReason::InvalidConfig);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if root_metadata.permissions().mode() & 0o777 != 0o700 {
+                return disabled(RealCaptureDisabledReason::InvalidConfig);
+            }
+        }
+
+        let Some(max_capture_bytes) = lookup("BACKUP_MAX_CAPTURE_BYTES")
+            .and_then(|v| parse_canonical::<u64>(&v))
+            .filter(|n| *n > 0)
+        else {
+            return disabled(RealCaptureDisabledReason::InvalidConfig);
+        };
+        let Some(max_storage_objects) = lookup("BACKUP_MAX_STORAGE_OBJECTS")
+            .and_then(|v| parse_canonical::<u64>(&v))
+            .filter(|n| *n > 0)
+        else {
+            return disabled(RealCaptureDisabledReason::InvalidConfig);
+        };
+        let Some(job_deadline_secs) = lookup("BACKUP_JOB_DEADLINE_SECS")
+            .and_then(|v| parse_canonical::<u64>(&v))
+            .filter(|n| *n > 0)
+        else {
+            return disabled(RealCaptureDisabledReason::InvalidConfig);
+        };
+        let Some(storage_download_concurrency) = lookup("BACKUP_STORAGE_DOWNLOAD_CONCURRENCY")
+            .and_then(|v| parse_canonical::<u32>(&v))
+            .filter(|n| *n > 0)
+        else {
+            return disabled(RealCaptureDisabledReason::InvalidConfig);
+        };
+        let Some(quiescence_budget_secs) = lookup("BACKUP_QUIESCENCE_BUDGET_SECS")
+            .and_then(|v| parse_canonical::<u32>(&v))
+            .filter(|n| *n > 0 && *n < 30)
+        else {
+            return disabled(RealCaptureDisabledReason::InvalidConfig);
+        };
+
+        RealCaptureConfigState::Enabled(RealCaptureConfig {
+            package_root,
+            max_capture_bytes,
+            max_storage_objects,
+            job_deadline_secs,
+            storage_download_concurrency,
+            quiescence_budget_secs,
+        })
+    }
+}
+
 /// Parse a canonical unsigned decimal: ASCII digits only, no sign, padding or leading zero.
 fn parse_canonical<T: std::str::FromStr>(value: &str) -> Option<T> {
     let canonical = !value.is_empty()
@@ -1232,6 +1374,150 @@ mod tests {
         assert_enabled(
             &with("BACKUP_ALLOWED_ORIGINS", "http://a-b.ex-ample:8080"),
             "inner hyphen control",
+        );
+    }
+}
+
+#[cfg(test)]
+mod real_capture_config_tests_wu01 {
+    use super::{RealCaptureConfig, RealCaptureConfigState, RealCaptureDisabledReason};
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn root() -> PathBuf {
+        static NEXT_ROOT: AtomicUsize = AtomicUsize::new(0);
+        let root = crate::test_temp_dir().join(format!(
+            "makara-real-backup-config-{}-{}",
+            std::process::id(),
+            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        root
+    }
+
+    fn config() -> HashMap<String, String> {
+        HashMap::from([
+            ("BACKUP_REAL_DATA_ENABLED".into(), "true".into()),
+            (
+                "BACKUP_PACKAGE_ROOT".into(),
+                root().to_string_lossy().into_owned(),
+            ),
+            ("BACKUP_MAX_CAPTURE_BYTES".into(), "1048576".into()),
+            ("BACKUP_MAX_STORAGE_OBJECTS".into(), "100".into()),
+            ("BACKUP_JOB_DEADLINE_SECS".into(), "600".into()),
+            ("BACKUP_STORAGE_DOWNLOAD_CONCURRENCY".into(), "4".into()),
+            ("BACKUP_QUIESCENCE_BUDGET_SECS".into(), "29".into()),
+        ])
+    }
+
+    fn load(values: &HashMap<String, String>) -> RealCaptureConfigState {
+        RealCaptureConfig::load(|key| values.get(key).cloned())
+    }
+
+    #[test]
+    fn ts001_real_capture_is_disabled_unless_explicitly_enabled() {
+        assert_eq!(
+            RealCaptureConfig::load(|_| None).disabled_reason(),
+            Some("REAL_CAPTURE_DISABLED")
+        );
+        for value in ["false", "TRUE", "1", "yes", " true", "true "] {
+            assert_eq!(
+                RealCaptureConfig::load(|key| {
+                    (key == "BACKUP_REAL_DATA_ENABLED").then(|| value.to_owned())
+                })
+                .disabled_reason(),
+                Some("REAL_CAPTURE_DISABLED"),
+                "value {value:?} must not enable the capability"
+            );
+        }
+        assert!(matches!(
+            load(&config()),
+            RealCaptureConfigState::Enabled(_)
+        ));
+    }
+
+    #[test]
+    fn ts001_missing_or_invalid_finite_settings_fail_closed() {
+        let baseline = config();
+        for key in [
+            "BACKUP_PACKAGE_ROOT",
+            "BACKUP_MAX_CAPTURE_BYTES",
+            "BACKUP_MAX_STORAGE_OBJECTS",
+            "BACKUP_JOB_DEADLINE_SECS",
+            "BACKUP_STORAGE_DOWNLOAD_CONCURRENCY",
+            "BACKUP_QUIESCENCE_BUDGET_SECS",
+        ] {
+            let mut values = baseline.clone();
+            values.remove(key);
+            assert_eq!(
+                load(&values).disabled_reason(),
+                Some("BACKUP_NOT_READY"),
+                "missing {key}"
+            );
+        }
+        for (key, value) in [
+            ("BACKUP_MAX_CAPTURE_BYTES", "0"),
+            ("BACKUP_MAX_STORAGE_OBJECTS", "-1"),
+            ("BACKUP_JOB_DEADLINE_SECS", "01"),
+            ("BACKUP_STORAGE_DOWNLOAD_CONCURRENCY", "4294967296"),
+            ("BACKUP_QUIESCENCE_BUDGET_SECS", "30"),
+            ("BACKUP_QUIESCENCE_BUDGET_SECS", "0"),
+        ] {
+            let mut values = baseline.clone();
+            values.insert(key.into(), value.into());
+            assert_eq!(
+                load(&values).disabled_reason(),
+                Some("BACKUP_NOT_READY"),
+                "invalid {key}={value}"
+            );
+        }
+    }
+
+    #[test]
+    fn ts001_unavailable_or_non_private_package_root_fails_closed() {
+        let mut values = config();
+        let missing_root = root().join("missing");
+        values.insert(
+            "BACKUP_PACKAGE_ROOT".into(),
+            missing_root.to_string_lossy().into_owned(),
+        );
+        assert_eq!(load(&values).disabled_reason(), Some("BACKUP_NOT_READY"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let unsafe_root = root();
+            std::fs::set_permissions(&unsafe_root, std::fs::Permissions::from_mode(0o755)).unwrap();
+            values.insert(
+                "BACKUP_PACKAGE_ROOT".into(),
+                unsafe_root.to_string_lossy().into_owned(),
+            );
+            assert_eq!(load(&values).disabled_reason(), Some("BACKUP_NOT_READY"));
+            std::fs::remove_dir_all(unsafe_root).unwrap();
+        }
+    }
+
+    #[test]
+    fn validated_config_exposes_only_bounded_settings() {
+        let state = load(&config());
+        let RealCaptureConfigState::Enabled(config) = state else {
+            panic!("valid config should pass structural validation")
+        };
+        assert_eq!(config.max_capture_bytes(), 1_048_576);
+        assert_eq!(config.max_storage_objects(), 100);
+        assert_eq!(config.job_deadline_secs(), 600);
+        assert_eq!(config.storage_download_concurrency(), 4);
+        assert_eq!(config.quiescence_budget_secs(), 29);
+        assert!(config.package_root().is_absolute());
+        assert_eq!(
+            RealCaptureDisabledReason::InvalidConfig.as_str(),
+            "BACKUP_NOT_READY"
         );
     }
 }
