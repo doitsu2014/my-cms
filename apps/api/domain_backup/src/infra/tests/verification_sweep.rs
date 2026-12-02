@@ -192,7 +192,7 @@ async fn ts40_concurrency_and_temporary_bytes_stay_bounded_under_load() {
                         accepted.fetch_add(1, Ordering::SeqCst);
                     }
                     StatusCode::CONFLICT => {
-                        assert_eq!(json["reason_code"], "CONCURRENCY_LIMIT", "{json}");
+                        assert_eq!(json["reason_code"], "INSTANCE_BUSY", "{json}");
                         limited.fetch_add(1, Ordering::SeqCst);
                     }
                     other => panic!("unexpected create status {other}: {json}"),
@@ -261,12 +261,12 @@ async fn ts40_concurrency_and_temporary_bytes_stay_bounded_under_load() {
     assert!(max_disk_bytes.load(Ordering::SeqCst) as i64 <= TOTAL_MAX);
 }
 
-/// TS-41 API part (also TS-09, TS-11, TS-58 API labels through the composed routes): the
-/// administrator creates a job, the worker runs it to `incomplete`, and a direct download
-/// request answers 403 `DOWNLOAD_DENIED` with no file. Every response is labelled synthetic.
+/// TS-41 API part through the composed routes: the administrator creates a job, the worker runs
+/// it (the instance has no reachable database, so it ends `failed` with `ADAPTER_ERROR`), and a
+/// direct download of that job answers 403 `DOWNLOAD_DENIED` with no file.
 #[tokio::test]
 #[ignore = "requires Docker for PostgreSQL testcontainer"]
-async fn ts41_admin_creates_job_ends_incomplete_and_download_is_denied() {
+async fn ts41_admin_creates_job_ends_failed_and_download_is_denied() {
     let temp = TempDir::new("ts41-e2e");
     let (service, app, _db) = started_service(&temp.root()).await;
 
@@ -278,7 +278,7 @@ async fn ts41_admin_creates_job_ends_incomplete_and_download_is_denied() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(backup_status["synthetic_only"], true, "{backup_status}");
+    assert_eq!(backup_status["state"], "ready", "{backup_status}");
 
     let (status, instances) = body(
         app.clone()
@@ -288,7 +288,7 @@ async fn ts41_admin_creates_job_ends_incomplete_and_download_is_denied() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(instances["synthetic"], true, "{instances}");
+    assert_eq!(instances["instances"][0]["id"], "local-1", "{instances}");
 
     let (status, created) = body(
         app.clone()
@@ -298,7 +298,7 @@ async fn ts41_admin_creates_job_ends_incomplete_and_download_is_denied() {
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
-    assert_eq!(created["job"]["synthetic"], true);
+    assert_eq!(created["job"]["operation"], "backup");
     let id = created["job"]["id"].as_str().unwrap().to_owned();
 
     assert_eq!(service.worker_step().await, 1);
@@ -310,8 +310,8 @@ async fn ts41_admin_creates_job_ends_incomplete_and_download_is_denied() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(job["job"]["status"], "incomplete", "{job}");
-    assert_eq!(job["job"]["synthetic"], true);
+    assert_eq!(job["job"]["status"], "failed", "{job}");
+    assert_eq!(job["job"]["reason_code"], "ADAPTER_ERROR");
     assert_eq!(job["job"]["download_eligible"], false);
     assert_ne!(job["job"]["status"], "succeeded");
 
@@ -339,9 +339,9 @@ async fn ts41_admin_creates_job_ends_incomplete_and_download_is_denied() {
     );
 }
 
-// ---- TS-58: open items stay open; synthetic-only labels present ----
+// ---- TS-58: open items stay open ----
 
-const OPEN_ITEMS: [&str; 6] = ["Q-04", "Q-06", "Q-07", "Q-10", "Q-11", "Q-12"];
+const OPEN_ITEMS: [&str; 3] = ["Q-06", "Q-07", "Q-12"];
 
 fn workspace_file(relative: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -351,10 +351,51 @@ fn workspace_file(relative: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
-/// The feature doc must list every still-open owner question as open, plus audit retention
-/// and the non-owner technical guards, and say that U1 is synthetic-only.
+/// AC30: the Postman collection runs straight from the repo against a live API. A request that
+/// needs a file on disk (an upload of a hand-saved ZIP) cannot, so none is allowed, and the
+/// preflight and restore requests use the package the collection's own backup created.
 #[test]
-fn ts58_feature_doc_lists_open_items_as_open_and_synthetic_only() {
+fn ac30_postman_collection_needs_no_local_file() {
+    fn requests<'a>(items: &'a Value, out: &mut Vec<&'a Value>) {
+        for item in items.as_array().into_iter().flatten() {
+            if item.get("item").is_some() {
+                requests(&item["item"], out);
+            } else {
+                out.push(item);
+            }
+        }
+    }
+    let text = workspace_file("docs/postman_collection/my-cms-backup.postman_collection.json");
+    for banned in ["backup-package.zip", "uploaded_package_id"] {
+        assert!(
+            !text.contains(banned),
+            "the collection must not mention {banned}"
+        );
+    }
+    let collection: Value = serde_json::from_str(&text).expect("collection is JSON");
+    let mut all = Vec::new();
+    requests(&collection["item"], &mut all);
+    assert!(all.iter().all(|r| r["request"]["body"]["mode"] != "file"));
+    let mut checked = 0;
+    for r in &all {
+        let url = r["request"]["url"]["raw"].as_str().unwrap_or_default();
+        let raw = r["request"]["body"]["raw"].as_str().unwrap_or_default();
+        let by_package = url.ends_with("/backup/preflight") || url.ends_with("/backup/restore");
+        if by_package && raw.contains("package_id") {
+            assert!(raw.contains("{{package_id}}"), "{}: {raw}", r["name"]);
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 4,
+        "preflight, restore and the two refusals: {checked}"
+    );
+}
+
+/// The feature doc must list every still-open owner question as open, plus audit retention.
+/// (Q-04, Q-10 and Q-11 were decided by U2: restore, consistency and encryption.)
+#[test]
+fn ts58_feature_doc_lists_open_items_as_open() {
     let doc = workspace_file("docs/features/backup-restore.md");
     let lower = doc.to_lowercase();
     for id in OPEN_ITEMS {
@@ -366,14 +407,6 @@ fn ts58_feature_doc_lists_open_items_as_open_and_synthetic_only() {
     assert!(
         lower.contains("audit retention") || lower.contains("retention của audit"),
         "audit retention must be listed as open"
-    );
-    assert!(
-        lower.contains("non-owner") && doc.contains("16 KiB"),
-        "non-owner technical guards (16 KiB body cap, list size, fixture size, probe interval) must be listed"
-    );
-    assert!(
-        lower.contains("synthetic-only"),
-        "synthetic-only label must be stated"
     );
     assert!(
         doc.contains("BACKUP_ENABLED") && doc.contains("README"),

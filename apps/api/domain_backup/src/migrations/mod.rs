@@ -5,6 +5,7 @@ use sea_orm_migration::prelude::*;
 
 pub mod m20261122_000001_backup_core;
 pub mod m20261122_000002_backup_terminal_guards;
+pub mod m20261202_000003_backup_restore;
 
 #[cfg(test)]
 mod tests;
@@ -12,6 +13,7 @@ mod tests;
 pub const BACKUP_MIGRATION_IDS: &[&str] = &[
     "m20261122_000001_backup_core",
     "m20261122_000002_backup_terminal_guards",
+    "m20261202_000003_backup_restore",
 ];
 
 #[derive(Debug)]
@@ -27,6 +29,7 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m20261122_000001_backup_core::Migration),
             Box::new(m20261122_000002_backup_terminal_guards::Migration),
+            Box::new(m20261202_000003_backup_restore::Migration),
         ]
     }
 }

@@ -5,7 +5,7 @@ import type { BackupInstance } from '@/domains/backup';
 
 const instance: BackupInstance = {
   id: 'inst-1',
-  label: 'Local synthetic instance',
+  label: 'Local development instance',
   environment: 'development',
   operations: ['create'],
   capabilities: { create: true, upload: false, preflight: false, restore: false, download: false },
@@ -15,20 +15,20 @@ describe('InstanceSelector', () => {
   // TS-46
   it('ts46_renders_the_instance_label_and_environment_label', () => {
     render(<InstanceSelector instances={[instance]} state="ready" selectedId={null} onSelect={vi.fn()} />);
-    expect(screen.getByRole('radio', { name: /Local synthetic instance/ })).toBeInTheDocument();
-    expect(screen.getByText('Local synthetic instance')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Local development instance/ })).toBeInTheDocument();
+    expect(screen.getByText('Local development instance')).toBeInTheDocument();
     expect(screen.getByText('development')).toBeInTheDocument();
   });
 
   it('ts46_marks_the_selected_instance_and_reports_selection', () => {
     const onSelect = vi.fn();
     const view = render(<InstanceSelector instances={[instance]} state="ready" selectedId={null} onSelect={onSelect} />);
-    const option = screen.getByRole('radio', { name: /Local synthetic instance/ });
+    const option = screen.getByRole('radio', { name: /Local development instance/ });
     expect(option).not.toBeChecked();
     fireEvent.click(option);
     expect(onSelect).toHaveBeenCalledWith('inst-1');
     view.rerender(<InstanceSelector instances={[instance]} state="ready" selectedId="inst-1" onSelect={onSelect} />);
-    expect(screen.getByRole('radio', { name: /Local synthetic instance/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /Local development instance/ })).toBeChecked();
   });
 
   // TS-38
@@ -58,5 +58,22 @@ describe('InstanceSelector', () => {
     const { container } = render(<InstanceSelector instances={[hostile]} state="ready" selectedId={null} onSelect={vi.fn()} />);
     expect(container.querySelector('img')).toBeNull();
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
+  });
+
+  it('disables an instance and shows the reason when disabledReason returns one', () => {
+    render(
+      <InstanceSelector
+        instances={[instance]}
+        state="ready"
+        selectedId={null}
+        onSelect={vi.fn()}
+        name="other"
+        legend="Restore target"
+        disabledReason={() => 'Restore is disabled for production.'}
+      />,
+    );
+    expect(screen.getByRole('radio', { name: /Local development instance/ })).toBeDisabled();
+    expect(screen.getByText('Restore is disabled for production.')).toBeInTheDocument();
+    expect(screen.getByText('Restore target')).toBeInTheDocument();
   });
 });

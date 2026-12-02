@@ -59,7 +59,7 @@ impl CreateJobError {
             CreateJobError::IdempotencyKeyInvalid => "IDEMPOTENCY_KEY_INVALID",
             CreateJobError::InstanceNotAllowed => "INSTANCE_NOT_ALLOWED",
             CreateJobError::IdempotencyKeyReused => "IDEMPOTENCY_KEY_REUSED",
-            CreateJobError::ConcurrencyLimit => "CONCURRENCY_LIMIT",
+            CreateJobError::ConcurrencyLimit => "INSTANCE_BUSY",
             CreateJobError::AuditUnavailable => "AUDIT_UNAVAILABLE",
             CreateJobError::StoreUnavailable => "STORE_UNAVAILABLE",
         }

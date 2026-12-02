@@ -8,7 +8,7 @@ import InstanceSelector from './components/instance-selector';
 import JobCreatePanel from './components/job-create-panel';
 import JobDetail from './components/job-detail';
 import JobList from './components/job-list';
-import SyntheticPreviewPanel from './components/synthetic-preview-panel';
+import RestorePanel from './components/restore-panel';
 import { useBackupJobs } from './hooks/use-backup-jobs';
 import { useBackupStatus } from './hooks/use-backup-status';
 
@@ -57,6 +57,15 @@ export default function AdminBackupPage() {
     [refreshJobs, refreshStatus],
   );
 
+  const handleRestoreStarted = useCallback(
+    (job: BackupJob) => {
+      setSelectedJobId(job.id);
+      refreshJobs();
+      refreshStatus();
+    },
+    [refreshJobs, refreshStatus],
+  );
+
   const selectedJob = backupJobs.jobs.find((job) => job.id === selectedJobId) ?? null;
 
   return (
@@ -64,7 +73,7 @@ export default function AdminBackupPage() {
       <Breadcrumbs items={[{ label: 'Admin', href: '/admin', icon: <Home className="w-4 h-4" /> }, { label: 'Backup' }]} />
       <div>
         <h1 className="text-2xl font-bold">Backup</h1>
-        <p className="text-base-content/60 text-sm mt-1">Create a synthetic backup job for an eligible instance.</p>
+        <p className="text-base-content/60 text-sm mt-1">Create a backup or restore from a backup package.</p>
       </div>
       <BackupStatusBanner status={backupStatus.status} phase={backupStatus.phase} />
       <div className="card bg-base-200">
@@ -76,7 +85,9 @@ export default function AdminBackupPage() {
             onSelect={setSelectedId}
             onRetry={() => void load()}
           />
-          <JobCreatePanel token={token} instanceId={submitInstanceId} onCreated={handleCreated} />
+          {backupStatus.status?.state !== 'disabled' && (
+            <JobCreatePanel token={token} instanceId={submitInstanceId} onCreated={handleCreated} />
+          )}
           {created && (
             <div role="status" className="alert alert-success">
               <span>Backup job created. Reference: {created.id}</span>
@@ -96,12 +107,16 @@ export default function AdminBackupPage() {
             onSelect={setSelectedJobId}
             onRefresh={refreshJobs}
           />
-          {selectedJob && <JobDetail job={selectedJob} />}
+          {selectedJob && <JobDetail job={selectedJob} token={token} />}
         </div>
       </div>
       <div className="card bg-base-200">
         <div className="card-body">
-          <SyntheticPreviewPanel token={token} />
+          <RestorePanel
+            token={token}
+            instances={instances}
+            onStarted={handleRestoreStarted}
+          />
         </div>
       </div>
     </div>

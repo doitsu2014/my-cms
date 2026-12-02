@@ -1,22 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  BACKUP_FIXTURE_IDS,
   BackupApiError,
-  backupPreflightPreviewSchema,
-  backupRestoreConfirmationSchema,
-  previewBackupPreflight,
-  previewBackupRestoreConfirmation,
   backupInstancesResponseSchema,
   backupJobListResponseSchema,
   backupJobSchema,
   backupJobStatusSchema,
   backupStatusSchema,
   createBackupJob,
+  downloadBackupPackage,
   getBackupJob,
   getBackupStatus,
   isTerminalBackupJobStatus,
   listBackupInstances,
   listBackupJobs,
+  runBackupPreflight,
+  startBackupRestore,
+  uploadBackupPackage,
 } from './backup';
 
 vi.mock('@/config/runtime-config', () => ({
@@ -32,7 +31,11 @@ const queuedJob = {
   operation: 'backup_db_slice',
   status: 'queued',
   reason_code: null,
-  synthetic: true,
+  step: null,
+  package_id: null,
+  warnings: 0,
+  recovery_point_id: null,
+  synthetic: false,
   download_eligible: false,
   components: [],
   progress: null,
@@ -47,7 +50,7 @@ const incompleteJob = {
   status: 'incomplete',
   reason_code: 'REQUIRED_COMPONENTS_UNAVAILABLE',
   components: [
-    { name: 'database', state: 'synthetic_captured', reason_code: 'DB_SYNTHETIC_ONLY' },
+    { name: 'database', state: 'captured', reason_code: null },
     { name: 'auth', state: 'unavailable', reason_code: 'AUTH_NOT_CAPTURED' },
     { name: 'storage', state: 'unavailable', reason_code: 'STORAGE_NOT_CAPTURED' },
   ],
@@ -61,7 +64,6 @@ const readyStatus = {
   disabled_reason: null,
   db_healthy: true,
   admissions_open: true,
-  synthetic_only: true,
   reconciliation: { last_completed_at: '2026-11-22T10:15:00Z', last_result: 'ok' },
   cleanup: { pending: 0, exhausted: 0, orphan_discovered: 0, ownership_incidents: 0 },
   escalation: { owner: 'project_owner', visible: false },
@@ -142,9 +144,29 @@ describe('TS-52 client: job schema', () => {
     expect(parsed.download_eligible).toBe(false);
   });
 
-  it('fails closed when a job claims to be downloadable or not synthetic', () => {
+  it('allows download_eligible only on a succeeded backup job', () => {
+    const backupDone = { ...queuedJob, operation: 'backup', status: 'succeeded', download_eligible: true };
+    expect(backupJobSchema.parse(backupDone).download_eligible).toBe(true);
     expect(backupJobSchema.safeParse({ ...queuedJob, download_eligible: true }).success).toBe(false);
-    expect(backupJobSchema.safeParse({ ...queuedJob, synthetic: false }).success).toBe(false);
+    expect(backupJobSchema.safeParse({ ...backupDone, operation: 'restore' }).success).toBe(false);
+    expect(backupJobSchema.safeParse({ ...backupDone, status: 'failed' }).success).toBe(false);
+  });
+
+  it('parses the restore fields and the extended component vocabulary', () => {
+    const restoreJob = {
+      ...queuedJob,
+      operation: 'restore',
+      status: 'recovery-required',
+      step: 'db_apply',
+      package_id: 'pkg-1',
+      warnings: 2,
+      recovery_point_id: 'rp-1',
+      components: [{ name: 'recovery_point', state: 'flagged', reason_code: null, package_id: 'pkg-1', count: 3 }],
+    };
+    const parsed = backupJobSchema.parse(restoreJob);
+    expect(parsed).toMatchObject({ step: 'db_apply', package_id: 'pkg-1', warnings: 2, recovery_point_id: 'rp-1' });
+    expect(backupJobSchema.safeParse({ ...restoreJob, operation: 'wipe' }).success).toBe(false);
+    expect(backupJobSchema.safeParse({ ...queuedJob, warnings: undefined }).success).toBe(false);
   });
 
   it('rejects missing or mistyped required fields', () => {
@@ -161,15 +183,13 @@ describe('TS-52 client: job schema', () => {
     expect(backupJobListResponseSchema.parse({ jobs: [queuedJob, incompleteJob], next_cursor: null }).jobs).toHaveLength(2);
     expect(backupJobListResponseSchema.safeParse({ jobs: [queuedJob] }).success).toBe(false);
     const instances = {
-      synthetic: true,
       instances: [{
-        id: 'local-1', label: 'Local development instance', environment: 'local', operations: ['backup_db_slice'],
+        id: 'local-1', label: 'Local development instance', environment: 'local', operations: ['backup', 'restore'],
         capabilities: { create: true, upload: false, preflight: false, restore: false, download: false },
       }],
     };
     expect(backupInstancesResponseSchema.parse(instances)).toEqual(instances);
-    expect(backupInstancesResponseSchema.parse({ synthetic: true, instances: [] }).instances).toEqual([]);
-    expect(backupInstancesResponseSchema.safeParse({ ...instances, synthetic: false }).success).toBe(false);
+    expect(backupInstancesResponseSchema.parse({ instances: [] }).instances).toEqual([]);
   });
 });
 
@@ -178,7 +198,7 @@ describe('TS-52 client: status object', () => {
     expect(backupStatusSchema.parse(readyStatus)).toEqual(readyStatus);
   });
 
-  it.each(['NOT_CONFIGURED', 'NON_LOOPBACK_BIND', 'INVALID_CONFIG'])('accepts disabled_reason %s', (reason) => {
+  it.each(['NOT_CONFIGURED', 'INVALID_CONFIG'])('accepts disabled_reason %s', (reason) => {
     const parsed = backupStatusSchema.parse(disabledStatus(reason));
     expect(parsed.state).toBe('disabled');
     expect(parsed.disabled_reason).toBe(reason);
@@ -188,6 +208,7 @@ describe('TS-52 client: status object', () => {
 
   it('rejects a disabled_reason outside the closed set and a missing one', () => {
     expect(backupStatusSchema.safeParse(disabledStatus('SOMETHING_NEW')).success).toBe(false);
+    expect(backupStatusSchema.safeParse(disabledStatus('NON_LOOPBACK_BIND')).success).toBe(false);
     const withoutReason: Record<string, unknown> = { ...disabledStatus(null) };
     delete withoutReason.disabled_reason;
     expect(backupStatusSchema.safeParse(withoutReason).success).toBe(false);
@@ -200,15 +221,14 @@ describe('TS-52 client: status object', () => {
     expect(backupStatusSchema.safeParse({ ...readyStatus, state: 'on_fire' }).success).toBe(false);
   });
 
-  it('requires synthetic_only to be true and counters to be non-negative integers', () => {
-    expect(backupStatusSchema.safeParse({ ...readyStatus, synthetic_only: false }).success).toBe(false);
+  it('requires counters to be non-negative integers', () => {
     expect(backupStatusSchema.safeParse({ ...readyStatus, cleanup: { ...readyStatus.cleanup, exhausted: -1 } }).success).toBe(false);
   });
 });
 
 describe('TS-52 client: REST calls', () => {
   it('lists instances with an authorised GET against the backup path', async () => {
-    fetchMock.mockResolvedValue(json({ synthetic: true, instances: [] }));
+    fetchMock.mockResolvedValue(json({ instances: [] }));
     const result = await listBackupInstances('tok');
     const { url, options } = lastCall();
     expect(url).toBe('https://api.example.test/backup/instances');
@@ -263,11 +283,11 @@ describe('TS-52 client: REST calls', () => {
   });
 
   it('gets the status object including a disabled state', async () => {
-    fetchMock.mockResolvedValue(json(disabledStatus('NON_LOOPBACK_BIND')));
+    fetchMock.mockResolvedValue(json(disabledStatus('INVALID_CONFIG')));
     const status = await getBackupStatus('tok');
     expect(lastCall().url).toBe('https://api.example.test/backup/status');
     expect(status.state).toBe('disabled');
-    expect(status.disabled_reason).toBe('NON_LOOPBACK_BIND');
+    expect(status.disabled_reason).toBe('INVALID_CONFIG');
   });
 });
 
@@ -315,71 +335,133 @@ describe('TS-52 client: error handling', () => {
   });
 });
 
-const preflightBody = {
-  synthetic: true,
-  result: 'compatible',
-  fixture_label: 'Synthetic valid fixture',
-  target_instance_id: 'local-1',
-  target_instance_label: 'Local development instance',
-  target_environment: 'local',
-  data_scope: ['database (synthetic rows only)'],
-  impact_summary: 'Synthetic preview only. No file was uploaded or read.',
+const REF = { instance_id: 'local-1', label: 'Local development instance', environment: 'local' };
+const pkgBody = {
+  package: {
+    id: 'pkg-1',
+    target_instance_id: 'local-1',
+    bytes: 10,
+    sha256: 'abc',
+    expires_at: '2026-12-03T00:00:00Z',
+    created_at: '2026-12-02T00:00:00Z',
+    source: REF,
+  },
+};
+const counts = { tables: { posts: 2 }, auth_users: 1, storage_buckets: 1, storage_objects: 4 };
+const passedPreflight = {
+  verdict: 'passed',
+  reason_code: null,
+  report: {
+    source: REF,
+    target: REF,
+    created_at: '2026-12-02T00:00:00Z',
+    components: [{ name: 'database', bytes: 5 }],
+    current_counts: counts,
+    incoming_counts: counts,
+    warnings: ['USERS_SIGNED_OUT_MFA_REENROL'],
+  },
 };
 
-const confirmationBody = {
-  synthetic: true,
-  executed: false,
-  decision: 'confirm',
-  fixture_label: 'Synthetic valid fixture',
-  target_instance_id: 'local-1',
-  target_instance_label: 'Local development instance',
-  target_environment: 'local',
-  data_scope: ['database (synthetic rows only)'],
-  message: 'Synthetic preview only. Nothing was recorded and no restore was performed.',
-};
-
-describe('TS-51 client: synthetic preview calls (IF-09, IF-10)', () => {
-  it('posts only fixture_id to the preflight path with JSON content type and the bearer token', async () => {
-    fetchMock.mockResolvedValue(json(preflightBody));
-    const result = await previewBackupPreflight('tok', 'fixture-valid');
+describe('restore client calls', () => {
+  it('uploads the zip as the raw body with the target in the query', async () => {
+    fetchMock.mockResolvedValue(json(pkgBody, { status: 201 }));
+    const file = new File(['zip'], 'b.zip', { type: 'application/zip' });
+    const pkg = await uploadBackupPackage('tok', 'local 1', file);
     const { url, options } = lastCall();
-    expect(url).toBe('https://api.example.test/backup/previews/preflight');
+    expect(url).toBe('https://api.example.test/backup/packages?target=local%201');
     expect(options.method).toBe('POST');
-    expect(options.headers['Content-Type']).toBe('application/json');
+    expect(options.headers['Content-Type']).toBe('application/zip');
     expect(options.headers.Authorization).toBe('Bearer tok');
-    expect(JSON.parse(options.body as string)).toEqual({ fixture_id: 'fixture-valid' });
-    expect(result.result).toBe('compatible');
-    expect(result.target_instance_label).toBe('Local development instance');
-    expect(result.data_scope).toEqual(['database (synthetic rows only)']);
+    expect(options.body).toBe(file);
+    expect(pkg.id).toBe('pkg-1');
   });
 
-  it('posts fixture_id and decision to the restore-confirmation path', async () => {
-    fetchMock.mockResolvedValue(json({ ...confirmationBody, decision: 'cancel' }));
-    const result = await previewBackupRestoreConfirmation('tok', 'fixture-valid', 'cancel');
-    const { url, options } = lastCall();
-    expect(url).toBe('https://api.example.test/backup/previews/restore-confirmation');
-    expect(options.method).toBe('POST');
-    expect(JSON.parse(options.body as string)).toEqual({ fixture_id: 'fixture-valid', decision: 'cancel' });
-    expect(result.executed).toBe(false);
-    expect(result.decision).toBe('cancel');
-  });
-
-  it('closes the fixture id, result, executed and decision sets in the schemas', () => {
-    expect(BACKUP_FIXTURE_IDS).toEqual(['fixture-valid', 'fixture-incompatible', 'fixture-corrupt']);
-    expect(backupPreflightPreviewSchema.safeParse({ ...preflightBody, result: 'maybe' }).success).toBe(false);
-    expect(backupPreflightPreviewSchema.safeParse({ ...preflightBody, synthetic: false }).success).toBe(false);
-    expect(backupRestoreConfirmationSchema.safeParse({ ...confirmationBody, executed: true }).success).toBe(false);
-    expect(backupRestoreConfirmationSchema.safeParse({ ...confirmationBody, decision: 'run' }).success).toBe(false);
-  });
-
-  it('rejects a preview body that does not match the contract and surfaces typed errors', async () => {
-    fetchMock.mockResolvedValue(json({ synthetic: true }));
-    await expect(previewBackupPreflight('tok', 'fixture-valid')).rejects.toEqual(
-      expect.objectContaining({ reasonCode: 'INVALID_RESPONSE' }),
+  it('surfaces a 422 upload rejection as a typed error with its reason code', async () => {
+    fetchMock.mockResolvedValue(json({ error_code: 'Unprocessable', errors: ['x'], reason_code: 'ZIP_CORRUPT', correlation_id: 'c' }, { status: 422 }));
+    await expect(uploadBackupPackage('tok', 'local-1', new File(['z'], 'b.zip'))).rejects.toEqual(
+      expect.objectContaining({ status: 422, reasonCode: 'ZIP_CORRUPT' }),
     );
-    fetchMock.mockResolvedValue(json({ error_code: 'Unavailable', reason_code: 'BACKUP_DISABLED' }, { status: 503 }));
-    const error = (await previewBackupRestoreConfirmation('tok', 'fixture-valid', 'confirm').catch((e: unknown) => e)) as BackupApiError;
-    expect(error).toBeInstanceOf(BackupApiError);
-    expect(error.status).toBe(503);
+  });
+
+  it('runs preflight with package_id and target_instance_id and parses a passed report', async () => {
+    fetchMock.mockResolvedValue(json(passedPreflight));
+    const result = await runBackupPreflight('tok', 'pkg-1', 'local-1');
+    const { url, options } = lastCall();
+    expect(url).toBe('https://api.example.test/backup/preflight');
+    expect(JSON.parse(options.body as string)).toEqual({ package_id: 'pkg-1', target_instance_id: 'local-1' });
+    expect(result.verdict).toBe('passed');
+    expect(result.report?.warnings).toEqual(['USERS_SIGNED_OUT_MFA_REENROL']);
+  });
+
+  it('treats a rejected verdict with a null report as a successful response', async () => {
+    fetchMock.mockResolvedValue(json({ verdict: 'rejected', reason_code: 'INCOMPATIBLE_TARGET', report: null }));
+    expect(await runBackupPreflight('tok', 'pkg-1', 'local-1')).toEqual({ verdict: 'rejected', reason_code: 'INCOMPATIBLE_TARGET', report: null });
+  });
+
+  it('starts a restore with Idempotency-Key and reports a replay', async () => {
+    fetchMock.mockResolvedValue(json({ job: { ...queuedJob, operation: 'restore' } }, { status: 200, headers: { 'Idempotent-Replay': 'true', 'Content-Type': 'application/json' } }));
+    const request = { package_id: 'pkg-1', target_instance_id: 'local-1', confirm_target: 'local-1' };
+    const result = await startBackupRestore('tok', request, 'key-1');
+    const { url, options } = lastCall();
+    expect(url).toBe('https://api.example.test/backup/restore');
+    expect(options.method).toBe('POST');
+    expect(options.headers['Idempotency-Key']).toBe('key-1');
+    expect(JSON.parse(options.body as string)).toEqual(request);
+    expect(result.replayed).toBe(true);
+  });
+
+  it.each([
+    [400, 'CONFIRMATION_REQUIRED'],
+    [409, 'PREFLIGHT_REQUIRED'],
+    [409, 'INSTANCE_BUSY'],
+    [403, 'PRODUCTION_RESTORE_DISABLED'],
+    [404, 'PACKAGE_NOT_FOUND'],
+  ])('maps restore error %i %s to reasonCode', async (status, reason) => {
+    fetchMock.mockResolvedValue(json({ error_code: 'E', errors: [], reason_code: reason, correlation_id: 'c' }, { status }));
+    await expect(startBackupRestore('tok', { package_id: 'p', target_instance_id: 't', confirm_target: 't' }, 'k')).rejects.toEqual(
+      expect.objectContaining({ status, reasonCode: reason }),
+    );
+  });
+});
+
+describe('downloadBackupPackage', () => {
+  const click = vi.fn();
+  let anchor: HTMLAnchorElement | undefined;
+
+  beforeEach(() => {
+    click.mockReset();
+    anchor = undefined;
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      anchor = this;
+      click();
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('saves the blob through an object URL named from Content-Disposition, then revokes it', async () => {
+    fetchMock.mockResolvedValue(new Response('zipbytes', { headers: { 'Content-Disposition': 'attachment; filename="backup-local-1-job.zip"' } }));
+    await downloadBackupPackage('tok', 'job/1');
+    const { url, options } = lastCall();
+    expect(url).toBe('https://api.example.test/backup/jobs/job%2F1/download');
+    expect(options.headers.Authorization).toBe('Bearer tok');
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(anchor?.download).toBe('backup-local-1-job.zip');
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x');
+  });
+
+  it('falls back to backup-<jobId>.zip when the header is missing or unsafe', async () => {
+    fetchMock.mockResolvedValue(new Response('z', { headers: { 'Content-Disposition': 'attachment; filename="../evil.zip"' } }));
+    await downloadBackupPackage('tok', 'job-9');
+    expect(anchor?.download).toBe('backup-job-9.zip');
+  });
+
+  it.each(['DOWNLOAD_DENIED', 'PACKAGE_EXPIRED', 'CHECKSUM_MISMATCH'])('throws a typed error for 403 %s without saving', async (reason) => {
+    fetchMock.mockResolvedValue(json({ error_code: 'Forbidden', errors: [], reason_code: reason, correlation_id: 'c' }, { status: 403 }));
+    await expect(downloadBackupPackage('tok', 'job-9')).rejects.toEqual(expect.objectContaining({ status: 403, reasonCode: reason }));
+    expect(click).not.toHaveBeenCalled();
   });
 });

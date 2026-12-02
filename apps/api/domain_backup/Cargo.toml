@@ -25,6 +25,7 @@ async-graphql = { version = "7.2.1", features = ["dynamic-schema"] }
 async-trait = "0.1"
 axum = { version = "0.8.9", features = ["http2", "tracing"] }
 base64 = "0.22.1"
+futures-util = { version = "0.3.32", default-features = false }
 chrono = { version = "0.4.44", features = ["serde"] }
 domain_interface = { path = "../domain_interface" }
 sea-orm = { version = "1.1.20", features = ["debug-print"] }
@@ -32,12 +33,19 @@ sea-orm-migration = { version = "1.1.20", features = ["runtime-tokio-rustls", "s
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 sha2 = "0.10"
+percent-encoding = "2"
+reqwest = { version = "0.12.28", features = ["json"] }
+ring = "0.17"
 thiserror = "2.0"
 tracing = "0.1.44"
-tokio = { version = "1.52.3", default-features = false, features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1.52.3", default-features = false, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+tokio-util = { version = "0.7.18", features = ["io"] }
+url = "2"
 uuid = { version = "1.23.2", features = ["v4", "serde"] }
+zip = { version = "=9.7.0", default-features = false }
 
 [dev-dependencies]
+tempfile = "3"
 # futures-core: Stream impl for the request-body polling spy (WU-09 tests); already in Cargo.lock.
 futures-core = "0.3.32"
 async-graphql = { version = "7.2.1", features = ["dynamic-schema"] }

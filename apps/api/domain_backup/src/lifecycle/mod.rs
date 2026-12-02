@@ -3,12 +3,15 @@
 //! (WU-19). The lifecycle tests live in `infra::tests` because they need PostgreSQL.
 
 pub mod cleaner;
+#[cfg(test)]
 pub mod fixture_capture;
-pub mod quiescence;
 pub mod reconciler;
+pub mod restore_run;
 pub mod runtime;
 pub mod sweeper;
 pub mod worker;
 
+#[cfg(test)]
+mod package_run_tests;
 #[cfg(test)]
 pub(crate) mod test_support;

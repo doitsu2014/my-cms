@@ -1,5 +1,5 @@
 //! Axum adapter for the backup REST routes: read/create (IF-01..IF-04, IF-11; FN-05, FN-09),
-//! download denial (IF-05), disabled capabilities (IF-06..IF-08) and previews (IF-09, IF-10).
+//! download (IF-05), upload, preflight and restore (IF-06..IF-08).
 
 use std::sync::Arc;
 
@@ -18,9 +18,9 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::domain::config::BackupConfigState;
+use crate::domain::config::{BackupConfigState, Transport};
 use crate::domain::error::AppError;
-use crate::domain::instance::{BackupInstance, InstanceRegistry};
+use crate::domain::instance::InstanceRegistry;
 use crate::domain::metrics::{
     MetricErrorCode, MetricJobKind, MetricLabels, MetricOutcome, MetricRecorder,
 };
@@ -29,15 +29,31 @@ use crate::domain::response::{project_create_error, project_error, SafeErrorBody
 use crate::handlers::create_job::{AcceptContext, Accepted, CreateJobError, CreateJobHandler};
 use crate::handlers::job_response::JobResponse;
 use crate::handlers::status::{project_status, CleanupStatus, StatusResponse};
-use crate::handlers::{disabled_capability, download_denied, preview};
+use crate::handlers::{download, packages, preflight, restore};
 use crate::infra::db_audit_sink::DbAuditSink;
 use crate::infra::db_job_store::DbJobStore;
 use crate::lifecycle::runtime::{Runtime, RuntimeState};
+use crate::package::crypto::MasterKey;
+use crate::ports::allocation_store::AllocationStore;
 use crate::ports::audit::AuditSink;
+use crate::ports::fixture_storage::FixtureStorage;
 use crate::ports::job_store::{JobCursor, JobRow, JobStore, StoreError};
+use crate::ports::package_store::PackageStore;
+use crate::ports::restore::RestoreAdapter;
 
 pub const DEFAULT_PAGE_SIZE: u32 = 20;
 pub const MAX_PAGE_SIZE: u32 = 100;
+
+/// What the package routes need beyond the job store: staged files, the package index, the
+/// restore adapter (read-only preflight) and the master key (to verify a package).
+#[derive(Clone)]
+pub(crate) struct Files {
+    pub storage: Arc<dyn FixtureStorage>,
+    pub allocs: Arc<dyn AllocationStore>,
+    pub packages: Arc<dyn PackageStore>,
+    pub restore: Arc<dyn RestoreAdapter>,
+    pub master: MasterKey,
+}
 
 #[derive(Clone)]
 pub struct BackupApiState {
@@ -51,6 +67,7 @@ pub struct BackupApiState {
     pub metrics: Arc<MetricRecorder>,
     pub(crate) store: Arc<dyn JobStore>,
     pub(crate) audit: Arc<dyn AuditSink>,
+    pub(crate) files: Option<Files>,
 }
 
 impl std::fmt::Debug for BackupApiState {
@@ -70,7 +87,7 @@ fn nonnegative_count(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
 }
 
-fn create_metric_error(error: CreateJobError) -> MetricErrorCode {
+pub(crate) fn create_metric_error(error: CreateJobError) -> MetricErrorCode {
     match error {
         CreateJobError::UnsupportedMediaType => MetricErrorCode::UnsupportedMediaType,
         CreateJobError::PayloadTooLarge => MetricErrorCode::PayloadTooLarge,
@@ -107,7 +124,13 @@ impl BackupApiState {
             metrics: Arc::new(MetricRecorder::default()),
             store,
             audit,
+            files: None,
         }
+    }
+
+    pub(crate) fn with_files(mut self, files: Files) -> Self {
+        self.files = Some(files);
+        self
     }
 
     pub fn with_runtime(mut self, runtime: Arc<Runtime>) -> Self {
@@ -198,21 +221,10 @@ pub fn routes(state: BackupApiState) -> Router<DomainContext> {
         .route("/backup/instances", get(list_instances))
         .route("/backup/jobs", get(list_jobs).post(create_job))
         .route("/backup/jobs/{job_id}", get(get_job))
-        .route(
-            "/backup/jobs/{job_id}/download",
-            get(download_denied::deny_download),
-        )
-        .route("/backup/packages", post(disabled_capability::upload))
-        .route("/backup/preflight", post(disabled_capability::preflight))
-        .route("/backup/restore", post(disabled_capability::restore))
-        .route(
-            "/backup/previews/preflight",
-            post(preview::preview_preflight),
-        )
-        .route(
-            "/backup/previews/restore-confirmation",
-            post(preview::preview_restore_confirmation),
-        )
+        .route("/backup/jobs/{job_id}/download", get(download::download))
+        .route("/backup/packages", post(packages::upload))
+        .route("/backup/preflight", post(preflight::preflight))
+        .route("/backup/restore", post(restore::restore))
         .route("/backup/status", get(status))
         .layer(middleware::from_fn_with_state(
             shared.clone(),
@@ -232,16 +244,27 @@ async fn authorization(
         .config_enabled()
         .map(|config| config.allowed_origins().to_vec())
         .unwrap_or_default();
+    let allowed_hosts = state
+        .config_enabled()
+        .map(|config| config.allowed_hosts().to_vec())
+        .unwrap_or_default();
+    // Without an enabled config there is nothing to proxy for: keep the strict loopback check.
+    let transport = state
+        .config_enabled()
+        .map_or(Transport::Loopback, |config| config.transport());
     if let Err(error) = authorize_operation(
         actor.as_ref(),
         request.headers(),
         is_post,
+        transport,
         state.configured_port,
+        &allowed_hosts,
         &allowed_origins,
     ) {
         let metric_error = match error {
             AuthorizationFailure::RoleRequired
             | AuthorizationFailure::HostNotAllowed
+            | AuthorizationFailure::TlsRequired
             | AuthorizationFailure::OriginNotAllowed => MetricErrorCode::Forbidden,
         };
         state.record_metric(MetricOutcome::Denied, metric_error);
@@ -271,10 +294,9 @@ async fn list_instances(
         return project_error(&error, &state.correlation_id()).into_response();
     }
     let registry = state.registry().expect("enabled config checked");
-    let owned: Vec<BackupInstance> = registry.list().into_iter().cloned().collect();
     (
         StatusCode::OK,
-        Json(json!({ "synthetic": true, "instances": owned })),
+        Json(json!({ "instances": registry.list() })),
     )
         .into_response()
 }
@@ -336,7 +358,7 @@ async fn create_job(
         content_type,
         key,
         &bytes,
-        config.instance_id(),
+        &config.instance_ids(),
     ) {
         Ok(request) => request,
         Err(error) => {
@@ -385,7 +407,7 @@ async fn create_job(
     }
 }
 
-fn create_response(state: &BackupApiState, row: JobRow, status: StatusCode) -> Response {
+pub(crate) fn create_response(state: &BackupApiState, row: JobRow, status: StatusCode) -> Response {
     let Some(policy) = state.policy() else {
         return project_error(&AppError::BackupDisabled, &state.correlation_id()).into_response();
     };
@@ -464,7 +486,7 @@ async fn list_jobs(
     let config = state.config_enabled().expect("enabled config checked");
     let mut rows = match state
         .store
-        .list(config.instance_id(), limit + 1, cursor)
+        .list(&config.instance_ids(), limit + 1, cursor)
         .await
     {
         Ok(rows) => rows,
@@ -571,7 +593,7 @@ async fn status(
         project_status(&state.config, state.runtime.as_deref(), state.cleanup);
     if let Some(config) = state.config_enabled() {
         if state.db_healthy {
-            match durable_cleanup_status(&state.conn, config.instance_id()).await {
+            match durable_cleanup_status(&state.conn, &config.instance_ids()).await {
                 Ok(cleanup) => {
                     response.escalation.visible |=
                         cleanup.exhausted > 0 || cleanup.ownership_incidents > 0;
@@ -593,16 +615,16 @@ async fn status(
 
 async fn durable_cleanup_status(
     conn: &sea_orm::DatabaseConnection,
-    instance_id: &str,
+    instance_ids: &[String],
 ) -> Result<CleanupStatus, sea_orm::DbErr> {
     let sql = Statement::from_sql_and_values(
         DbBackend::Postgres,
         "SELECT \
-            (SELECT COUNT(*) FROM backup_allocations a WHERE a.state IN ('release_pending','orphan_discovered','deleting') AND (a.job_id IS NULL OR EXISTS (SELECT 1 FROM backup_jobs j WHERE j.id = a.job_id AND j.instance_id = $1)))::bigint AS pending, \
-            (SELECT COUNT(*) FROM backup_allocations a WHERE a.state = 'cleanup_failed' AND (a.job_id IS NULL OR EXISTS (SELECT 1 FROM backup_jobs j WHERE j.id = a.job_id AND j.instance_id = $1)))::bigint AS exhausted, \
-            (SELECT COUNT(*) FROM backup_allocations a WHERE a.state = 'orphan_discovered' AND (a.job_id IS NULL OR EXISTS (SELECT 1 FROM backup_jobs j WHERE j.id = a.job_id AND j.instance_id = $1)))::bigint AS orphan_discovered, \
-            (SELECT COUNT(*) FROM backup_audit WHERE event = 'ownership.ambiguous' AND instance_id = $1)::bigint AS ownership_incidents",
-        vec![instance_id.to_owned().into()],
+            (SELECT COUNT(*) FROM backup_allocations a WHERE a.state IN ('release_pending','orphan_discovered','deleting') AND (a.job_id IS NULL OR EXISTS (SELECT 1 FROM backup_jobs j WHERE j.id = a.job_id AND j.instance_id = ANY($1))))::bigint AS pending, \
+            (SELECT COUNT(*) FROM backup_allocations a WHERE a.state = 'cleanup_failed' AND (a.job_id IS NULL OR EXISTS (SELECT 1 FROM backup_jobs j WHERE j.id = a.job_id AND j.instance_id = ANY($1))))::bigint AS exhausted, \
+            (SELECT COUNT(*) FROM backup_allocations a WHERE a.state = 'orphan_discovered' AND (a.job_id IS NULL OR EXISTS (SELECT 1 FROM backup_jobs j WHERE j.id = a.job_id AND j.instance_id = ANY($1))))::bigint AS orphan_discovered, \
+            (SELECT COUNT(*) FROM backup_audit WHERE event = 'ownership.ambiguous' AND instance_id = ANY($1))::bigint AS ownership_incidents",
+        vec![instance_ids.to_vec().into()],
     );
     let row = conn
         .query_one(sql)

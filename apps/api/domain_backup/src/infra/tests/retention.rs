@@ -79,6 +79,8 @@ fn retention_audit(instance_id: &str) -> AuditEvent {
         actor_sub: None,
         instance_id: instance_id.to_owned(),
         job_id: None,
+        source_instance_id: None,
+        package_id: None,
         allocation_id: None,
         operation: "backup_db_slice".to_owned(),
         event: AuditEventKind::JobAccepted,

@@ -13,6 +13,8 @@ pub enum CoarseErrorCode {
     HeaderTooLarge,
     PayloadTooLarge,
     UnsupportedMediaType,
+    /// 422: well-formed request whose content failed validation (a package).
+    Unprocessable,
     Unavailable,
     Unauthorized,
 }

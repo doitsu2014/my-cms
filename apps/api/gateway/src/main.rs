@@ -270,11 +270,16 @@ impl IngressLimits {
 /// CFG-17: answer 408 with the backup error body once the inner service (authentication
 /// and the handler) takes longer than the limit. The inner future is dropped, which cancels
 /// its work. Slow header delivery is hyper's concern and happens before the router.
+/// `POST /backup/packages` is exempt: the upload handler enforces its own deadline
+/// (`BACKUP_UPLOAD_TIMEOUT_SECS`), which is longer than this limit by design.
 async fn backup_request_timeout(
     State(limits): State<IngressLimits>,
     request: Request<Body>,
     next: Next,
 ) -> Response {
+    if request.method() == axum::http::Method::POST && request.uri().path() == "/backup/packages" {
+        return next.run(request).await;
+    }
     match tokio::time::timeout(limits.request_timeout, next.run(request)).await {
         Ok(response) => response,
         Err(_) => domain_backup::domain::response::ingress_request_timeout().into_response(),
@@ -311,18 +316,13 @@ where
 /// Backup configuration with the effective bind host (F-39).
 ///
 /// The listener binds `bind_host`, so that value, not a separate read of `HOST`, decides the
-/// loopback guard: a non-loopback bind forces backup disabled (`NON_LOOPBACK_BIND`).
+/// transport: a loopback bind uses the strict loopback Host check, any other bind is `Proxied`
+/// and needs `BACKUP_ALLOWED_HOSTS` and the proxy's `X-Forwarded-Proto: https` (R1).
 pub(crate) fn build_backup_config<F>(bind_host: &str, lookup: F) -> BackupConfigState
 where
     F: Fn(&str) -> Option<String>,
 {
-    BackupConfig::load(|key| {
-        if key == "HOST" {
-            Some(bind_host.to_string())
-        } else {
-            lookup(key)
-        }
-    })
+    BackupConfig::load(lookup, bind_host)
 }
 
 /// `compose_routers_with_limits` with the owner-approved ingress limits (test convenience).
@@ -981,13 +981,35 @@ mod tests {
     }
 
     /// A complete, valid enabled environment (no `HOST`: the bind host is passed separately).
+    /// Writes the instances and key files next to the storage root (mode 0600).
     fn backup_env(root: &std::path::Path) -> impl Fn(&str) -> Option<String> {
+        let dir = std::path::PathBuf::from(format!("{}-cfg", root.to_string_lossy()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write_private = |name: &str, content: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, content).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            path.to_string_lossy().into_owned()
+        };
+        let instances = write_private(
+            "backup_instances",
+            r#"[{"id":"local-1","label":"Local instance","environment":"local","db_url":"postgres://postgres:pw@127.0.0.1:5432/postgres","storage_url":"http://127.0.0.1:5000","service_role_key":"k","app_schemas":["public"]}]"#,
+        );
+        let key = write_private(
+            "backup_encryption_key",
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        );
         let root = root.to_string_lossy().into_owned();
-        move |key: &str| {
-            Some(match key {
+        move |name: &str| {
+            Some(match name {
                 "BACKUP_ENABLED" => "true".to_string(),
-                "BACKUP_INSTANCE_ID" => "local-1".to_string(),
-                "BACKUP_INSTANCE_LABEL" => "Local instance".to_string(),
+                "BACKUP_INSTANCES_FILE" => instances.clone(),
+                "BACKUP_ENCRYPTION_KEY_FILE" => key.clone(),
+                "BACKUP_ENCRYPTION_KEY_ID" => "test-key-1".to_string(),
                 "BACKUP_STORAGE_ROOT" => root.clone(),
                 "BACKUP_ALLOWED_ORIGINS" => "http://localhost:3002".to_string(),
                 "BACKUP_REQUEST_TIMEOUT_SECS" => "30".to_string(),
@@ -1148,6 +1170,7 @@ mod tests {
                 (Mount::AdministratorIngress, "/backup/instances"),
                 (Mount::AdministratorIngress, "/backup/jobs"),
                 (Mount::AdministratorIngress, "/backup/jobs/{job_id}"),
+                (Mount::AdministratorIngress, "/backup/packages"),
             ],
             delay,
         );
@@ -1311,9 +1334,10 @@ mod tests {
 
     // ---- TS-08b ---------------------------------------------------------
 
-    /// TS-08b (AC-005 S1, T-04, F-39): the bind host the gateway passes decides the state.
+    /// R1: a non-loopback bind no longer disables backup; it selects the proxied transport,
+    /// which needs `BACKUP_ALLOWED_HOSTS` (TLS comes from the proxy's header per request).
     #[test]
-    fn ts08b_non_loopback_bind_forces_backup_disabled() {
+    fn non_loopback_bind_is_proxied_and_needs_allowed_hosts() {
         let root = link_free_root("ts08b");
         for host in [
             "0.0.0.0",
@@ -1327,23 +1351,38 @@ mod tests {
             let state = build_backup_config(host, backup_env(&root));
             assert_eq!(
                 state.disabled_reason(),
-                Some("NON_LOOPBACK_BIND"),
-                "bind host {host:?} must disable backup"
+                Some("INVALID_CONFIG"),
+                "bind host {host:?} without BACKUP_ALLOWED_HOSTS"
+            );
+            let env = backup_env(&root);
+            let with_hosts = |key: &str| {
+                if key == "BACKUP_ALLOWED_HOSTS" {
+                    Some("cms-api.example.test".to_string())
+                } else {
+                    env(key)
+                }
+            };
+            let state = build_backup_config(host, with_hosts);
+            assert!(
+                matches!(&state, BackupConfigState::Enabled(c)
+                    if c.transport() == domain_backup::domain::config::Transport::Proxied),
+                "bind host {host:?} with BACKUP_ALLOWED_HOSTS must be enabled and proxied, got {state:?}"
             );
         }
         for host in ["127.0.0.1", "127.1.2.3", "::1"] {
             let state = build_backup_config(host, backup_env(&root));
             assert!(
-                matches!(state, BackupConfigState::Enabled(_)),
+                matches!(&state, BackupConfigState::Enabled(c)
+                    if c.transport() == domain_backup::domain::config::Transport::Loopback),
                 "loopback bind host {host:?} must enable backup, got {state:?}"
             );
         }
     }
 
-    /// TS-08b: the effective bind value wins over any `HOST` the lookup would report, and
-    /// the effective value defaults to loopback exactly as the listener does.
+    /// The effective bind value is what the config sees; it defaults to loopback exactly as
+    /// the listener does.
     #[test]
-    fn ts08b_effective_bind_host_is_what_the_config_sees() {
+    fn effective_bind_host_is_what_the_config_sees() {
         let root = link_free_root("ts08b-effective");
         let env = backup_env(&root);
         let lookup_says_loopback = |key: &str| {
@@ -1353,9 +1392,10 @@ mod tests {
                 env(key)
             }
         };
+        // `HOST` in the lookup is ignored: the bind host argument decides.
         assert_eq!(
             build_backup_config("0.0.0.0", lookup_says_loopback).disabled_reason(),
-            Some("NON_LOOPBACK_BIND")
+            Some("INVALID_CONFIG")
         );
         assert_eq!(effective_bind_host(|_| None), "127.0.0.1");
         assert_eq!(
@@ -1508,6 +1548,31 @@ mod tests {
             1,
             "the handler was entered and then cut off"
         );
+    }
+
+    /// The upload route keeps its own deadline: the ingress timeout does not cut it off, while
+    /// any other backup POST of the same duration still gets 408.
+    #[tokio::test]
+    async fn upload_route_is_exempt_from_the_ingress_request_timeout() {
+        let (services, calls) = backup_probe(Duration::from_millis(400));
+        let ctx = stub_domain_context();
+        let app = compose_for_test(&services, &ctx, short_limits(100, 16384));
+        let upload = app
+            .clone()
+            .oneshot(request(
+                "POST",
+                "/backup/packages",
+                &[bearer(&admin_token())],
+            ))
+            .await
+            .unwrap();
+        assert_ne!(upload.status(), StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(calls_of(&calls), 1);
+        let other = app
+            .oneshot(request("POST", "/backup/jobs", &[bearer(&admin_token())]))
+            .await
+            .unwrap();
+        assert_eq!(other.status(), StatusCode::REQUEST_TIMEOUT);
     }
 
     /// TS-55: an authenticated request inside both limits reaches the handler.
@@ -1873,8 +1938,8 @@ mod tests {
     fn readme_env_section_lists_every_backup_key_with_default_or_required_value() {
         let keys = backup_keys_in_config_source();
         assert!(
-            keys.len() >= 18 && keys.iter().any(|key| key == "BACKUP_REAL_DATA_ENABLED"),
-            "expected U1 plus U2 parser keys in config source, got {keys:?}"
+            keys.len() >= 18 && keys.iter().any(|key| key == "BACKUP_INSTANCES_FILE"),
+            "expected the backup parser keys in config source, got {keys:?}"
         );
         for key in &keys {
             let row =
@@ -1896,13 +1961,6 @@ mod tests {
             header.join(" ").to_lowercase().contains("owner-approved"),
             "{header:?}"
         );
-        // The legacy CLI keys are documented as a different surface.
-        for legacy in ["BACKUP_S3_ENDPOINT", "BACKUP_LOCAL_ROOT"] {
-            assert!(
-                README.contains(legacy),
-                "README must mention legacy key {legacy}"
-            );
-        }
     }
 
     /// RK-08 / WU-10: backup identities are chained after the SEO identities in

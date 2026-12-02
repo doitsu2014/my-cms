@@ -13,8 +13,9 @@ use super::pg_error::{classify, PgFailure};
 use crate::ports::audit::{AuditError, AuditEvent, AuditSink};
 
 const INSERT_AUDIT: &str = "INSERT INTO backup_audit (id, occurred_at, actor_sub, instance_id, \
-     job_id, allocation_id, operation, event, outcome, reason_code, digest, correlation_id) \
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)";
+     job_id, allocation_id, operation, event, outcome, reason_code, digest, correlation_id, \
+     source_instance_id, package_id) \
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)";
 
 /// Classify a failed audit statement (FD 6.6): a rejection on a healthy connection is
 /// `Rejected`; connection loss, pool exhaustion, statement timeout, and anything that
@@ -54,6 +55,8 @@ fn statement(ev: AuditEvent) -> Statement {
             ev.reason_code.into(),
             ev.digest.map(|d| d.as_str().to_owned()).into(),
             ev.correlation_id.into(),
+            ev.source_instance_id.into(),
+            ev.package_id.into(),
         ],
     )
 }

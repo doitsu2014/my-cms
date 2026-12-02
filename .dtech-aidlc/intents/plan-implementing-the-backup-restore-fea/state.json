@@ -1,0 +1,178 @@
+{
+  "id": "plan-implementing-the-backup-restore-fea",
+  "title": "Plan implementing the backup-restore feature (docs/features/backup-restore.md); existing partial U1 implementation is not working",
+  "parent": null,
+  "created": "2026-12-02T09:49:10.094Z",
+  "stage": "closed",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "ductranhuu",
+      "origin": "claude-session",
+      "at": "2026-12-02T09:53:42.194Z"
+    },
+    "design": {
+      "status": "approved",
+      "by": "ductranhuu",
+      "origin": "claude-session",
+      "at": "2026-12-02T10:13:25.030Z"
+    },
+    "build": {
+      "status": "approved",
+      "by": "ductranhuu",
+      "origin": "claude-session",
+      "at": "2026-12-02T14:44:32.236Z"
+    },
+    "test": {
+      "status": "approved",
+      "by": "ductranhuu",
+      "origin": "claude-session",
+      "at": "2026-12-02T15:30:31.569Z"
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-02T09:49:10.094Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T09:51:53.920Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T09:53:42.194Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T10:13:13.394Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T10:13:25.030Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T10:20:43.447Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T11:31:20.453Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T12:36:43.071Z",
+      "action": "approve",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T13:05:29.147Z",
+      "action": "report",
+      "stage": "test",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T14:11:00.202Z",
+      "action": "back",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session",
+      "note": "Fix AC9 (treat Storage HTTP 400 as deleted-during-capture and flag it), AC7 (manifest consistency string must contain 'not point-in-time'; objects file objects.jsonl.enc), AC8 (STORAGE_UNAVAILABLE reason), AC30 (Postman collection must pass straight from the repo)"
+    },
+    {
+      "at": "2026-12-02T14:21:50.567Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T14:36:29.393Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T14:44:32.236Z",
+      "action": "approve",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T15:15:25.256Z",
+      "action": "report",
+      "stage": "test",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T15:30:31.569Z",
+      "action": "approve",
+      "stage": "test",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T16:20:39.177Z",
+      "action": "close",
+      "stage": "deploy",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session",
+      "note": "ok close intent now"
+    }
+  ],
+  "closed": {
+    "reason": "ok close intent now",
+    "at_stage": "deploy",
+    "by": "ductranhuu",
+    "origin": "claude-session",
+    "at": "2026-12-02T16:20:39.177Z"
+  }
+}

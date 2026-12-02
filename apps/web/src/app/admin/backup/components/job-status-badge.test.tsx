@@ -32,10 +32,10 @@ describe('JobStatusBadge', () => {
     expect(svg).toHaveAttribute('aria-hidden', 'true');
   });
 
-  it('labels an incomplete job as synthetic, database-only and not restorable when detailed', () => {
+  it('labels an incomplete job as not restorable when detailed', () => {
     render(<JobStatusBadge status="incomplete" detailed />);
     expect(screen.getByText('Incomplete')).toBeInTheDocument();
-    expect(screen.getByText(/synthetic, database-only, not restorable/i)).toBeInTheDocument();
+    expect(screen.getByText(/not restorable/i)).toBeInTheDocument();
   });
 
   it('omits the incomplete description unless detailed', () => {

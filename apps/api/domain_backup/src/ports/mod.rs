@@ -7,9 +7,7 @@ pub mod capture;
 pub mod fixture_storage;
 pub mod job_store;
 pub mod namespace_lock;
+pub mod package_store;
 pub mod policy;
-pub mod quiescence;
+pub mod restore;
 pub mod retention_store;
-
-#[cfg(test)]
-mod quiescence_tests;

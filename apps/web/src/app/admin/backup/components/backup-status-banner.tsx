@@ -9,8 +9,6 @@ function disabledReasonText(reason: BackupDisabledReason | null): string {
   switch (reason) {
     case 'NOT_CONFIGURED':
       return 'Backup is not configured on this server.';
-    case 'NON_LOOPBACK_BIND':
-      return 'The API is not bound to a loopback address, so backup stays off.';
     case 'INVALID_CONFIG':
       return 'The backup configuration is invalid.';
     case null:
@@ -25,7 +23,7 @@ function disabledReasonText(reason: BackupDisabledReason | null): string {
 function stateText(state: BackupStatus['state']): string {
   switch (state) {
     case 'ready':
-      return 'Backup is ready. Jobs are synthetic and database-only.';
+      return 'Backup is ready.';
     case 'not_ready':
       return 'Backup is not ready yet. The first reconciliation has not completed.';
     case 'degraded':

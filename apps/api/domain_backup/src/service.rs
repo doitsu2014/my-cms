@@ -14,34 +14,46 @@ use crate::domain::clock::{Clock, SystemClock};
 use crate::domain::config::{BackupConfig, BackupConfigState};
 use crate::domain::instance::InstanceRegistry;
 use crate::domain::policy::BackupPolicy;
-use crate::handlers::http::{routes, BackupApiState};
+use crate::handlers::http::{routes, BackupApiState, Files};
 use crate::infra::db_allocation_store::DbAllocationStore;
 use crate::infra::db_audit_sink::DbAuditSink;
 use crate::infra::db_job_store::DbJobStore;
+use crate::infra::db_package_store::DbPackageStore;
 use crate::infra::db_retention_store::DbRetentionStore;
 use crate::infra::fs_fixture_storage::FsFixtureStorage;
 use crate::infra::fs_namespace_lock::FsNamespaceLock;
+use crate::infra::supabase::pg_capture::PgStorageCaptureAdapter;
+use crate::infra::supabase::pg_restore::SupabaseRestoreAdapter;
 use crate::lifecycle::cleaner::Cleaner;
-use crate::lifecycle::fixture_capture::FixtureCaptureAdapter;
 use crate::lifecycle::reconciler::{Reconciler, ReconcilerConfig};
 use crate::lifecycle::runtime::{Runtime, RuntimeConfig, RuntimeState};
 use crate::lifecycle::sweeper::{Sweeper, SweeperConfig};
 use crate::lifecycle::worker::{RunOutcome, Worker, WorkerConfig};
+use crate::package::crypto::MasterKey;
+use crate::package::Limits;
 use crate::ports::allocation_store::{AllocationLimits, AllocationStore};
-use crate::ports::audit::AuditSink;
+use crate::ports::audit::{AuditSink, SYSTEM_SCOPE};
 use crate::ports::fixture_storage::{FixtureStorage, StorageError};
 use crate::ports::job_store::JobStore;
 use crate::ports::namespace_lock::NamespaceLock;
+use crate::ports::package_store::PackageStore;
+use crate::ports::restore::RestoreAdapter;
 use crate::ports::retention_store::RetentionStore;
 
-/// Build the production runtime (real stores, real fixture storage, real namespace lock)
-/// from a validated, enabled configuration. Nothing is started: `Runtime::start` runs after
-/// the migrations (F-37).
-pub fn build_runtime(
+/// The stores and adapters every part of the service shares, built from one configuration.
+struct Stores {
+    audit: Arc<dyn AuditSink>,
+    jobs: Arc<dyn JobStore>,
+    allocs: Arc<dyn AllocationStore>,
+    storage: Arc<dyn FixtureStorage>,
+    packages: Arc<dyn PackageStore>,
+}
+
+fn build_stores(
     conn: &DatabaseConnection,
     config: &BackupConfig,
-) -> Result<Arc<Runtime>, StorageError> {
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    clock: &Arc<dyn Clock>,
+) -> Result<Stores, StorageError> {
     let bounds = config.bounds();
     let audit: Arc<dyn AuditSink> = Arc::new(DbAuditSink::new(conn.clone()));
     let jobs: Arc<dyn JobStore> =
@@ -50,7 +62,7 @@ pub fn build_runtime(
         conn.clone(),
         audit.clone(),
         clock.clone(),
-        config.instance_id(),
+        SYSTEM_SCOPE,
         AllocationLimits {
             alloc_max_bytes: bounds.alloc_max_bytes(),
             total_max_bytes: bounds.total_max_bytes(),
@@ -63,17 +75,81 @@ pub fn build_runtime(
         config.storage_root(),
         allocs.clone(),
     )?);
+    Ok(Stores {
+        audit,
+        jobs,
+        allocs,
+        storage,
+        packages: Arc::new(DbPackageStore::new(conn.clone())),
+    })
+}
+
+fn master_key(config: &BackupConfig) -> Result<MasterKey, StorageError> {
+    MasterKey::from_base64(
+        config.encryption_key_id(),
+        config.encryption_key().expose().trim_end(),
+    )
+    .map_err(|_| StorageError::Unavailable)
+}
+
+fn http_client() -> Result<reqwest::Client, StorageError> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|_| StorageError::Unavailable)
+}
+
+/// Decrypted restore files live next to, not inside, the allocation namespace.
+fn work_root(config: &BackupConfig) -> std::path::PathBuf {
+    config.storage_root().join("work")
+}
+
+fn restore_adapter(
+    config: &BackupConfig,
+    storage: Arc<dyn FixtureStorage>,
+) -> Result<Arc<dyn RestoreAdapter>, StorageError> {
+    Ok(Arc::new(SupabaseRestoreAdapter::new(
+        InstanceRegistry::from_config(config),
+        master_key(config)?,
+        storage,
+        http_client()?,
+        work_root(config),
+        Limits::for_budget(
+            config.bounds().alloc_max_bytes(),
+            config.max_storage_objects(),
+        ),
+    )))
+}
+
+/// Build the production runtime (real stores, real fixture storage, real namespace lock)
+/// from a validated, enabled configuration. Nothing is started: `Runtime::start` runs after
+/// the migrations (F-37).
+pub fn build_runtime(
+    conn: &DatabaseConnection,
+    config: &BackupConfig,
+) -> Result<Arc<Runtime>, StorageError> {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let bounds = config.bounds();
+    let Stores {
+        audit,
+        jobs,
+        allocs,
+        storage,
+        ..
+    } = build_stores(conn, config, &clock)?;
+    // A crashed restore can leave decrypted files behind; nothing may survive a start.
+    SupabaseRestoreAdapter::wipe_work_root(&work_root(config));
     let retention: Arc<dyn RetentionStore> = Arc::new(DbRetentionStore::new(
         conn.clone(),
         audit.clone(),
-        config.instance_id(),
+        SYSTEM_SCOPE,
     ));
     let reconciler = Arc::new(Reconciler::new(
         jobs.clone(),
         allocs.clone(),
         storage.clone(),
         audit,
-        ReconcilerConfig::new(config.instance_id()),
+        ReconcilerConfig::new(SYSTEM_SCOPE),
     ));
     let cleaner = Arc::new(Cleaner::new(allocs.clone(), storage));
     let sweeper = Arc::new(Sweeper::new(
@@ -101,9 +177,9 @@ pub fn build_runtime(
 /// Upper bound on jobs one `worker_step` runs, so a step always returns.
 const MAX_JOBS_PER_WORKER_STEP: usize = 16;
 
-/// Build the production worker (F-16) for a started runtime's epoch: real job and allocation
-/// stores, the synthetic fixture adapter (the only capture adapter, TS-10) and the configured
-/// instance as claim policy. Deadline is CFG-10, allocation TTL is CFG-05.
+/// Build the production worker (F-16) for a started runtime's epoch: real job, allocation and
+/// package stores, the real capture and restore adapters and the configured instances as claim
+/// policy. Deadline is CFG-10, allocation TTL is CFG-05.
 pub fn build_worker(
     conn: &DatabaseConnection,
     config: &BackupConfig,
@@ -111,37 +187,55 @@ pub fn build_worker(
 ) -> Result<Worker, StorageError> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let bounds = config.bounds();
-    let audit: Arc<dyn AuditSink> = Arc::new(DbAuditSink::new(conn.clone()));
-    let jobs: Arc<dyn JobStore> =
-        Arc::new(DbJobStore::new(conn.clone(), audit.clone(), clock.clone()));
-    let allocs: Arc<dyn AllocationStore> = Arc::new(DbAllocationStore::new(
-        conn.clone(),
+    let Stores {
         audit,
+        jobs,
+        allocs,
+        storage,
+        packages,
+    } = build_stores(conn, config, &clock)?;
+    let registry = InstanceRegistry::from_config(config);
+    let adapter = PgStorageCaptureAdapter::new(
+        registry.clone(),
+        master_key(config)?,
+        storage.clone(),
+        http_client()?,
         clock.clone(),
-        config.instance_id(),
-        AllocationLimits {
-            alloc_max_bytes: bounds.alloc_max_bytes(),
-            total_max_bytes: bounds.total_max_bytes(),
-            cleanup_max_attempts: i32::try_from(bounds.cleanup_max_attempts()).unwrap_or(i32::MAX),
-            cleanup_backoff: Duration::from_secs(bounds.cleanup_backoff_secs()),
-            orphan_grace: Duration::from_secs(bounds.orphan_grace_secs()),
-        },
-    ));
-    let storage: Arc<dyn FixtureStorage> = Arc::new(FsFixtureStorage::open(
-        config.storage_root(),
-        allocs.clone(),
-    )?);
+        config.max_storage_objects(),
+    );
     let mut worker_config = WorkerConfig::new(epoch);
     worker_config.deadline = Duration::from_secs(bounds.job_deadline_secs());
     worker_config.allocation_ttl = Duration::from_secs(bounds.staging_expiry_secs());
+    worker_config.package_reserve_bytes = bounds.alloc_max_bytes();
     Ok(Worker::new(
         jobs,
         allocs,
-        Arc::new(FixtureCaptureAdapter::new(storage)),
-        Arc::new(BackupPolicy::new(InstanceRegistry::from_config(config))),
+        Arc::new(adapter),
+        Arc::new(BackupPolicy::new(registry)),
         clock,
         worker_config,
-    ))
+    )
+    .with_packages(packages)
+    .with_restore(restore_adapter(config, storage)?)
+    .with_audit(audit))
+}
+
+/// What the package routes need (upload, preflight, restore, download).
+fn build_files(conn: &DatabaseConnection, config: &BackupConfig) -> Result<Files, StorageError> {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let Stores {
+        allocs,
+        storage,
+        packages,
+        ..
+    } = build_stores(conn, config, &clock)?;
+    Ok(Files {
+        restore: restore_adapter(config, storage.clone())?,
+        storage,
+        allocs,
+        packages,
+        master: master_key(config)?,
+    })
 }
 
 /// The service is cheap to clone; clones share the runtime slot, so the gateway can keep a
@@ -246,6 +340,12 @@ impl DomainService for DomainBackupService {
         let mut state = BackupApiState::new(ctx.conn.as_ref().clone(), self.config.clone());
         if let Some(runtime) = self.runtime.get() {
             state = state.with_runtime(runtime.clone());
+        }
+        if let BackupConfigState::Enabled(config) = &self.config {
+            match build_files(ctx.conn.as_ref(), config) {
+                Ok(files) => state = state.with_files(files),
+                Err(error) => tracing::warn!(?error, "backup package routes unavailable"),
+            }
         }
         vec![RouteRegistration {
             mount: Mount::AdministratorIngress,

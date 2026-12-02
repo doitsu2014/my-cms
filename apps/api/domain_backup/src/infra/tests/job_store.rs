@@ -109,6 +109,15 @@ fn expected_reason_text(code: ReasonCode) -> &'static str {
         ReasonCode::DispatchFailed => "DISPATCH_FAILED",
         ReasonCode::AbandonedQueued => "ABANDONED_QUEUED",
         ReasonCode::InstanceNotAllowed => "INSTANCE_NOT_ALLOWED",
+        ReasonCode::PreflightRequired => "PREFLIGHT_REQUIRED",
+        ReasonCode::RollbackFailed => "ROLLBACK_FAILED",
+        ReasonCode::RestoreFailed => "RESTORE_FAILED",
+        ReasonCode::RolledBack => "ROLLED_BACK",
+        ReasonCode::VerifyFailed => "VERIFY_FAILED",
+        ReasonCode::InterruptedAfterTargetChange => "INTERRUPTED_AFTER_TARGET_CHANGE",
+        ReasonCode::PackageExpired => "PACKAGE_EXPIRED",
+        ReasonCode::ChecksumMismatch => "CHECKSUM_MISMATCH",
+        ReasonCode::StorageUnavailable => "STORAGE_UNAVAILABLE",
     }
 }
 
@@ -117,23 +126,23 @@ const COMPS_JSON: &str =
     r#"[{"name": "database", "state": "synthetic_captured", "reason_code": "DB_SYNTHETIC_ONLY"}]"#;
 
 fn comps_value() -> Components {
-    Components(vec![ComponentState {
-        name: ComponentName::Database,
-        state: ComponentOutcome::SyntheticCaptured,
-        reason_code: Some("DB_SYNTHETIC_ONLY".to_owned()),
-    }])
+    Components(vec![ComponentState::new(
+        ComponentName::Database,
+        ComponentOutcome::SyntheticCaptured,
+        Some("DB_SYNTHETIC_ONLY"),
+    )])
 }
 
 #[test]
 fn reason_codes_map_to_the_ifc_10_1_spellings() {
-    // IFC 10.1 job-level reason codes: a closed set of nine stable spellings. No Docker.
+    // IFC 10.1 job-level reason codes: a closed set of stable spellings. No Docker.
     let stored: Vec<&str> = ReasonCode::ALL.iter().map(|c| c.as_str()).collect();
     let expected: Vec<&str> = ReasonCode::ALL
         .iter()
         .map(|c| expected_reason_text(*c))
         .collect();
     assert_eq!(stored, expected);
-    assert_eq!(ReasonCode::ALL.len(), 9);
+    assert_eq!(ReasonCode::ALL.len(), 18);
 }
 
 // ---------- accept: queued-only insert, atomicity, TS-14a ----------
@@ -926,11 +935,11 @@ async fn the_job_audit_row_excludes_free_text_stored_on_the_job() {
     // payload column, so job content never leaks into it.
     let f = fx().await;
     let id = seed(&f.conn, Seed::new("inst-a", Running)).await;
-    let comps = Components(vec![ComponentState {
-        name: ComponentName::Storage,
-        state: ComponentOutcome::Unavailable,
-        reason_code: Some("CANARY-SECRET-xyz bearer CANARY-TOKEN-abc".to_owned()),
-    }]);
+    let comps = Components(vec![ComponentState::new(
+        ComponentName::Storage,
+        ComponentOutcome::Unavailable,
+        Some("CANARY-SECRET-xyz bearer CANARY-TOKEN-abc"),
+    )]);
     let result = f
         .store
         .transition(

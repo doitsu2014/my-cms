@@ -27,7 +27,7 @@ const OPERATION: &str = "reconciliation";
 /// counter, IFC 6.1a).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ReconcileReport {
-    /// Old-epoch jobs moved to `failed` by an applied fence CAS.
+    /// Old-epoch jobs moved to `failed` (or `recovery-required`) by an applied fence CAS.
     pub fenced_jobs: usize,
     /// Unowned valid-name files persisted as `orphan_discovered`.
     pub discovered_orphans: usize,
@@ -158,6 +158,10 @@ impl Reconciler {
                 continue;
             }
             let (target, reason) = match job.status {
+                BackupJobStatus::Running if job.target_touched() => (
+                    BackupJobStatus::RecoveryRequired,
+                    ReasonCode::InterruptedAfterTargetChange,
+                ),
                 BackupJobStatus::Running => {
                     (BackupJobStatus::Failed, ReasonCode::InterruptedRestart)
                 }
@@ -269,6 +273,9 @@ impl Reconciler {
         match a.state {
             AllocationState::Registered if !owner_running => self.release(row, now, report).await,
             AllocationState::Written if !owner_running => {
+                if row.is_live_unowned_package(now) {
+                    return Ok(());
+                }
                 let owner_failed_or_absent =
                     matches!(row.owner_status, None | Some(BackupJobStatus::Failed));
                 if a.expires_at <= now || owner_failed_or_absent {
@@ -346,6 +353,8 @@ impl Reconciler {
                     actor_sub: None,
                     instance_id: self.config.instance_id.clone(),
                     job_id: a.job_id,
+                    source_instance_id: None,
+                    package_id: None,
                     allocation_id: Some(a.id),
                     operation: OPERATION.to_owned(),
                     event: AuditEventKind::ReconcileMissingFile,
@@ -388,6 +397,8 @@ impl Reconciler {
                     actor_sub: None,
                     instance_id: self.config.instance_id.clone(),
                     job_id: None,
+                    source_instance_id: None,
+                    package_id: None,
                     allocation_id,
                     operation: OPERATION.to_owned(),
                     event: AuditEventKind::OwnershipAmbiguous,

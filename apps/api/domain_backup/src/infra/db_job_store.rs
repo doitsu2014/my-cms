@@ -19,21 +19,19 @@ use uuid::Uuid;
 use super::pg_error::{classify, PgFailure};
 use crate::domain::clock::Clock;
 use crate::domain::state_machine::is_allowed;
-use crate::domain::status::BackupJobStatus;
+use crate::domain::status::{BackupJobStatus, JobKind};
 use crate::ports::audit::{
     AuditError, AuditEvent, AuditEventKind, AuditOutcome, AuditSink, Digest,
 };
 use crate::ports::job_store::{
-    AcceptResult, Components, IdemMatch, IdemRecord, JobCursor, JobRow, JobStore, NewJob,
+    AcceptResult, Components, IdemMatch, IdemRecord, JobCursor, JobRow, JobStep, JobStore, NewJob,
     ReasonCode, StoreError, TransitionResult,
 };
 
-const OPERATION: &str = "backup_db_slice";
-
 /// Columns returned by every statement that yields a `JobRow`.
 const JOB_COLUMNS: &str = "id, actor_sub, instance_id, operation, synthetic, status, \
-     state_version, reason_code, components::text AS components, epoch, correlation_id, \
-     created_at, updated_at, started_at, finished_at, deadline_at, retain_until";
+     state_version, reason_code, components::text AS components, step, package_id, epoch, \
+     correlation_id, created_at, updated_at, started_at, finished_at, deadline_at, retain_until";
 
 pub struct DbJobStore {
     conn: DatabaseConnection,
@@ -58,7 +56,7 @@ fn pg(sql: &str, values: Vec<Value>) -> Statement {
 }
 
 /// Store-level mapping of a database error: outage or a bare persistence error.
-fn map_db(err: &DbErr) -> StoreError {
+pub(crate) fn map_db(err: &DbErr) -> StoreError {
     match classify(err) {
         PgFailure::Outage => StoreError::StoreUnavailable,
         _ => StoreError::Persistence,
@@ -113,7 +111,17 @@ fn status_to_wire(s: BackupJobStatus) -> &'static str {
 }
 
 fn is_terminal(s: BackupJobStatus) -> bool {
-    matches!(s, BackupJobStatus::Failed | BackupJobStatus::Incomplete)
+    matches!(
+        s,
+        BackupJobStatus::Failed
+            | BackupJobStatus::Incomplete
+            | BackupJobStatus::Succeeded
+            | BackupJobStatus::RecoveryRequired
+    )
+}
+
+fn kind_of(operation: &str) -> Result<JobKind, StoreError> {
+    JobKind::from_operation(operation).ok_or(StoreError::Persistence)
 }
 
 fn job_row(r: &QueryResult) -> Result<JobRow, StoreError> {
@@ -130,6 +138,8 @@ fn job_row(r: &QueryResult) -> Result<JobRow, StoreError> {
         state_version: r.try_get("", "state_version").map_err(get_err)?,
         reason_code: r.try_get("", "reason_code").map_err(get_err)?,
         components: serde_json::from_str(&components).map_err(|_| StoreError::Persistence)?,
+        step: r.try_get("", "step").map_err(get_err)?,
+        package_id: r.try_get("", "package_id").map_err(get_err)?,
         epoch: r.try_get("", "epoch").map_err(get_err)?,
         correlation_id: r.try_get("", "correlation_id").map_err(get_err)?,
         created_at: r.try_get("", "created_at").map_err(get_err)?,
@@ -150,6 +160,10 @@ fn transition_event(
     match to {
         BackupJobStatus::Running => (AuditEventKind::JobRunning, AuditOutcome::Success),
         BackupJobStatus::Incomplete => (AuditEventKind::JobIncomplete, AuditOutcome::Failure),
+        BackupJobStatus::Succeeded => (AuditEventKind::JobSucceeded, AuditOutcome::Success),
+        BackupJobStatus::RecoveryRequired => {
+            (AuditEventKind::JobRecoveryRequired, AuditOutcome::Failure)
+        }
         _ if from == BackupJobStatus::Queued && reason == Some(ReasonCode::DispatchFailed) => {
             (AuditEventKind::DispatchFailed, AuditOutcome::Failure)
         }
@@ -164,6 +178,21 @@ async fn rollback(tx: DatabaseTransaction) {
 }
 
 impl DbJobStore {
+    /// The stored operation of a job (`NotFound` when it does not exist).
+    async fn operation_of(&self, id: Uuid) -> Result<String, StoreError> {
+        let row = self
+            .conn
+            .query_one(pg(
+                "SELECT operation FROM backup_jobs WHERE id = $1",
+                vec![id.into()],
+            ))
+            .await
+            .map_err(|e| map_db(&e))?
+            .ok_or(StoreError::NotFound)?;
+        row.try_get("", "operation")
+            .map_err(|_| StoreError::Persistence)
+    }
+
     /// Write the `job.*` audit row on `tx` for a job this store just changed. A failure
     /// rolls the whole transaction back and is mapped per FD 6.6.
     #[allow(clippy::too_many_arguments)]
@@ -185,8 +214,10 @@ impl DbJobStore {
                     actor_sub: None,
                     instance_id: job.instance_id.clone(),
                     job_id: Some(job.id),
+                    source_instance_id: None,
+                    package_id: job.package_id,
                     allocation_id: None,
-                    operation: OPERATION.to_owned(),
+                    operation: job.operation.clone(),
                     event,
                     outcome,
                     reason_code: job.reason_code.clone(),
@@ -212,11 +243,15 @@ impl JobStore for DbJobStore {
         {
             return Err(StoreError::Persistence);
         }
+        let synthetic = new.operation == "backup_db_slice";
+        if kind_of(&new.operation).is_err() {
+            return Err(StoreError::Persistence);
+        }
         let insert_job = format!(
             "INSERT INTO backup_jobs (id, actor_sub, instance_id, operation, status, \
              state_version, synthetic, components, epoch, correlation_id, created_at, \
-             updated_at, retain_until) \
-             VALUES ($1, $2, $3, $4, 'queued', 0, true, '[]'::jsonb, $5, $6, $7, $7, $8) \
+             updated_at, retain_until, package_id) \
+             VALUES ($1, $2, $3, $4, 'queued', 0, $9, '[]'::jsonb, $5, $6, $7, $7, $8, $10) \
              RETURNING {JOB_COLUMNS}"
         );
         let row = tx
@@ -226,11 +261,13 @@ impl JobStore for DbJobStore {
                     new.id.into(),
                     new.actor_sub.into(),
                     new.instance_id.into(),
-                    OPERATION.into(),
+                    new.operation.clone().into(),
                     new.epoch.into(),
                     new.correlation_id.into(),
                     new.created_at.into(),
                     new.retain_until.into(),
+                    synthetic.into(),
+                    new.package_id.into(),
                 ],
             ))
             .await
@@ -325,25 +362,39 @@ impl JobStore for DbJobStore {
 
     async fn list(
         &self,
-        instance: &str,
+        instances: &[String],
         limit: u32,
         before: Option<JobCursor>,
     ) -> Result<Vec<JobRow>, StoreError> {
+        if instances.is_empty() {
+            return Ok(Vec::new());
+        }
         let limit = i64::from(limit.clamp(1, 101));
-        let (sql, values) = match before {
-            Some(cursor) => (
-                format!("SELECT {JOB_COLUMNS} FROM backup_jobs WHERE instance_id = $1 AND (created_at, id) < ($2, $3) ORDER BY created_at DESC, id DESC LIMIT $4"),
-                vec![
-                    instance.to_owned().into(),
-                    cursor.created_at.into(),
-                    cursor.id.into(),
-                    limit.into(),
-                ],
-            ),
-            None => (
-                format!("SELECT {JOB_COLUMNS} FROM backup_jobs WHERE instance_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2"),
-                vec![instance.to_owned().into(), limit.into()],
-            ),
+        // `instance_id IN ($1..$n)`: one placeholder per allowlisted instance (at most 32).
+        let mut values: Vec<Value> = instances.iter().map(|i| i.clone().into()).collect();
+        let placeholders: Vec<String> = (1..=instances.len()).map(|n| format!("${n}")).collect();
+        let n = instances.len();
+        let sql = match before {
+            Some(cursor) => {
+                values.push(cursor.created_at.into());
+                values.push(cursor.id.into());
+                values.push(limit.into());
+                format!(
+                    "SELECT {JOB_COLUMNS} FROM backup_jobs WHERE instance_id IN ({}) AND (created_at, id) < (${}, ${}) ORDER BY created_at DESC, id DESC LIMIT ${}",
+                    placeholders.join(", "),
+                    n + 1,
+                    n + 2,
+                    n + 3
+                )
+            }
+            None => {
+                values.push(limit.into());
+                format!(
+                    "SELECT {JOB_COLUMNS} FROM backup_jobs WHERE instance_id IN ({}) ORDER BY created_at DESC, id DESC LIMIT ${}",
+                    placeholders.join(", "),
+                    n + 1
+                )
+            }
         };
         self.conn
             .query_all(pg(&sql, values))
@@ -362,8 +413,64 @@ impl JobStore for DbJobStore {
         reason: Option<ReasonCode>,
         comps: Option<Components>,
     ) -> Result<TransitionResult, StoreError> {
+        self.finish(id, expect, to, reason, comps, None, None).await
+    }
+
+    async fn set_step(
+        &self,
+        id: Uuid,
+        expect_version: i64,
+        step: JobStep,
+        deadline: Duration,
+        components: Option<Components>,
+    ) -> Result<TransitionResult, StoreError> {
+        let now = self.clock.now();
+        let deadline_at = chrono::Duration::from_std(deadline)
+            .ok()
+            .and_then(|d| now.checked_add_signed(d))
+            .ok_or(StoreError::Persistence)?;
+        let updated = self
+            .conn
+            .execute(pg(
+                "UPDATE backup_jobs SET step = $1, deadline_at = $2, updated_at = $3, \
+                 components = COALESCE($6::jsonb, components) \
+                 WHERE id = $4 AND status = 'running' AND state_version = $5",
+                vec![
+                    step.as_str().into(),
+                    deadline_at.into(),
+                    now.into(),
+                    id.into(),
+                    expect_version.into(),
+                    components
+                        .map(|c| serde_json::to_string(&c))
+                        .transpose()
+                        .map_err(|_| StoreError::Persistence)?
+                        .into(),
+                ],
+            ))
+            .await
+            .map_err(|e| map_db(&e))?;
+        Ok(if updated.rows_affected() == 1 {
+            TransitionResult::Applied
+        } else {
+            TransitionResult::Lost
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finish(
+        &self,
+        id: Uuid,
+        expect: (BackupJobStatus, i64),
+        to: BackupJobStatus,
+        reason: Option<ReasonCode>,
+        comps: Option<Components>,
+        package_id: Option<Uuid>,
+        step: Option<JobStep>,
+    ) -> Result<TransitionResult, StoreError> {
         let (from, version) = expect;
-        if !is_allowed(from, to) {
+        let operation = self.operation_of(id).await?;
+        if !is_allowed(kind_of(&operation)?, from, to) {
             return Err(StoreError::IllegalTransition { from, to });
         }
         let components = match comps {
@@ -380,7 +487,8 @@ impl JobStore for DbJobStore {
              updated_at = $2, finished_at = COALESCE($3, finished_at), \
              started_at = COALESCE(started_at, $4), \
              reason_code = COALESCE($5, reason_code), \
-             components = COALESCE($6::jsonb, components) \
+             components = COALESCE($6::jsonb, components), \
+             package_id = COALESCE($10, package_id), step = COALESCE($11, step) \
              WHERE id = $7 AND status = $8 AND state_version = $9 \
              RETURNING {JOB_COLUMNS}"
         );
@@ -397,6 +505,8 @@ impl JobStore for DbJobStore {
                     id.into(),
                     status_to_wire(from).into(),
                     version.into(),
+                    package_id.into(),
+                    step.map(|s| s.as_str().to_owned()).into(),
                 ],
             ))
             .await;
@@ -539,7 +649,8 @@ impl JobStore for DbJobStore {
         reason: ReasonCode,
         now: DateTime<Utc>,
     ) -> Result<TransitionResult, StoreError> {
-        if !is_allowed(expected_status, target_status) {
+        let operation = self.operation_of(id).await?;
+        if !is_allowed(kind_of(&operation)?, expected_status, target_status) {
             return Err(StoreError::IllegalTransition {
                 from: expected_status,
                 to: target_status,
@@ -594,6 +705,8 @@ impl JobStore for DbJobStore {
                     actor_sub: None,
                     instance_id: job.instance_id.clone(),
                     job_id: Some(job.id),
+                    source_instance_id: None,
+                    package_id: None,
                     allocation_id: None,
                     operation: "reconciliation".to_owned(),
                     event: AuditEventKind::ReconcileFenced,

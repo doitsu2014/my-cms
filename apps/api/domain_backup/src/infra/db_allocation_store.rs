@@ -97,6 +97,8 @@ impl DbAllocationStore {
                     actor_sub: None,
                     instance_id: self.instance_id.clone(),
                     job_id,
+                    source_instance_id: None,
+                    package_id: None,
                     allocation_id: Some(allocation_id),
                     operation: OPERATION.to_owned(),
                     event,
@@ -317,6 +319,36 @@ impl AllocationStore for DbAllocationStore {
             ver,
         )
         .await
+    }
+
+    async fn mark_written_sized(
+        &self,
+        id: Uuid,
+        ver: i64,
+        actual_bytes: u64,
+    ) -> Result<(), AllocationError> {
+        let actual = i64::try_from(actual_bytes).map_err(|_| AllocationError::Persistence)?;
+        let updated = self
+            .conn
+            .execute(pg(
+                "UPDATE backup_allocations SET state = 'written', \
+                 state_version = state_version + 1, updated_at = $3, \
+                 bytes_reserved = LEAST(bytes_reserved, GREATEST($4, 1)) \
+                 WHERE id = $1 AND state = 'registered' AND state_version = $2",
+                vec![
+                    id.into(),
+                    ver.into(),
+                    self.clock.now().into(),
+                    actual.into(),
+                ],
+            ))
+            .await
+            .map_err(|e| map_db(&e))?;
+        if updated.rows_affected() == 1 {
+            Ok(())
+        } else {
+            Err(AllocationError::Lost)
+        }
     }
 
     async fn release(&self, id: Uuid, ver: i64) -> Result<(), AllocationError> {
@@ -586,7 +618,8 @@ impl AllocationStore for DbAllocationStore {
         let sql = "SELECT a.id, a.job_id, a.storage_key, a.state, a.state_version, a.epoch, \
              a.bytes_reserved, a.expires_at, a.orphan_grace_until, a.cleanup_attempts, \
              a.next_attempt_at, a.last_reason_code, a.created_at, a.updated_at, a.deleted_at, \
-             j.status AS owner_status, j.epoch AS owner_epoch \
+             j.status AS owner_status, j.epoch AS owner_epoch, \
+             EXISTS (SELECT 1 FROM backup_packages p WHERE p.allocation_id = a.id) AS has_package \
              FROM backup_allocations a LEFT JOIN backup_jobs j ON j.id = a.job_id \
              ORDER BY a.created_at, a.id";
         let rows = self
@@ -606,10 +639,14 @@ impl AllocationStore for DbAllocationStore {
                 let owner_epoch = row
                     .try_get("", "owner_epoch")
                     .map_err(|_| AllocationError::Persistence)?;
+                let has_package = row
+                    .try_get("", "has_package")
+                    .map_err(|_| AllocationError::Persistence)?;
                 Ok(AllocationRecoveryRow {
                     allocation,
                     owner_status,
                     owner_epoch,
+                    has_package,
                 })
             })
             .collect()
@@ -678,6 +715,8 @@ impl AllocationStore for DbAllocationStore {
                     actor_sub: None,
                     instance_id: self.instance_id.clone(),
                     job_id,
+                    source_instance_id: None,
+                    package_id: None,
                     allocation_id: Some(id),
                     operation: "reconciliation".to_owned(),
                     event: AuditEventKind::AllocationReconciled,

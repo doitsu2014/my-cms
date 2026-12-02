@@ -798,3 +798,68 @@ fn classify_valid_opaque_name_follows_the_ledger_table() {
         assert_eq!(classify_entry(&e, state), expected, "ledger {state:?}");
     }
 }
+
+// ---------- create_file and open_file (streamed packages) ----------
+
+/// A registered allocation yields a create-new 0600 file bounded by its reservation, and the
+/// bytes written through it come back through `open_file`.
+#[tokio::test]
+async fn create_file_streams_into_a_registered_allocation_and_open_file_reads_it_back() {
+    use std::io::{Read, Write};
+    let tmp = TempDir::new("create-file");
+    let id = Uuid::new_v4();
+    let key = StorageKey::from_allocation_id(id);
+    let storage = open(&tmp, registered(id, 4096));
+    let mut new = storage.create_file(&key).await.expect("create");
+    assert_eq!(new.max_bytes, 4096);
+    new.file.write_all(b"package bytes").unwrap();
+    drop(new);
+    let mut back = String::new();
+    storage
+        .open_file(&key)
+        .await
+        .unwrap()
+        .read_to_string(&mut back)
+        .unwrap();
+    assert_eq!(back, "package bytes");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(alloc_dir(&tmp).join(file_name(id)))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    assert_eq!(
+        storage.create_file(&key).await.unwrap_err(),
+        StorageError::AlreadyExists
+    );
+}
+
+/// Register before write holds for `create_file`; `open_file` never follows a link.
+#[tokio::test]
+async fn create_file_needs_a_registered_allocation_and_open_file_refuses_links() {
+    let tmp = TempDir::new("create-file-refuse");
+    let id = Uuid::new_v4();
+    let key = StorageKey::from_allocation_id(id);
+    let unregistered = open(&tmp, FakeLedger::empty());
+    assert_eq!(
+        unregistered.create_file(&key).await.unwrap_err(),
+        StorageError::NotRegistered
+    );
+    assert_eq!(
+        unregistered.open_file(&key).await.unwrap_err(),
+        StorageError::NotRegistered
+    );
+    #[cfg(unix)]
+    {
+        let target = tmp.path().join("elsewhere");
+        std::fs::write(&target, b"secret").unwrap();
+        std::os::unix::fs::symlink(&target, alloc_dir(&tmp).join(file_name(id))).unwrap();
+        assert_eq!(
+            unregistered.open_file(&key).await.unwrap_err(),
+            StorageError::Ambiguous
+        );
+    }
+}

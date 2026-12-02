@@ -67,6 +67,17 @@ pub struct AllocationRecoveryRow {
     pub allocation: Allocation,
     pub owner_status: Option<BackupJobStatus>,
     pub owner_epoch: Option<i64>,
+    /// A `backup_packages` row references this allocation (an uploaded package has no owner
+    /// job, G1).
+    pub has_package: bool,
+}
+
+impl AllocationRecoveryRow {
+    /// An unexpired package file nobody owns as a job: it must survive reconcile and sweep until
+    /// its own expiry (R7).
+    pub fn is_live_unowned_package(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        self.owner_status.is_none() && self.has_package && self.allocation.expires_at > now
+    }
 }
 
 /// Live = every state other than `deleted` (orphans and `cleanup_failed` included).
@@ -140,6 +151,16 @@ pub trait AllocationStore: Send + Sync {
     ) -> Result<Allocation, AllocationError>;
     /// Conditional `registered -> written` on `state_version` (FN-23).
     async fn mark_written(&self, id: Uuid, ver: i64) -> Result<(), AllocationError>;
+    /// `mark_written`, also shrinking the reservation from the allocation limit to the bytes
+    /// really written, so one small package does not hold a whole allocation of the total budget.
+    async fn mark_written_sized(
+        &self,
+        id: Uuid,
+        ver: i64,
+        _actual_bytes: u64,
+    ) -> Result<(), AllocationError> {
+        self.mark_written(id, ver).await
+    }
     /// Conditional `registered|written -> release_pending`.
     async fn release(&self, id: Uuid, ver: i64) -> Result<(), AllocationError>;
     /// Conditional `release_pending|orphan_discovered(after grace) -> deleting`, with

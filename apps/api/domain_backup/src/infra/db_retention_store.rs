@@ -63,7 +63,7 @@ impl RetentionStore for DbRetentionStore {
         let ids = match tx
             .query_all(pg(
                 "SELECT j.id FROM backup_jobs j \
-                 WHERE j.status IN ('failed', 'incomplete') AND j.retain_until < $1 \
+                 WHERE j.status IN ('failed', 'incomplete', 'succeeded') AND j.retain_until < $1 \
                  AND NOT EXISTS (SELECT 1 FROM backup_allocations a \
                                  WHERE a.job_id = j.id AND a.state <> 'deleted') \
                  ORDER BY j.id",
@@ -88,6 +88,8 @@ impl RetentionStore for DbRetentionStore {
                 actor_sub: None,
                 instance_id: self.instance_id.clone(),
                 job_id: None,
+                source_instance_id: None,
+                package_id: None,
                 allocation_id: None,
                 operation: "retention".to_owned(),
                 event: AuditEventKind::RetentionPurged,
@@ -106,18 +108,28 @@ impl RetentionStore for DbRetentionStore {
                 .map(|i| format!("${i}"))
                 .collect::<Vec<_>>()
                 .join(", ");
+            // Package rows reference their allocation and job: delete them first (G2). A
+            // `recovery-required` job is never purged here, it waits for an operator.
+            let package_sql = format!(
+                "DELETE FROM backup_packages WHERE job_id IN ({placeholders}) \
+                 OR allocation_id IN (SELECT id FROM backup_allocations \
+                                      WHERE state = 'deleted' AND job_id IN ({placeholders}))"
+            );
             let allocation_sql = format!(
                 "DELETE FROM backup_allocations WHERE state = 'deleted' AND job_id IN ({placeholders})"
             );
             let idem_sql =
                 format!("DELETE FROM backup_idempotency WHERE job_id IN ({placeholders})");
-            // Test strategy requires idempotency rows first, then deleted allocations,
-            // then jobs. The audit is already in this same transaction and precedes all.
+            // Order: idempotency rows, package rows, deleted allocations, then jobs. The audit
+            // is already in this same transaction and precedes all.
             let idem_result = match tx.execute(pg(&idem_sql, id_values.clone())).await {
                 Ok(result) => result,
                 Err(error) => return abort(tx, map_db(&error)).await,
             };
             report.idempotency_rows_purged = idem_result.rows_affected();
+            if let Err(error) = tx.execute(pg(&package_sql, id_values.clone())).await {
+                return abort(tx, map_db(&error)).await;
+            }
             let allocation_result = match tx.execute(pg(&allocation_sql, id_values.clone())).await {
                 Ok(result) => result,
                 Err(error) => return abort(tx, map_db(&error)).await,
@@ -129,6 +141,19 @@ impl RetentionStore for DbRetentionStore {
                 Err(error) => return abort(tx, map_db(&error)).await,
             };
             report.jobs_purged = job_result.rows_affected();
+        }
+        // Uploaded packages have no job: their index row goes once the file is gone and the
+        // package has expired.
+        if let Err(error) = tx
+            .execute(pg(
+                "DELETE FROM backup_packages p WHERE p.job_id IS NULL AND p.expires_at < $1 \
+                 AND EXISTS (SELECT 1 FROM backup_allocations a \
+                             WHERE a.id = p.allocation_id AND a.state = 'deleted')",
+                vec![now.into()],
+            ))
+            .await
+        {
+            return abort(tx, map_db(&error)).await;
         }
         tx.commit().await.map_err(|e| map_db(&e))?;
         Ok(report)

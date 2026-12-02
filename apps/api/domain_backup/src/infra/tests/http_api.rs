@@ -35,18 +35,9 @@ use tracing_subscriber::layer::SubscriberExt;
 use uuid::Uuid;
 
 pub(super) fn config(root: &Path) -> BackupConfigState {
-    BackupConfig::load(|key| {
-        Some(match key {
-            "BACKUP_ENABLED" => "true".into(),
-            "BACKUP_INSTANCE_ID" => "local-1".into(),
-            "BACKUP_INSTANCE_LABEL" => "Test local instance".into(),
-            "BACKUP_STORAGE_ROOT" => root.to_string_lossy().into_owned(),
-            "BACKUP_ALLOWED_ORIGINS" => "http://localhost:3002".into(),
-            "BACKUP_REQUEST_TIMEOUT_SECS" => "30".into(),
-            "BACKUP_MAX_HEADER_BYTES" => "16384".into(),
-            _ => return None,
-        })
-    })
+    let dir = crate::test_temp_dir().join(format!("backup-http-{}", Uuid::new_v4()));
+    let env = crate::domain::instance::test_env::env(&dir, root, &[("local-1", "local")]);
+    BackupConfig::load(|key| env.get(key).cloned(), "127.0.0.1")
 }
 
 pub(super) fn test_domain_context(conn: sea_orm::DatabaseConnection) -> DomainContext {
@@ -289,7 +280,11 @@ async fn ts45_instances_and_status_return_the_configured_safe_contract() {
     assert_eq!(instance_json["instances"][0]["environment"], "local");
     assert_eq!(
         instance_json["instances"][0]["capabilities"]["download"],
-        false
+        true
+    );
+    assert_eq!(
+        instance_json["instances"][0]["capabilities"]["restore"],
+        true
     );
     let (status, status_json) = body(
         app.clone()
@@ -300,7 +295,7 @@ async fn ts45_instances_and_status_return_the_configured_safe_contract() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(status_json["state"], "ready");
-    assert_eq!(status_json["synthetic_only"], true);
+    assert!(status_json.get("synthetic_only").is_none());
     assert_eq!(status_json["cleanup"]["pending"], 0);
     assert_eq!(status_json["cleanup"]["exhausted"], 0);
     assert_eq!(status_json["cleanup"]["orphan_discovered"], 0);
@@ -569,7 +564,7 @@ async fn ts45_instances_and_status_return_the_configured_safe_contract() {
     let (conflict_status, conflict) =
         body(app.clone().oneshot(concurrent_create).await.unwrap()).await;
     assert_eq!(conflict_status, StatusCode::CONFLICT);
-    assert_eq!(conflict["reason_code"], "CONCURRENCY_LIMIT");
+    assert_eq!(conflict["reason_code"], "INSTANCE_BUSY");
     assert_eq!(
         jobs_for_instance(&db.conn, "local-1").await,
         jobs_after_accept
@@ -858,7 +853,7 @@ async fn ts04_foreign_and_unknown_ids_are_the_same_404_and_ts49_is_safe() {
         Some("application/json"),
         Some(replay_key),
         br#"{"instance_id":"local-1"}"#,
-        "local-1",
+        &["local-1".to_owned()],
     )
     .unwrap();
     let replay_handler = CreateJobHandler::new(
@@ -1120,10 +1115,12 @@ async fn ts17_store_outage_paths_are_safe_and_status_stays_200_degraded() {
 
 /// WU-10 / F-37 + F-16: the production composition must drive the worker. Without a worker
 /// driver a job created through the composed API stays `queued` until the sweeper fails it
-/// with `DISPATCH_FAILED` (FD 7.1), so AC-002 S1 could never reach `incomplete` in production.
+/// with `DISPATCH_FAILED` (FD 7.1). The configured instance here has no reachable database, so
+/// the real capture adapter fails and the job ends `failed` with `ADAPTER_ERROR` (the happy path
+/// needs a Supabase stack: `real_capture.rs`).
 #[tokio::test]
 #[ignore = "requires Docker for PostgreSQL testcontainer"]
-async fn f37_started_service_runs_a_created_job_to_incomplete() {
+async fn f37_started_service_runs_a_created_job_to_a_terminal_state() {
     use crate::service::DomainBackupService;
     use domain_interface::DomainService;
 
@@ -1167,8 +1164,8 @@ async fn f37_started_service_runs_a_created_job_to_incomplete() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(job["job"]["status"], "incomplete", "{job}");
-    assert_eq!(job["job"]["reason_code"], "REQUIRED_COMPONENTS_UNAVAILABLE");
+    assert_eq!(job["job"]["status"], "failed", "{job}");
+    assert_eq!(job["job"]["reason_code"], "ADAPTER_ERROR");
     assert_eq!(job["job"]["download_eligible"], false);
     assert_eq!(service.worker_step().await, 0, "nothing left to run");
 }

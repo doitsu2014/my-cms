@@ -14,12 +14,23 @@ const POSTS_IDS: &[&str] = &[
 ];
 const SEO_IDS: &[&str] = &["m20260822_000001_seo_head_assets"];
 
+/// Tables after the U1 migrations (000001 and 000002).
+const TABLES_U1: &[&str] = &[
+    "backup_allocations",
+    "backup_audit",
+    "backup_epoch",
+    "backup_idempotency",
+    "backup_jobs",
+];
+
+/// Tables after every migration (000003 adds `backup_packages`).
 const TABLES: &[&str] = &[
     "backup_allocations",
     "backup_audit",
     "backup_epoch",
     "backup_idempotency",
     "backup_jobs",
+    "backup_packages",
 ];
 
 // ---------- helpers ----------
@@ -251,7 +262,7 @@ fn backup_uses_its_own_migration_table() {
 
 /// TS-34. Structural (passes against the shell): declared ids match the migration names.
 #[test]
-fn migrator_lists_the_two_backup_migrations_in_order() {
+fn migrator_lists_the_backup_migrations_in_order() {
     let names: Vec<String> = Migrator::migrations()
         .iter()
         .map(|m| m.name().to_string())
@@ -261,7 +272,8 @@ fn migrator_lists_the_two_backup_migrations_in_order() {
         BACKUP_MIGRATION_IDS,
         &[
             "m20261122_000001_backup_core",
-            "m20261122_000002_backup_terminal_guards"
+            "m20261122_000002_backup_terminal_guards",
+            "m20261202_000003_backup_restore"
         ]
     );
     assert_eq!(
@@ -269,7 +281,7 @@ fn migrator_lists_the_two_backup_migrations_in_order() {
         BACKUP_MIGRATION_IDS.to_vec()
     );
     let descriptors = super::migration_descriptors();
-    assert_eq!(descriptors.len(), 2);
+    assert_eq!(descriptors.len(), BACKUP_MIGRATION_IDS.len());
     for (descriptor, id) in descriptors.iter().zip(BACKUP_MIGRATION_IDS) {
         assert_eq!(descriptor.id, *id);
         assert!(descriptor.depends_on.is_empty(), "{}", descriptor.id);
@@ -280,7 +292,7 @@ fn migrator_lists_the_two_backup_migrations_in_order() {
 
 #[tokio::test]
 #[ignore = "requires Docker for PostgreSQL testcontainer"]
-async fn fresh_database_gets_all_five_backup_tables() {
+async fn fresh_database_gets_all_six_backup_tables() {
     let db = backup_test_db().await;
     assert_eq!(existing_tables(&db.conn).await, expected(TABLES));
 }
@@ -311,7 +323,7 @@ async fn second_up_is_a_no_op() {
     let db = backup_test_db().await;
     let sql = "SELECT version || '@' || applied_at::text AS v FROM seaql_migrations_backup ORDER BY version";
     let before = strings(&db.conn, sql, "v").await;
-    assert_eq!(before.len(), 2);
+    assert_eq!(before.len(), BACKUP_MIGRATION_IDS.len());
     Migrator::up(&db.conn, None).await.expect("second up");
     assert_eq!(before, strings(&db.conn, sql, "v").await);
     assert_eq!(existing_tables(&db.conn).await, expected(TABLES));
@@ -347,7 +359,7 @@ async fn upgrade_from_000001_to_000002() {
         versions(&db.conn, "seaql_migrations_backup").await,
         vec![BACKUP_MIGRATION_IDS[0].to_string()]
     );
-    assert_eq!(existing_tables(&db.conn).await, expected(TABLES));
+    assert_eq!(existing_tables(&db.conn).await, expected(TABLES_U1));
     let checks = constraint_defs(&db.conn, "backup_jobs", "c").await;
     constraint_named(&checks, "status CHECK", is_status_values_check);
     constraint_named(&checks, "U1 guard CHECK", is_u1_guard_check);
@@ -377,17 +389,18 @@ async fn upgrade_from_000001_to_000002() {
         .any(|t| t.contains("backup_audit_append_only")));
 }
 
-/// TS-34/TS-66 mirror: reverting only 000002 drops the jobs guard, keeps the audit guard.
+/// TS-34/TS-66 mirror: reverting 000003 and 000002 drops the packages table and the jobs
+/// guard, keeps the audit guard.
 #[tokio::test]
 #[ignore = "requires Docker for PostgreSQL testcontainer"]
 async fn down_one_step_removes_only_the_jobs_trigger() {
     let db = backup_test_db().await;
-    Migrator::down(&db.conn, Some(1)).await.expect("down 1");
+    Migrator::down(&db.conn, Some(2)).await.expect("down 2");
     assert_eq!(
         versions(&db.conn, "seaql_migrations_backup").await,
         vec![BACKUP_MIGRATION_IDS[0].to_string()]
     );
-    assert_eq!(existing_tables(&db.conn).await, expected(TABLES));
+    assert_eq!(existing_tables(&db.conn).await, expected(TABLES_U1));
     let triggers = trigger_defs(&db.conn).await;
     assert_eq!(triggers.len(), 1, "{triggers:?}");
     assert!(
@@ -476,6 +489,8 @@ async fn backup_jobs_columns_match_the_contract() {
             "actor_sub|text|NO",
             "instance_id|text|NO",
             "operation|text|NO",
+            "package_id|uuid|YES",
+            "step|text|YES",
             "status|text|NO",
             "state_version|bigint|NO",
             "synthetic|boolean|NO",
@@ -526,6 +541,8 @@ async fn other_backup_table_columns_match_the_contract() {
             "reason_code|text|YES",
             "digest|character(64)|YES",
             "correlation_id|text|NO",
+            "source_instance_id|text|YES",
+            "package_id|uuid|YES",
         ])
     );
     assert_eq!(
@@ -659,6 +676,7 @@ async fn status_column_accepts_every_documented_value_when_u1_guard_is_removed()
     let defs = constraint_defs(&db.conn, "backup_jobs", "c").await;
     let u1 = constraint_named(&defs, "U1 guard CHECK", is_u1_guard_check);
     let operation = constraint_named(&defs, "operation CHECK", is_operation_check);
+    let synthetic = constraint_named(&defs, "synthetic CHECK", |d| d.contains("synthetic"));
     let txn = sea_orm::TransactionTrait::begin(&db.conn)
         .await
         .expect("begin");
@@ -672,6 +690,11 @@ async fn status_column_accepts_every_documented_value_when_u1_guard_is_removed()
         &format!("ALTER TABLE backup_jobs DROP CONSTRAINT {operation}"),
     )
     .await;
+    exec_in(
+        &txn,
+        &format!("ALTER TABLE backup_jobs DROP CONSTRAINT {synthetic}"),
+    )
+    .await;
     for (i, status) in [
         "queued",
         "running",
@@ -683,7 +706,10 @@ async fn status_column_accepts_every_documented_value_when_u1_guard_is_removed()
     .iter()
     .enumerate()
     {
-        let finished = matches!(*status, "failed" | "incomplete");
+        let finished = matches!(
+            *status,
+            "failed" | "incomplete" | "succeeded" | "recovery-required"
+        );
         let sql = job_sql(500 + i as u32, &format!("inst-d10-{i}"), status, finished)
             .replace("'backup_db_slice'", "'other_kind'");
         exec_in(&txn, &sql).await;
@@ -1428,4 +1454,164 @@ async fn audit_digest_is_char_64() {
         .await,
         "64"
     );
+}
+
+// ---------- 000003: real backup and restore (R5, R10, AC12) ----------
+
+/// A job row of `operation` in `status` (terminal rows get `finished_at`).
+fn kind_job_sql(n: u32, instance: &str, operation: &str, status: &str) -> String {
+    let finished = matches!(
+        status,
+        "failed" | "incomplete" | "succeeded" | "recovery-required"
+    );
+    let fin = if finished { "now()" } else { "NULL" };
+    let synthetic = operation == "backup_db_slice";
+    format!(
+        "INSERT INTO backup_jobs (id, actor_sub, instance_id, operation, status, synthetic, epoch, \
+         correlation_id, created_at, updated_at, finished_at, retain_until) VALUES \
+         ('{}', 'admin', '{instance}', '{operation}', '{status}', {synthetic}, 1, 'corr-{n}', now(), \
+         now(), {fin}, now() + interval '30 days')",
+        uuid(n)
+    )
+}
+
+fn wire(status: crate::domain::status::BackupJobStatus) -> &'static str {
+    use crate::domain::status::BackupJobStatus::*;
+    match status {
+        Queued => "queued",
+        Running => "running",
+        Succeeded => "succeeded",
+        Failed => "failed",
+        RecoveryRequired => "recovery-required",
+        Incomplete => "incomplete",
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker for PostgreSQL testcontainer"]
+async fn operation_and_synthetic_checks_accept_only_the_three_kinds() {
+    let db = backup_test_db().await;
+    exec_ok(&db.conn, &kind_job_sql(1, "i1", "backup", "queued")).await;
+    exec_ok(&db.conn, &kind_job_sql(2, "i2", "restore", "queued")).await;
+    exec_ok(
+        &db.conn,
+        &kind_job_sql(3, "i3", "backup_db_slice", "queued"),
+    )
+    .await;
+    assert_rejected(
+        try_exec(&db.conn, &kind_job_sql(4, "i4", "other_kind", "queued")).await,
+        "violates check constraint",
+        "unknown operation",
+    );
+    // synthetic is exactly "is the legacy kind".
+    for (n, operation, synthetic) in [(5, "backup", "true"), (6, "backup_db_slice", "false")] {
+        let sql = kind_job_sql(n, &format!("i{n}"), operation, "queued")
+            .replace("'queued', true", &format!("'queued', {synthetic}"))
+            .replace("'queued', false", &format!("'queued', {synthetic}"));
+        assert_rejected(try_exec(&db.conn, &sql).await, "synthetic_check", operation);
+    }
+    // A terminal row needs finished_at and a running row must not have it (all four terminals).
+    for status in ["succeeded", "recovery-required"] {
+        let sql = kind_job_sql(10, "i10", "restore", status)
+            .replace("now(), now() + interval", "NULL, now() + interval");
+        assert_rejected(
+            try_exec(&db.conn, &sql).await,
+            "terminal_finished_check",
+            status,
+        );
+    }
+}
+
+/// AC12: the trigger accepts exactly the edges `is_allowed` allows, for every kind.
+#[tokio::test]
+#[ignore = "requires Docker for PostgreSQL testcontainer"]
+async fn trigger_matches_the_state_machine_for_every_kind_and_edge() {
+    use crate::domain::state_machine::is_allowed;
+    use crate::domain::status::{BackupJobStatus, JobKind};
+    let db = backup_test_db().await;
+    let mut n = 100u32;
+    for kind in [JobKind::BackupDbSlice, JobKind::Backup, JobKind::Restore] {
+        for from in BackupJobStatus::ALL {
+            // The legacy U1 guard forbids inserting these two directly for backup_db_slice.
+            if kind == JobKind::BackupDbSlice
+                && matches!(
+                    from,
+                    BackupJobStatus::Succeeded | BackupJobStatus::RecoveryRequired
+                )
+            {
+                continue;
+            }
+            for to in BackupJobStatus::ALL {
+                n += 1;
+                let instance = format!("inst-{n}");
+                // Terminal sources never share the instance slot; active ones are unique per instance.
+                exec_ok(
+                    &db.conn,
+                    &kind_job_sql(n, &instance, kind.as_str(), wire(from)),
+                )
+                .await;
+                let terminal_to = !matches!(to, BackupJobStatus::Queued | BackupJobStatus::Running);
+                let set = if terminal_to {
+                    format!("status = '{}', finished_at = now()", wire(to))
+                } else {
+                    format!("status = '{}', finished_at = NULL", wire(to))
+                };
+                let result = try_exec(&db.conn, &set_job(n, &set)).await;
+                if from == to {
+                    continue; // a same-status update is a no-edge write, not a transition
+                }
+                assert_eq!(
+                    result.is_ok(),
+                    is_allowed(kind, from, to),
+                    "{kind:?} {from:?} -> {to:?}: {result:?}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker for PostgreSQL testcontainer"]
+async fn packages_table_rules_and_no_job_package_foreign_key() {
+    let db = backup_test_db().await;
+    // G2: backup_jobs.package_id is a plain column, backup_packages.job_id keeps its FK.
+    let job_fks = constraint_defs(&db.conn, "backup_jobs", "f").await;
+    assert!(job_fks.is_empty(), "no FK on backup_jobs: {job_fks:?}");
+    let pkg_fks = constraint_defs(&db.conn, "backup_packages", "f").await;
+    assert!(pkg_fks.iter().any(|d| d.contains("job_id")), "{pkg_fks:?}");
+    assert!(
+        pkg_fks.iter().any(|d| d.contains("allocation_id")),
+        "{pkg_fks:?}"
+    );
+    exec_ok(&db.conn, &kind_job_sql(1, "i1", "backup", "queued")).await;
+    exec_ok(&db.conn, &allocation_sql(2, "registered", 10, 0)).await;
+    let package = |n: u32, kind: &str, bytes: i64, alloc: u32| {
+        format!(
+            "INSERT INTO backup_packages (id, kind, instance_id, actor_sub, job_id, allocation_id, \
+             sha256, bytes, manifest, created_at, expires_at) VALUES ('{}', '{kind}', 'i1', 'admin', \
+             NULL, '{}', '{}', {bytes}, '{{}}', now(), now() + interval '1 day')",
+            uuid(n),
+            uuid(alloc),
+            "a".repeat(64)
+        )
+    };
+    exec_ok(&db.conn, &package(10, "created", 5, 2)).await;
+    assert_rejected(
+        try_exec(&db.conn, &package(11, "created", 5, 2)).await,
+        "backup_packages_allocation_id_idx",
+        "one package per allocation",
+    );
+    exec_ok(&db.conn, &allocation_sql(3, "registered", 10, 0)).await;
+    for (n, kind, bytes) in [
+        (12, "bogus", 5),
+        (13, "created", 0),
+        (14, "created", 268_435_457),
+    ] {
+        assert_rejected(
+            try_exec(&db.conn, &package(n, kind, bytes, 3)).await,
+            "violates check constraint",
+            kind,
+        );
+    }
+    exec_ok(&db.conn, &package(15, "recovery_point", 268_435_456, 3)).await;
 }

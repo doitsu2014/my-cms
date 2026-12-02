@@ -1,16 +1,20 @@
 //! Pure job state-machine guard. F-15, functional-design 7.1.
 
-use crate::domain::status::BackupJobStatus;
+use crate::domain::status::{BackupJobStatus, JobKind};
 
-/// True when a U1 job may move from `from` to `to`.
-///
-/// Exactly four edges exist; `succeeded` and `recovery-required` are unreachable in U1.
-pub fn is_allowed(from: BackupJobStatus, to: BackupJobStatus) -> bool {
+/// Allowed edges (mirrors the `backup_jobs_terminal_immutable_fn` trigger, AC12):
+/// `queued -> running|failed`; `running -> failed`; `running -> incomplete` only for the
+/// legacy `backup_db_slice`; `running -> succeeded` only for `backup` and `restore`;
+/// `running -> recovery-required` only for `restore`. Terminal states have no edges.
+pub fn is_allowed(kind: JobKind, from: BackupJobStatus, to: BackupJobStatus) -> bool {
     use BackupJobStatus::*;
-    matches!(
-        (from, to),
-        (Queued, Running) | (Queued, Failed) | (Running, Incomplete) | (Running, Failed)
-    )
+    match (from, to) {
+        (Queued, Running) | (Queued, Failed) | (Running, Failed) => true,
+        (Running, Incomplete) => kind == JobKind::BackupDbSlice,
+        (Running, Succeeded) => matches!(kind, JobKind::Backup | JobKind::Restore),
+        (Running, RecoveryRequired) => kind == JobKind::Restore,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -18,45 +22,47 @@ mod tests {
     use super::*;
     use BackupJobStatus::*;
 
-    /// TS-11 (pure part), AC-002 S3, T-06.
+    const KINDS: [JobKind; 3] = [JobKind::BackupDbSlice, JobKind::Backup, JobKind::Restore];
+
     #[test]
-    fn no_transition_reaches_succeeded_or_recovery_required() {
+    fn legacy_jobs_never_reach_succeeded_or_recovery_required() {
         for from in BackupJobStatus::ALL {
             for to in [Succeeded, RecoveryRequired] {
-                assert!(
-                    !is_allowed(from, to),
-                    "{from:?} -> {to:?} must not be allowed for a U1 job"
-                );
+                assert!(!is_allowed(JobKind::BackupDbSlice, from, to));
             }
         }
     }
 
-    /// TS-11: terminal states (incomplete, failed) and the unreachable values have no way out.
     #[test]
     fn terminal_states_have_no_outgoing_transitions() {
-        for from in [Incomplete, Failed, Succeeded, RecoveryRequired] {
-            for to in BackupJobStatus::ALL {
-                assert!(!is_allowed(from, to), "{from:?} -> {to:?} must be rejected");
+        for kind in KINDS {
+            for from in [Incomplete, Failed, Succeeded, RecoveryRequired] {
+                for to in BackupJobStatus::ALL {
+                    assert!(!is_allowed(kind, from, to), "{kind:?} {from:?} -> {to:?}");
+                }
             }
         }
     }
 
-    /// F-15 / functional-design 7.1: exactly four edges are allowed.
     #[test]
-    fn only_the_four_u1_edges_are_allowed() {
-        let allowed = [
-            (Queued, Running),
-            (Queued, Failed),
-            (Running, Incomplete),
-            (Running, Failed),
-        ];
-        for (from, to) in allowed {
-            assert!(is_allowed(from, to), "{from:?} -> {to:?} must be allowed");
-        }
-        for from in BackupJobStatus::ALL {
-            for to in BackupJobStatus::ALL {
-                if !allowed.contains(&(from, to)) {
-                    assert!(!is_allowed(from, to), "{from:?} -> {to:?} must be rejected");
+    fn exactly_the_documented_edges_are_allowed_per_kind() {
+        let common = [(Queued, Running), (Queued, Failed), (Running, Failed)];
+        let extra = |kind: JobKind| -> Vec<(BackupJobStatus, BackupJobStatus)> {
+            match kind {
+                JobKind::BackupDbSlice => vec![(Running, Incomplete)],
+                JobKind::Backup => vec![(Running, Succeeded)],
+                JobKind::Restore => vec![(Running, Succeeded), (Running, RecoveryRequired)],
+            }
+        };
+        for kind in KINDS {
+            let allowed: Vec<_> = common.iter().copied().chain(extra(kind)).collect();
+            for from in BackupJobStatus::ALL {
+                for to in BackupJobStatus::ALL {
+                    assert_eq!(
+                        is_allowed(kind, from, to),
+                        allowed.contains(&(from, to)),
+                        "{kind:?} {from:?} -> {to:?}"
+                    );
                 }
             }
         }

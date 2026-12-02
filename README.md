@@ -166,48 +166,40 @@ pnpm --dir ../ducth-dev-website test
 pnpm --dir ../ducth-dev-website build
 ```
 
-## Backup and restore (U1) configuration
+## Backup and restore configuration
 
-The backup slice is administrator-only, localhost-only and uses synthetic fixtures. It is off unless `BACKUP_ENABLED=true`, and it forces itself off (`NON_LOOPBACK_BIND`) when the gateway binds a non-loopback `HOST`; the Compose stack sets `HOST=0.0.0.0`, so it stays disabled there. A missing or invalid key never stops the CMS: backup is disabled with `INVALID_CONFIG` and `GET /backup/status` reports the reason. The `/backup/**` routes sit behind the administrator auth layer, a request timeout and a header-size limit (the two required values below). Bearer tokens are the only accepted credential.
+Backup and restore is administrator-only. It backs up and restores the database (app schemas plus the `auth` users, identities and sessions) and Supabase Storage objects of an allowlisted instance, as one encrypted ZIP package (AES-256-GCM, a per-package data key wrapped by a master key). It is off unless `BACKUP_ENABLED=true`; a missing or invalid key never stops the CMS: backup is disabled with `INVALID_CONFIG` and `GET /backup/status` reports the reason. The `/backup/**` routes sit behind the administrator auth layer, a request timeout and a header-size limit. Bearer tokens are the only accepted credential.
 
-Every key is read by `apps/api/domain_backup/src/domain/config.rs`. Keys marked fixed accept only the owner-approved value: any other value disables backup with `INVALID_CONFIG`.
+Transport: when the gateway binds a loopback `HOST` (`127.0.0.1`, `::1`) the strict loopback Host check applies. Any other bind (the Compose stack uses `HOST=0.0.0.0`) is the proxied transport: it needs `BACKUP_ALLOWED_HOSTS` and a request that carries exactly one `X-Forwarded-Proto: https` from the trusted proxy, else `403 TLS_REQUIRED`. The API port is published on `127.0.0.1` only, so that header can come only from Traefik. A package holds password hashes and is encrypted, but treat the master key and the instances file as secrets.
+
+Every key is read by `apps/api/domain_backup/src/domain/config.rs`. Keys marked fixed accept only the owner-approved value; any other value disables backup with `INVALID_CONFIG`.
 
 | Key | Default or required value | Notes |
 | --- | --- | --- |
 | `BACKUP_ENABLED` | default: unset (disabled, `NOT_CONFIGURED`) | Must be exactly `true` to enable. |
-| `BACKUP_INSTANCE_ID` | required when enabled | Stable id of the configured instance; no default. |
-| `BACKUP_INSTANCE_LABEL` | required when enabled | Display label returned by the API; no default. |
-| `BACKUP_STORAGE_ROOT` | required when enabled | Absolute, link-free, private (mode 0700) directory for synthetic fixtures. Not the legacy `BACKUP_LOCAL_ROOT`. |
+| `BACKUP_INSTANCES_FILE` | default `/run/secrets/backup_instances` | JSON array of instances (`id`, `label`, `environment` `local`/`staging`/`production`, `db_url`, `storage_url`, `service_role_key`, `app_schemas`). A Docker secret; on Unix the file mode must be 0600 or 0400. Non-`local` instances need `sslmode=require` or `verify-full` and an `https` Storage URL. Restore into `production` is disabled in code. |
+| `BACKUP_ENCRYPTION_KEY_FILE` | default `/run/secrets/backup_encryption_key` | Base64 of the 32-byte master key (Docker secret, mode 0600 or 0400). Keep an offline copy: a package cannot be decrypted without it. |
+| `BACKUP_ENCRYPTION_KEY_ID` | required when enabled | Label of the master key, recorded in each package manifest. |
+| `BACKUP_STORAGE_ROOT` | required when enabled | Absolute, link-free, private (mode 0700) directory for packages, uploads and restore temp files (the `backup_staging` volume). |
 | `BACKUP_ALLOWED_ORIGINS` | required when enabled | Comma-separated exact origins, for example `http://localhost:3002`; no wildcard. |
-| `BACKUP_REQUEST_TIMEOUT_SECS` | required when enabled; owner-approved value `30` | Ingress timeout (CFG-17). The API answers 408 `REQUEST_TIMEOUT` past it. No built-in default: the key must be set, to `30` unless the owner approves another value. |
-| `BACKUP_MAX_HEADER_BYTES` | required when enabled; owner-approved value `16384` | Header-size limit (CFG-18), name plus value bytes of all headers. The API answers 431 `HEADER_TOO_LARGE` over it, before authentication. No built-in default: set it to `16384` unless the owner approves another value. |
-| `BACKUP_STAGING_EXPIRY_SECS` | default `86400` (fixed) | Staging expiry, 24 h. |
+| `BACKUP_ALLOWED_HOSTS` | required for a non-loopback bind | Comma-separated Host names (optional `:port`) the proxy forwards, for example `cms-api.ducth.dev`. |
+| `BACKUP_REQUEST_TIMEOUT_SECS` | required when enabled; owner-approved value `30` | Ingress timeout (CFG-17). The API answers 408 `REQUEST_TIMEOUT` past it, except for the package upload, which uses `BACKUP_UPLOAD_TIMEOUT_SECS`. |
+| `BACKUP_MAX_HEADER_BYTES` | required when enabled; owner-approved value `16384` | Header-size limit (CFG-18), name plus value bytes of all headers. The API answers 431 `HEADER_TOO_LARGE` over it, before authentication. |
+| `BACKUP_MAX_STORAGE_OBJECTS` | default `10000`, range 1..100000 | Maximum Storage objects in one backup; more fails the job. |
+| `BACKUP_UPLOAD_TIMEOUT_SECS` | default `600`, range 10..3600 | Deadline of one package upload. |
+| `BACKUP_JOB_DEADLINE_SECS` | default `600`, range 60..3600 | Budget of one job step (capture, package, each restore step, rollback). |
+| `BACKUP_ALLOC_MAX_BYTES` | default `268435456`, range 1 MiB..256 MiB | Largest package or upload. |
+| `BACKUP_TOTAL_MAX_BYTES` | default `1073741824`, at least `BACKUP_ALLOC_MAX_BYTES` | Total bytes across allocations. |
+| `BACKUP_STAGING_EXPIRY_SECS` | default `86400` (fixed) | Allocation expiry, 24 h (uploads; created packages are kept 30 days). |
 | `BACKUP_ORPHAN_GRACE_SECS` | default `3600` (fixed) | Orphan grace, 1 h. |
 | `BACKUP_SWEEP_INTERVAL_SECS` | default `900` (fixed) | Sweep period, 15 min. |
 | `BACKUP_CLEANUP_MAX_ATTEMPTS` | default `3` (fixed) | Cleanup retries. |
 | `BACKUP_CLEANUP_BACKOFF_SECS` | default `60` (fixed) | Cleanup backoff, 1 min. |
-| `BACKUP_JOB_DEADLINE_SECS` | default `600` (fixed) | Job deadline, 10 min. |
 | `BACKUP_MAX_CONCURRENT_JOBS` | default `1` (fixed) | One queued or running job. |
-| `BACKUP_ALLOC_MAX_BYTES` | default `268435456` (fixed) | 256 MiB per allocation. |
-| `BACKUP_TOTAL_MAX_BYTES` | default `1073741824` (fixed) | 1 GiB across allocations. |
 | `BACKUP_RETENTION_DAYS` | default `30` (fixed) | Audit and job retention. |
 | `BACKUP_ESCALATION_OWNER` | default `project_owner` (fixed) | Escalation owner shown in status. |
 
-### U2 capture configuration (not wired or enabled)
-
-The U2 real-capture configuration parser is a fail-closed library boundary only; it is not composed into the running gateway or worker. `BACKUP_REAL_DATA_ENABLED` remains false/unset, no real-data capture path is available, and these keys do not authorize live data access. Any eventual integration remains restricted to synthetic disposable-stack verification until all required evidence and explicit security/privacy acceptance exist. The parser requires an already-existing private package directory; it does not create one.
-
-| Key | Default or required value | Notes |
-| --- | --- | --- |
-| `BACKUP_REAL_DATA_ENABLED` | default: unset (disabled) | Must be exactly `true` to request the U2 capability; separate readiness and policy controls are still required. |
-| `BACKUP_PACKAGE_ROOT` | required when requested | Existing absolute private directory, mode 0700 on Unix; distinct from U1 fixture staging. |
-| `BACKUP_MAX_CAPTURE_BYTES` | required when requested | Finite positive cap, to be set only from synthetic benchmark evidence. |
-| `BACKUP_MAX_STORAGE_OBJECTS` | required when requested | Finite positive cap, to be set only from synthetic benchmark evidence. |
-| `BACKUP_JOB_DEADLINE_SECS` | required when requested | Finite positive whole seconds; no U1 fallback. |
-| `BACKUP_STORAGE_DOWNLOAD_CONCURRENCY` | required when requested | Finite positive concurrency bound. |
-| `BACKUP_QUIESCENCE_BUDGET_SECS` | required when requested; strictly less than 30 | Positive whole seconds; invalid/missing value disables the parser state. This setting does not prove an all-writer pause or meet the accepted end-to-end outage ceiling. |
-
-The operator CLI `my-cms-api backup` is a separate, fail-closed surface with its own keys, `BACKUP_S3_ENDPOINT` and `BACKUP_LOCAL_ROOT`. They are unrelated to the keys above.
+The operator CLI `my-cms-api backup decrypt <package.zip> <out-dir>` verifies and decrypts a package offline with the same master key (read from `BACKUP_ENCRYPTION_KEY_FILE`); any other `backup` subcommand prints usage and exits non-zero. See `docs/features/backup-restore.md` for the restore drill.
 
 Backup tables use their own migration table, `seaql_migrations_backup`; the backup migrations run on every `migrate up` and gateway start, whether or not backup is enabled. `my-cms-api migrate down` and `migrate status` cover the posts migrator only; `migrate --list` prints the posts, SEO and backup identities in that order.
 

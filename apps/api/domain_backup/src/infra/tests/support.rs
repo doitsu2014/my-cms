@@ -221,7 +221,13 @@ pub(super) fn wire(s: BackupJobStatus) -> &'static str {
 }
 
 pub(super) fn is_terminal(s: BackupJobStatus) -> bool {
-    matches!(s, BackupJobStatus::Failed | BackupJobStatus::Incomplete)
+    matches!(
+        s,
+        BackupJobStatus::Failed
+            | BackupJobStatus::Incomplete
+            | BackupJobStatus::Succeeded
+            | BackupJobStatus::RecoveryRequired
+    )
 }
 
 pub(super) fn hex64(a: u128, b: u128) -> String {
@@ -234,6 +240,8 @@ pub(super) fn new_job(instance: &str) -> NewJob {
         id,
         actor_sub: "admin-sub-1".to_owned(),
         instance_id: instance.to_owned(),
+        operation: "backup_db_slice".to_owned(),
+        package_id: None,
         correlation_id: format!("corr-{id}"),
         epoch: 3,
         created_at: t0(),
@@ -367,6 +375,8 @@ pub(super) struct Seed {
     pub created_at: DateTime<Utc>,
     pub reason: Option<String>,
     pub components: String,
+    pub operation: &'static str,
+    pub step: Option<&'static str>,
 }
 
 impl Seed {
@@ -378,7 +388,15 @@ impl Seed {
             created_at: t0() - Duration::hours(1),
             reason: None,
             components: "[]".to_owned(),
+            operation: "backup_db_slice",
+            step: None,
         }
+    }
+    /// A `restore` job at `step` (the U1 `backup_db_slice` default is the legacy synthetic job).
+    pub fn restore(mut self, step: &'static str) -> Self {
+        self.operation = "restore";
+        self.step = Some(step);
+        self
     }
     pub fn version(mut self, v: i64) -> Self {
         self.version = v;
@@ -406,9 +424,9 @@ pub(super) async fn seed(c: &impl ConnectionTrait, s: Seed) -> Uuid {
         c,
         "INSERT INTO backup_jobs (id, actor_sub, instance_id, operation, status, state_version, \
          reason_code, components, epoch, correlation_id, created_at, updated_at, started_at, \
-         finished_at, retain_until) \
-         VALUES ($1, 'seed-actor', $2, 'backup_db_slice', $3, $4, $5, $6::jsonb, 1, $7, $8, $8, \
-         $9, $10, $11)",
+         finished_at, retain_until, step, synthetic) \
+         VALUES ($1, 'seed-actor', $2, $12, $3, $4, $5, $6::jsonb, 1, $7, $8, $8, \
+         $9, $10, $11, $13, $12::text = 'backup_db_slice')",
         vec![
             id.into(),
             s.instance.into(),
@@ -421,6 +439,8 @@ pub(super) async fn seed(c: &impl ConnectionTrait, s: Seed) -> Uuid {
             started.into(),
             finished.into(),
             (s.created_at + Duration::days(30)).into(),
+            s.operation.into(),
+            s.step.into(),
         ],
     )
     .await;

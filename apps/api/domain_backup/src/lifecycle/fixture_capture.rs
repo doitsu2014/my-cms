@@ -1,6 +1,6 @@
 //! `FixtureCaptureAdapter` (FN-17): writes one fixed synthetic fixture through
-//! `FixtureStorage` and reports the U1 components. The only `CaptureAdapter` in the
-//! crate (T-05, ADR-001): real-data capture is not authorised.
+//! `FixtureStorage` and reports the U1 components. Test-only: the real adapter is
+//! `infra::supabase::PgStorageCaptureAdapter`.
 
 use async_trait::async_trait;
 use std::fmt;
@@ -10,9 +10,7 @@ use crate::ports::capture::{CaptureAdapter, CaptureContext, CaptureError, Captur
 use crate::ports::fixture_storage::{FixtureStorage, StorageError};
 use crate::ports::job_store::{ComponentName, ComponentOutcome, ComponentState, Components};
 
-/// Fixed synthetic fixture size in bytes: a code constant, well under CFG-12
-/// (IFC section 8, non-owner guard [E]).
-pub const FIXTURE_BYTES: u64 = 4096;
+pub use crate::lifecycle::worker::FIXTURE_BYTES;
 
 pub struct FixtureCaptureAdapter {
     #[allow(dead_code)]
@@ -50,22 +48,23 @@ impl CaptureAdapter for FixtureCaptureAdapter {
         match result {
             Ok(()) => Ok(CaptureOutcome {
                 components: Components(vec![
-                    ComponentState {
-                        name: ComponentName::Database,
-                        state: ComponentOutcome::SyntheticCaptured,
-                        reason_code: Some("DB_SYNTHETIC_ONLY".to_owned()),
-                    },
-                    ComponentState {
-                        name: ComponentName::Auth,
-                        state: ComponentOutcome::Unavailable,
-                        reason_code: Some("AUTH_NOT_CAPTURED".to_owned()),
-                    },
-                    ComponentState {
-                        name: ComponentName::Storage,
-                        state: ComponentOutcome::Unavailable,
-                        reason_code: Some("STORAGE_NOT_CAPTURED".to_owned()),
-                    },
+                    ComponentState::new(
+                        ComponentName::Database,
+                        ComponentOutcome::SyntheticCaptured,
+                        Some("DB_SYNTHETIC_ONLY"),
+                    ),
+                    ComponentState::new(
+                        ComponentName::Auth,
+                        ComponentOutcome::Unavailable,
+                        Some("AUTH_NOT_CAPTURED"),
+                    ),
+                    ComponentState::new(
+                        ComponentName::Storage,
+                        ComponentOutcome::Unavailable,
+                        Some("STORAGE_NOT_CAPTURED"),
+                    ),
                 ]),
+                package: None,
             }),
             Err(
                 StorageError::NotRegistered

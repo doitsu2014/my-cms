@@ -10,6 +10,7 @@ pub mod infra;
 pub mod lifecycle;
 pub mod migrations;
 pub mod migrations_cli;
+pub mod package;
 pub mod ports;
 pub mod service;
 

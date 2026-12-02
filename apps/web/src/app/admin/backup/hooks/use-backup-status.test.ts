@@ -15,7 +15,6 @@ const ready: BackupStatus = {
   disabled_reason: null,
   db_healthy: true,
   admissions_open: true,
-  synthetic_only: true,
   reconciliation: null,
   cleanup: null,
   escalation: { owner: 'project_owner', visible: false },

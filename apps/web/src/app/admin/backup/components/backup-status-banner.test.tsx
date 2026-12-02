@@ -8,7 +8,6 @@ const ready: BackupStatus = {
   disabled_reason: null,
   db_healthy: true,
   admissions_open: true,
-  synthetic_only: true,
   reconciliation: { last_completed_at: '2026-11-22T10:15:00Z', last_result: 'ok' },
   cleanup: { pending: 0, exhausted: 0, orphan_discovered: 0, ownership_incidents: 0 },
   escalation: { owner: 'project_owner', visible: false },
@@ -54,7 +53,7 @@ describe('BackupStatusBanner', () => {
   it('ts50_ready_without_escalation_shows_a_status_and_no_escalation_text', () => {
     render(<BackupStatusBanner status={ready} phase="ready" />);
     expect(screen.getByRole('status')).toHaveTextContent(/ready/i);
-    expect(screen.getByRole('status')).toHaveTextContent(/synthetic/i);
+    expect(screen.getByRole('status')).not.toHaveTextContent(/synthetic/i);
     expect(screen.queryByText(/project owner/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
@@ -73,7 +72,6 @@ describe('BackupStatusBanner', () => {
 
   it.each([
     ['NOT_CONFIGURED', /not configured/i],
-    ['NON_LOOPBACK_BIND', /loopback/i],
     ['INVALID_CONFIG', /configuration is invalid/i],
   ] as const)('ts50_disabled_with_reason_%s_states_the_reason_and_names_the_project_owner', (reason, pattern) => {
     render(<BackupStatusBanner status={disabled(reason)} phase="ready" />);
@@ -90,9 +88,10 @@ describe('BackupStatusBanner', () => {
 
   it('ts50_schema_rejects_a_disabled_reason_outside_the_closed_set_so_the_banner_never_sees_it', () => {
     expect(backupStatusSchema.safeParse({ ...disabled('NOT_CONFIGURED'), disabled_reason: 'SECRET_PATH' }).success).toBe(false);
-    for (const reason of ['NOT_CONFIGURED', 'NON_LOOPBACK_BIND', 'INVALID_CONFIG']) {
+    for (const reason of ['NOT_CONFIGURED', 'INVALID_CONFIG']) {
       expect(backupStatusSchema.safeParse({ ...disabled('NOT_CONFIGURED'), disabled_reason: reason }).success).toBe(true);
     }
+    expect(backupStatusSchema.safeParse({ ...disabled('NOT_CONFIGURED'), disabled_reason: 'NON_LOOPBACK_BIND' }).success).toBe(false);
   });
 
   it('shows fixed copy while loading and when the status request failed', () => {

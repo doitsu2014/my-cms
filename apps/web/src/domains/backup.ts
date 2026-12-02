@@ -22,7 +22,7 @@ export type BackupJobStatus = (typeof KNOWN_BACKUP_JOB_STATUSES)[number];
 export type BackupJobStatusOrUnknown = BackupJobStatus | 'unknown';
 
 /** Closed `disabled_reason` vocabulary (IF-11). `null` is expressed by the nullable schema, not a member. */
-export const BACKUP_DISABLED_REASONS = ['NOT_CONFIGURED', 'NON_LOOPBACK_BIND', 'INVALID_CONFIG'] as const;
+export const BACKUP_DISABLED_REASONS = ['NOT_CONFIGURED', 'INVALID_CONFIG'] as const;
 export type BackupDisabledReason = (typeof BACKUP_DISABLED_REASONS)[number];
 
 export const BACKUP_STATUS_STATES = ['ready', 'not_ready', 'degraded', 'disabled'] as const;
@@ -37,30 +37,36 @@ export const backupJobStatusSchema = z.union([
 ]);
 
 const backupComponentSchema = z.object({
-  name: z.enum(['database', 'auth', 'storage']),
-  state: z.enum(['synthetic_captured', 'unavailable']),
+  name: z.enum(['database', 'auth', 'storage', 'recovery_point']),
+  state: z.enum(['synthetic_captured', 'unavailable', 'captured', 'flagged', 'restored', 'failed']),
   reason_code: z.string().nullable(),
 });
 
 const counter = z.number().int().nonnegative();
 
-export const backupJobSchema = z.object({
-  id: z.string().min(1),
-  instance_id: z.string(),
-  instance_label: z.string(),
-  operation: z.string(),
-  status: backupJobStatusSchema,
-  reason_code: z.string().nullable(),
-  // Fail closed: a job that claims to be real or downloadable violates the U1 contract.
-  synthetic: z.literal(true),
-  download_eligible: z.literal(false),
-  components: z.array(backupComponentSchema),
-  progress: z.object({ completed: counter, total: counter }).nullable(),
-  correlation_id: z.string(),
-  created_at: z.string().min(1),
-  started_at: z.string().nullable(),
-  finished_at: z.string().nullable(),
-});
+export const backupJobSchema = z
+  .object({
+    id: z.string().min(1),
+    instance_id: z.string(),
+    instance_label: z.string(),
+    operation: z.enum(['backup_db_slice', 'backup', 'restore']),
+    status: backupJobStatusSchema,
+    reason_code: z.string().nullable(),
+    step: z.string().nullable(),
+    package_id: z.string().nullable(),
+    warnings: counter,
+    recovery_point_id: z.string().nullable(),
+    synthetic: z.boolean(),
+    download_eligible: z.boolean(),
+    components: z.array(backupComponentSchema),
+    progress: z.object({ completed: counter, total: counter }).nullable(),
+    correlation_id: z.string(),
+    created_at: z.string().min(1),
+    started_at: z.string().nullable(),
+    finished_at: z.string().nullable(),
+  })
+  // Fail closed: only a succeeded backup job may claim to be downloadable.
+  .refine((job) => !job.download_eligible || (job.operation === 'backup' && job.status === 'succeeded'));
 
 export const backupInstanceSchema = z.object({
   id: z.string().min(1),
@@ -77,7 +83,6 @@ export const backupInstanceSchema = z.object({
 });
 
 export const backupInstancesResponseSchema = z.object({
-  synthetic: z.literal(true),
   instances: z.array(backupInstanceSchema),
 });
 
@@ -91,7 +96,6 @@ export const backupStatusSchema = z.object({
   disabled_reason: z.enum(BACKUP_DISABLED_REASONS).nullable(),
   db_healthy: z.boolean(),
   admissions_open: z.boolean(),
-  synthetic_only: z.literal(true),
   reconciliation: z
     .object({ last_completed_at: z.string().nullable(), last_result: z.string().nullable() })
     .nullable(),
@@ -221,59 +225,92 @@ export async function getBackupStatus(token: string | null): Promise<BackupStatu
   return parseResponse(response, backupStatusSchema);
 }
 
-/** Trusted synthetic fixture ids (IF-09). The API accepts nothing else; no upload or path exists in U1. */
-export const BACKUP_FIXTURE_IDS = ['fixture-valid', 'fixture-incompatible', 'fixture-corrupt'] as const;
-export type BackupFixtureId = (typeof BACKUP_FIXTURE_IDS)[number];
-export type BackupRestoreDecision = 'confirm' | 'cancel';
-
-/** IF-09 response: identification fields of a synthetic preflight (interfaces-and-contracts 2.9). */
-export const backupPreflightPreviewSchema = z.object({
-  synthetic: z.literal(true),
-  result: z.enum(['compatible', 'incompatible', 'corrupt']),
-  fixture_label: z.string(),
+const packageSchema = z.object({
+  id: z.string().min(1),
   target_instance_id: z.string(),
-  target_instance_label: z.string(),
-  target_environment: z.string(),
-  data_scope: z.array(z.string()),
-  impact_summary: z.string(),
+  bytes: counter,
+  sha256: z.string(),
+  expires_at: z.string(),
+  created_at: z.string(),
+  source: z.object({ instance_id: z.string(), label: z.string(), environment: z.string() }),
 });
 
-/** IF-10 response. `executed` is always false: restore execution is not authorized in U1. */
-export const backupRestoreConfirmationSchema = z.object({
-  synthetic: z.literal(true),
-  executed: z.literal(false),
-  decision: z.enum(['confirm', 'cancel']),
-  fixture_label: z.string(),
-  target_instance_id: z.string(),
-  target_instance_label: z.string(),
-  target_environment: z.string(),
-  data_scope: z.array(z.string()),
-  message: z.string(),
+const countsSchema = z.object({
+  tables: z.record(z.string(), counter),
+  auth_users: counter,
+  storage_buckets: counter,
+  storage_objects: counter,
 });
 
-export type BackupPreflightPreview = z.infer<typeof backupPreflightPreviewSchema>;
-export type BackupRestoreConfirmation = z.infer<typeof backupRestoreConfirmationSchema>;
+const instanceRefSchema = z.object({ instance_id: z.string(), label: z.string(), environment: z.string() });
 
-/** IF-09 `POST /backup/previews/preflight`. Sends only a trusted fixture id: no upload, path or target. */
-export async function previewBackupPreflight(token: string | null, fixtureId: BackupFixtureId): Promise<BackupPreflightPreview> {
-  const response = await authenticatedFetch(getBackupApiUrl('/previews/preflight'), token, {
+export const backupPreflightSchema = z.object({
+  verdict: z.enum(['passed', 'rejected']),
+  reason_code: z.string().nullable(),
+  report: z
+    .object({
+      source: instanceRefSchema,
+      target: instanceRefSchema,
+      created_at: z.string(),
+      components: z.array(z.object({ name: z.enum(['database', 'auth', 'storage']), bytes: counter })),
+      current_counts: countsSchema,
+      incoming_counts: countsSchema,
+      warnings: z.array(z.string()),
+    })
+    .nullable(),
+});
+
+export type BackupPackage = z.infer<typeof packageSchema>;
+export type BackupPreflight = z.infer<typeof backupPreflightSchema>;
+export type BackupCounts = z.infer<typeof countsSchema>;
+
+/** POST /backup/packages?target=<id>: the raw zip is the request body (no multipart). */
+export async function uploadBackupPackage(token: string | null, targetId: string, file: File): Promise<BackupPackage> {
+  const response = await authenticatedFetch(getBackupApiUrl(`/packages?target=${encodeURIComponent(targetId)}`), token, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fixture_id: fixtureId }),
+    headers: { 'Content-Type': 'application/zip' },
+    body: file,
   });
-  return parseResponse(response, backupPreflightPreviewSchema);
+  return (await parseResponse(response, z.object({ package: packageSchema }))).package;
 }
 
-/** IF-10 `POST /backup/previews/restore-confirmation`. Stateless on the server: nothing is executed. */
-export async function previewBackupRestoreConfirmation(
-  token: string | null,
-  fixtureId: BackupFixtureId,
-  decision: BackupRestoreDecision,
-): Promise<BackupRestoreConfirmation> {
-  const response = await authenticatedFetch(getBackupApiUrl('/previews/restore-confirmation'), token, {
+/** POST /backup/preflight. A rejected verdict is a 200 body, not an error. */
+export async function runBackupPreflight(token: string | null, packageId: string, targetId: string): Promise<BackupPreflight> {
+  const response = await authenticatedFetch(getBackupApiUrl('/preflight'), token, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fixture_id: fixtureId, decision }),
+    body: JSON.stringify({ package_id: packageId, target_instance_id: targetId }),
   });
-  return parseResponse(response, backupRestoreConfirmationSchema);
+  return parseResponse(response, backupPreflightSchema);
+}
+
+export async function startBackupRestore(
+  token: string | null,
+  request: { package_id: string; target_instance_id: string; confirm_target: string },
+  idempotencyKey: string,
+): Promise<{ job: BackupJob; replayed: boolean }> {
+  const response = await authenticatedFetch(getBackupApiUrl('/restore'), token, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(request),
+  });
+  const { job } = await parseResponse(response, jobEnvelopeSchema);
+  return { job, replayed: response.headers.get('Idempotent-Replay') === 'true' };
+}
+
+/** GET /backup/jobs/{id}/download, saved through an object URL. Failure reasons: DOWNLOAD_DENIED, PACKAGE_EXPIRED, CHECKSUM_MISMATCH. */
+export async function downloadBackupPackage(token: string | null, jobId: string): Promise<void> {
+  const response = await authenticatedFetch(getBackupApiUrl(`/jobs/${encodeURIComponent(jobId)}/download`), token, {
+    cache: 'no-store',
+  });
+  if (!response.ok) throw await failure(response);
+  // ponytail: the whole file (up to 256 MiB) is held in browser memory; move to a short-lived download token if packages grow.
+  const blob = await response.blob();
+  const named = /filename="([\w.-]+)"/.exec(response.headers.get('Content-Disposition') ?? '');
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = named?.[1] ?? `backup-${jobId}.zip`;
+  link.click();
+  URL.revokeObjectURL(url);
 }

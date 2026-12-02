@@ -11,7 +11,6 @@ pub struct StatusResponse {
     pub disabled_reason: Option<String>,
     pub db_healthy: bool,
     pub admissions_open: bool,
-    pub synthetic_only: bool,
     pub reconciliation: Option<ReconciliationStatus>,
     pub cleanup: Option<CleanupStatus>,
     pub escalation: EscalationStatus,
@@ -85,7 +84,6 @@ pub fn project_status(
         disabled_reason,
         db_healthy,
         admissions_open,
-        synthetic_only: true,
         reconciliation,
         cleanup,
         escalation: EscalationStatus {
@@ -102,17 +100,12 @@ mod tests {
 
     #[test]
     fn ts27b_disabled_state_and_closed_disabled_reasons_are_projected() {
-        let cases = [
-            DisabledReason::NotConfigured,
-            DisabledReason::NonLoopbackBind,
-            DisabledReason::InvalidConfig,
-        ];
+        let cases = [DisabledReason::NotConfigured, DisabledReason::InvalidConfig];
         for reason in cases {
             let response = project_status(&BackupConfigState::Disabled { reason }, None, None);
             assert_eq!(response.state, "disabled");
             assert_eq!(response.disabled_reason.as_deref(), Some(reason.as_str()));
             assert!(!response.admissions_open);
-            assert!(response.synthetic_only);
             assert!(response.cleanup.is_none());
             assert!(response.reconciliation.is_none());
             assert!(!response.escalation.visible);

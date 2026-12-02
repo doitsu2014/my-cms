@@ -25,6 +25,7 @@ impl CoarseErrorCode {
             Self::HeaderTooLarge => "HeaderTooLarge",
             Self::PayloadTooLarge => "PayloadTooLarge",
             Self::UnsupportedMediaType => "UnsupportedMediaType",
+            Self::Unprocessable => "Unprocessable",
             Self::Unavailable => "Unavailable",
             Self::Unauthorized => "Unauthorized",
         }
@@ -51,6 +52,7 @@ impl axum::response::IntoResponse for SafeErrorBody {
             CoarseErrorCode::HeaderTooLarge => StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
             CoarseErrorCode::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             CoarseErrorCode::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            CoarseErrorCode::Unprocessable => StatusCode::UNPROCESSABLE_ENTITY,
             CoarseErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             CoarseErrorCode::Unauthorized => StatusCode::UNAUTHORIZED,
         };

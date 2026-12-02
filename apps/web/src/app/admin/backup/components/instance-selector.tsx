@@ -6,13 +6,27 @@ export interface InstanceSelectorProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   onRetry?: () => void;
+  /** Radio group name and legend, so a second selector can sit on the same page. */
+  name?: string;
+  legend?: string;
+  /** Returns an explanation to disable (and explain) an instance, or null when it is selectable. */
+  disabledReason?: (instance: BackupInstance) => string | null;
 }
 
 /**
  * F-43: lists the eligible backup instances (label and environment). An empty, loading or failed list offers
  * nothing to select, so the page keeps submission disabled. Server strings render as React text only.
  */
-export default function InstanceSelector({ instances, state, selectedId, onSelect, onRetry }: InstanceSelectorProps) {
+export default function InstanceSelector({
+  instances,
+  state,
+  selectedId,
+  onSelect,
+  onRetry,
+  name = 'backup-instance',
+  legend = 'Instance',
+  disabledReason,
+}: InstanceSelectorProps) {
   if (state === 'loading') {
     return <div role="status" className="loading loading-spinner" aria-label="Loading backup instances" />;
   }
@@ -40,21 +54,26 @@ export default function InstanceSelector({ instances, state, selectedId, onSelec
 
   return (
     <fieldset className="space-y-2">
-      <legend className="font-semibold mb-2">Instance</legend>
-      {instances.map((instance) => (
-        <label key={instance.id} className="flex items-center gap-3 cursor-pointer">
-          <input
-            type="radio"
-            name="backup-instance"
-            className="radio radio-primary"
-            value={instance.id}
-            checked={selectedId === instance.id}
-            onChange={() => onSelect(instance.id)}
-          />
-          <span className="font-medium">{instance.label}</span>
-          <span className="badge badge-outline">{instance.environment}</span>
-        </label>
-      ))}
+      <legend className="font-semibold mb-2">{legend}</legend>
+      {instances.map((instance) => {
+        const reason = disabledReason?.(instance) ?? null;
+        return (
+          <label key={instance.id} className="flex items-center gap-3 cursor-pointer">
+            <input
+              type="radio"
+              name={name}
+              disabled={reason !== null}
+              className="radio radio-primary"
+              value={instance.id}
+              checked={selectedId === instance.id}
+              onChange={() => onSelect(instance.id)}
+            />
+            <span className="font-medium">{instance.label}</span>
+            <span className="badge badge-outline">{instance.environment}</span>
+            {reason && <span className="text-sm text-base-content/70">{reason}</span>}
+          </label>
+        );
+      })}
     </fieldset>
   );
 }

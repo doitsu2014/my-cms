@@ -10,13 +10,23 @@ use sea_orm::TransactionTrait;
 use uuid::Uuid;
 
 /// The closed event set, spelled independently of `as_str` (IFC section 7).
-const EVENT_NAMES: [&str; 17] = [
+const EVENT_NAMES: [&str; 27] = [
     "job.accepted",
     "job.running",
     "job.incomplete",
     "job.failed",
+    "job.succeeded",
+    "job.recovery_required",
     "dispatch.failed",
     "download.denied",
+    "download.granted",
+    "package.uploaded",
+    "preflight.passed",
+    "preflight.rejected",
+    "restore.confirmed",
+    "recovery_point.created",
+    "rollback.applied",
+    "rollback.failed",
     "capability.denied",
     "allocation.registered",
     "allocation.delete_claimed",
@@ -36,6 +46,8 @@ fn event(instance: &str, kind: AuditEventKind) -> AuditEvent {
         actor_sub: None,
         instance_id: instance.to_owned(),
         job_id: None,
+        source_instance_id: None,
+        package_id: None,
         allocation_id: None,
         operation: "backup_db_slice".to_owned(),
         event: kind,
@@ -48,7 +60,7 @@ fn event(instance: &str, kind: AuditEventKind) -> AuditEvent {
 
 #[test]
 fn event_kinds_map_to_the_closed_event_set() {
-    // IFC section 7: one closed set of sixteen stored spellings. No Docker needed.
+    // IFC section 7: one closed set of stored spellings. No Docker needed.
     let names: Vec<&str> = AuditEventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, EVENT_NAMES);
     let outcomes: Vec<&str> = [
@@ -147,6 +159,8 @@ async fn every_column_of_the_event_is_persisted() {
         actor_sub: Some("admin-sub-9".to_owned()),
         instance_id: "audit-a".to_owned(),
         job_id: Some(job),
+        source_instance_id: None,
+        package_id: None,
         allocation_id: Some(allocation),
         operation: "backup_db_slice".to_owned(),
         event: AuditEventKind::CapabilityDenied,

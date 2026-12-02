@@ -185,11 +185,35 @@ Không bật restore cho production trước khi các điều kiện sau đượ
 7. Ai được restore vào production? Có cần người thứ hai phê duyệt không?
 8. Mục tiêu RPO/RTO cần đạt là bao nhiêu và tần suất restore drill ra sao?
 
-## 9. Hiện trạng triển khai
+## 9. Hành vi backup và restore
 
-> Cập nhật: đoạn dưới đây mô tả hiện trạng trước lát U1. Hiện trạng U1 (synthetic-only, database slice, không restore) nằm ở mục 14; các tiêu chí ZIP, upload/import restore và download ở mục 4 vẫn chưa được triển khai.
+> Trạng thái: mô tả dưới đây theo đặc tả của intent `plan-implementing-the-backup-restore-fea` và mã trong `apps/api/domain_backup`. Các handler upload, preflight, restore, download và adapter restore đang được hoàn thiện cùng đợt; chưa có mục nào ở đây được xác minh trên một lần chạy thực tế. Các test cần Docker (`#[ignore]`) chạy cục bộ, không chạy trong CI.
 
-Gateway hiện có CLI skeleton tại `apps/api/gateway/src/backup_cli.rs`, nhưng lệnh backup/list chưa có S3 transfer adapter và restore đang từ chối chạy vì quy trình phục hồi đầy đủ cho Supabase chưa được xác minh. Chưa có luồng ZIP hoàn chỉnh hoặc upload/import restore. Vì vậy, các mục 1-8 là đặc tả mục tiêu; không nên coi các tiêu chí đó là đã được triển khai.
+**Backup thật.** `POST /backup/jobs` với `{instance_id}` tạo job `backup` (không còn synthetic). Worker đọc Database + Auth từ một snapshot `SERIALIZABLE, READ ONLY, DEFERRABLE` (`pg_export_snapshot`), chạy `pg_dump` 15 với `--snapshot` cho các schema ứng dụng và cho `auth.users`, `auth.identities`. Danh sách object Storage lấy từ chính snapshot đó; nội dung từng object được tải qua Storage API và kiểm tra kích thước, SHA-256. Object đổi hoặc biến mất trong lúc capture bị đánh dấu (`flagged_objects`) và chỉ tạo cảnh báo; Storage API v1.60.2 trả HTTP 400 kèm body `statusCode "404"` (hoặc HTTP 404) cho object đã bị xóa, và object đó được ghi với lý do `deleted_during_capture`, còn mọi lỗi 400/5xx khác làm job `failed`. Trước khi dump, hệ thống gọi thử Storage API; nếu Storage không truy cập được thì job `failed` với `STORAGE_UNAVAILABLE`, kể cả khi instance chưa có object nào. Thiếu thành phần bắt buộc thì job `failed`. Hệ thống không tạm dừng ghi; manifest ghi mức nhất quán `db-auth-snapshot; storage-listed-at-snapshot; not point-in-time`. Không backup MFA factor, session và refresh token: sau restore mọi người dùng phải đăng nhập lại và đăng ký lại MFA.
+
+**Package.** Một file ZIP, mọi entry ở dạng Stored: `manifest.json` và `manifest.tag` (plaintext), `RESTORE.md`, `database.dump.enc`, `auth.dump.enc`, `storage/buckets.json.enc`, `storage/objects.jsonl.enc`, `storage/blobs/<index>.enc`. Mỗi thành phần được mã hóa AES-256-GCM bằng data key 256-bit sinh riêng cho package; data key được bọc bằng master key (Docker secret `backup_encryption_key`). Manifest chỉ chứa key id và khóa đã bọc. ZIP không chứa khóa, secret hay thông tin kết nối. Sau khi ghi, file được đọc lại để tính SHA-256 và xác minh từng entry. Không có xoay khóa trong v1: package có key id lạ bị từ chối ở preflight (`UNKNOWN_KEY_ID`).
+
+**Bước của job.** Job ghi `step` hiện tại hoặc bước lỗi: `capture`, `package`, `recovery_point`, `db_apply`, `storage_apply`, `verify`, `rollback`. Mỗi bước có ngân sách thời gian riêng `BACKUP_JOB_DEADLINE_SECS`.
+
+**Download.** `GET /backup/jobs/{id}/download` stream ZIP chỉ khi job backup `succeeded`, package chưa hết hạn và SHA-256 của file còn khớp giá trị đã lưu. Mọi trường hợp khác bị từ chối và không trả byte (`DOWNLOAD_DENIED`, `PACKAGE_EXPIRED`, `CHECKSUM_MISMATCH`); job hoặc package không tồn tại hay không thuộc instance được phép trả cùng một 404. Download thành công ghi audit `download.granted`.
+
+**Upload.** `POST /backup/packages?target=<id>` nhận `Content-Type: application/zip` vào staging riêng, có giới hạn byte (`BACKUP_ALLOC_MAX_BYTES`), thời gian (`BACKUP_UPLOAD_TIMEOUT_SECS`) và số entry. Kiểm tra cấu trúc ZIP chạy trước mọi thao tác khác: từ chối entry không phải Stored, đường dẫn tuyệt đối, `..`, backslash, NUL, symlink, tên trùng hoặc xung đột hoa/thường, entry không khai báo trong manifest, cờ mã hóa ZIP, thiếu manifest. Thành công trả `201 {package_id}`, lỗi trả 422 kèm mã lý do và file bị giải phóng. Upload không chạm dữ liệu instance đích.
+
+**Preflight.** `POST /backup/preflight` `{package_id, target_instance_id}` chạy đồng bộ và chỉ đọc: kiểm tra tag của manifest, giải mã và kiểm tra checksum từng thành phần (kết quả giải mã bị bỏ), phiên bản định dạng, và tương thích với đích (PG major, đầu migration của ứng dụng, `auth.schema_migrations`, `storage.migrations` phải khớp; không ánh xạ ID, URL hay bucket). Verdict `passed` hiển thị nguồn, đích, môi trường, phạm vi thành phần, tác động thay thế (số lượng hiện tại so với trong package) và cảnh báo; kết quả được lưu cùng package.
+
+**Restore.** `POST /backup/restore` `{package_id, target_instance_id, confirm_target}` kèm `Idempotency-Key`. Yêu cầu: preflight `passed` cho đúng đích đó, package chưa hết hạn, `confirm_target` bằng id đích, instance rảnh (một job active cho mỗi instance, nếu không `409 INSTANCE_BUSY`). Worker:
+
+1. `recovery_point`: capture đích thành package `recovery_point` bằng cùng pipeline backup. Lỗi ở đây: job `failed`, đích chưa bị thay đổi.
+2. `db_apply`: giải mã vào thư mục tạm 0700, kiểm tra danh sách TOC của `pg_restore` (chỉ `TABLE DATA` và `SEQUENCE SET` trong bảng cho phép), rồi một phiên `psql --single-transaction` thực hiện TRUNCATE (không CASCADE) các bảng trong phạm vi và các bảng `auth.*` đã liệt kê, nạp dữ liệu và đối chiếu số dòng.
+3. `storage_apply`: tạo hoặc cập nhật bucket, upsert từng object, xóa object và bucket đích không có trong package.
+4. `verify`: liệt kê và tải lại object đích, so tên, kích thước, SHA-256, và đếm lại bảng DB.
+5. Lỗi hoặc timeout ở bước 2-4: `rollback` từ recovery point (ngân sách thời gian riêng). Rollback thành công: job `failed` với `ROLLED_BACK`, audit `rollback.applied`. Rollback lỗi: job `recovery-required` với `ROLLBACK_FAILED` và id recovery point. Nếu tiến trình chết sau khi đích đã bị chạm, reconciler và sweeper chuyển job sang `recovery-required` (`INTERRUPTED_AFTER_TARGET_CHANGE`) thay vì `failed`. Không bao giờ báo thành công một phần.
+
+**Production.** Restore vào instance `environment: production` bị tắt trong code: capability `restore=false` và API trả `PRODUCTION_RESTORE_DISABLED`. Chỉ gỡ sau restore drill và các điều kiện ở mục 7.
+
+**Hết hạn.** Package tạo bởi backup và recovery point giữ 30 ngày; package upload giữ 24 giờ. File hết hạn được allocation cleaner xóa, dòng job vẫn giữ; download và restore kiểm tra `expires_at`.
+
+**Audit.** Mọi thao tác backup, upload, preflight, restore, download và rollback ghi dòng audit trước side effect (actor, instance nguồn và đích, job, package, thời gian, kết quả, mã lý do). Sự kiện mới: `job.succeeded`, `job.recovery_required`, `package.uploaded`, `preflight.passed`, `preflight.rejected`, `restore.confirmed`, `recovery_point.created`, `rollback.applied`, `rollback.failed`, `download.granted`. Credential, token, mật khẩu và nội dung dữ liệu không xuất hiện trong audit, log, response, metric hay web bundle. Audit giữ vĩnh viễn, chỉ ghi thêm.
 
 ## 10. Yêu cầu phi chức năng chi tiết (từ thiết kế U1 localhost)
 
@@ -251,32 +275,33 @@ Code Generation U1 kết thúc mà không thay đổi mã nguồn ứng dụng n
 - Thực hành nhóm: `test-after`, triển khai rồi kiểm thử từng lớp, mục tiêu bao phủ dòng 80%, CI xanh trước khi hợp nhất. CI/coverage tại thời điểm ghi nhận tạm vô hiệu hóa; cơ chế coverage/CI phải được khôi phục hoặc xác minh trước khi tiêu chí chất lượng được coi là khả thi.
 - Tài liệu coverage-report-failure (intent 261116-coverage-report-failure) thuộc CI coverage (`grcov` binary-path), không liên quan backup-restore và được giữ nguyên ngoài feature này.
 
-## 14. Trạng thái U1 hiện tại (verification sweep WU-15)
+## 14. Cấu hình và triển khai
 
-Phạm vi được duyệt chỉ là lát U1: localhost, dữ liệu synthetic-only, chỉ administrator, database slice, không restore. Nhánh U1 nằm trên feature branch và không được merge vào `main` trong Develop (quyết định owner 2026-11-22; RK-16). Quyết định release-candidate gate chưa được đưa ra trong tài liệu này; bằng chứng nằm trong intent `use-dtech-aidlc-to-develop-the-backup-and-restor` (`.aidlc/intents/.../develop/build-and-verify/`).
+Trạng thái mô tả ở mục 9; các điểm dưới đây chưa được xác minh trên một lần triển khai thực tế.
 
-### 14.1 Đã có
+### 14.1 Thành phần
 
-- **API** (`apps/api/domain_backup`, mount `Mount::AdministratorIngress` dưới `/backup`, gateway bọc timeout, giới hạn header và auth administrator): `GET /backup/status`, `GET /backup/instances`, `POST` và `GET /backup/jobs`, `GET /backup/jobs/{id}`, `GET /backup/jobs/{id}/download` (luôn 403 `DOWNLOAD_DENIED`), `POST /backup/previews/preflight` và `POST /backup/previews/restore-confirmation` (preview synthetic), và các route upload, preflight, restore luôn bị từ chối (capability bị tắt).
-- **Job**: persist trước khi trả 202, idempotency key lưu dạng digest, một job active cho mỗi instance, worker chạy ngoài request; job U1 chỉ kết thúc `incomplete` hoặc `failed`. `succeeded` và `recovery-required` không thể đạt được qua state machine, ràng buộc DB `backup_jobs_u1_status_guard` và serializer; UI vẫn render đủ mọi giá trị trạng thái.
-- **Vòng đời staging**: allocation ledger, reconciler, cleaner, sweeper và runtime start (khóa namespace, epoch, reconcile, cleanup khi khởi động) trong `domain_backup`.
-- **UI admin** (`apps/web/src/app/admin/backup`, route `/admin/backup`): banner trạng thái, chọn instance, tạo job, danh sách và chi tiết job có polling, preview synthetic. UI không có nút tải xuống.
-- **Synthetic-only**: phản hồi API mang cờ `synthetic` hoặc `synthetic_only`; UI ghi rõ job là synthetic, database-only và không restore được. Mọi nội dung là fixture, không có dữ liệu thật.
+- **API** (`apps/api/domain_backup`, mount `Mount::AdministratorIngress` dưới `/backup`): `GET /backup/status`, `GET /backup/instances`, `POST` và `GET /backup/jobs`, `GET /backup/jobs/{id}`, `GET /backup/jobs/{id}/download`, `POST /backup/packages?target=<id>`, `POST /backup/preflight`, `POST /backup/restore`. Mọi route chỉ dành cho administrator; kiểm tra role, `Host`, TLS (`X-Forwarded-Proto: https` khi bind không phải loopback) rồi `Origin`.
+- **Capture** (`infra/supabase/pg_capture.rs`) và **restore** (`infra/supabase/pg_restore.rs`) dùng `pg_dump`, `pg_restore`, `psql` major 15 và Storage API của instance; mật khẩu truyền qua biến môi trường `PG*` của tiến trình con, không qua argv.
+- **Package** (`package/`): mã hóa AES-256-GCM, manifest, kiểm tra an toàn ZIP.
+- **Staging**: thư mục `BACKUP_STORAGE_ROOT` (mode 0700), allocation ledger, reconciler, cleaner, sweeper và khóa namespace trong `domain_backup`.
+- **UI admin** (`apps/web/src/app/admin/backup`): trạng thái, chọn instance, tạo job, danh sách và chi tiết job, nút tải xuống, panel restore (upload, preflight, gõ lại id đích để xác nhận).
+- **Job**: persist trước khi trả 202, idempotency key lưu dạng digest, một job active cho mỗi instance, worker chạy ngoài request.
 
-### 14.2 Cách bật (cục bộ)
+### 14.2 Cấu hình và triển khai
 
-Backup tắt mặc định. Đặt `BACKUP_ENABLED=true` cùng các khóa `BACKUP_*` bắt buộc (instance, nhãn, storage root, origin được phép, `BACKUP_REQUEST_TIMEOUT_SECS=30`, `BACKUP_MAX_HEADER_BYTES=16384`) và gateway bind loopback. Bảng đầy đủ các khóa, giá trị cố định và lý do `disabled_reason` nằm trong mục "Backup and restore (U1) configuration" của `README.md`. Các khóa CLI `BACKUP_S3_ENDPOINT` và `BACKUP_LOCAL_ROOT` là bề mặt riêng, không liên quan.
+- **Bật**: `BACKUP_ENABLED=true`. Bảng đầy đủ các khóa `BACKUP_*`, giá trị mặc định, khoảng cho phép và lý do `disabled_reason` nằm trong mục "Backup and restore configuration" của `README.md` (nguồn: `apps/api/domain_backup/src/domain/config.rs`). Cấu hình sai thì backup tắt với `INVALID_CONFIG`, không ảnh hưởng phần còn lại của CMS.
+- **Secrets** (Docker secret dạng file, mode 0600 hoặc 0400 trên host): `backup_instances` (mảng JSON gồm `id`, `label`, `environment`, `db_url`, `storage_url`, `service_role_key`, `app_schemas`; môi trường không phải `local` cần `sslmode=require` hoặc `verify-full` và Storage URL `https`) tại `/run/secrets/backup_instances`; `backup_encryption_key` (base64 của 32 byte) tại `/run/secrets/backup_encryption_key`. `BACKUP_ENCRYPTION_KEY_ID` là nhãn của master key, ghi vào manifest. Tạo khóa: `openssl rand -base64 32`.
+- **Volume**: named volume `backup_staging` gắn tại `BACKUP_STORAGE_ROOT` (`/var/lib/my-cms/backup-staging`), mode đúng 0700; image tạo sẵn thư mục này.
+- **Một replica**: service `my-cms-api` chạy đúng một replica vì staging nằm trên node và khóa namespace là file lock.
+- **Image**: `apps/api/Dockerfile` và `deployments/docker-swarm/apps/Dockerfile.fast` cài `postgresql-client-15` từ PGDG; major phải khớp Postgres của Supabase (15).
+- **Mạng**: `HOST=0.0.0.0` là transport "proxied": cần `BACKUP_ALLOWED_HOSTS` và `X-Forwarded-Proto: https` từ Traefik; cổng API chỉ publish trên `127.0.0.1`. Router Traefik `api-backup` không dùng `api-buff` để giới hạn body 50 MB không chặn upload.
+- **Cục bộ không qua proxy**: bind `HOST=127.0.0.1`, request gửi `Host: localhost:8989` và không có `Origin`.
+- **CLI offline**: `my-cms-api backup decrypt <zip> <out-dir>` đọc master key từ `BACKUP_ENCRYPTION_KEY_FILE` (mặc định `/run/secrets/backup_encryption_key`) và key id từ `BACKUP_ENCRYPTION_KEY_ID`, kiểm tra an toàn ZIP và mọi checksum rồi ghi `manifest.json` cùng các thành phần đã giải mã vào `<out-dir>` (phải chưa tồn tại, mode 0700). Không kết nối database hay mạng; lệnh con khác in hướng dẫn và thoát khác 0. Quy trình drill: `docs/development/backup-restore-drill.md`.
+- **Master key**: giữ một bản sao offline; mất khóa thì mọi package không thể giải mã. Không có xoay khóa trong v1.
 
 ### 14.3 Câu hỏi và hạng mục còn mở (không được coi là đã quyết)
 
-- **Q-04**: khôi phục Supabase Auth và Storage.
-- **Q-06**: RPO/RTO.
-- **Q-07**: chính sách production.
-- **Q-10**: mức nhất quán xuyên database, Auth và Storage.
-- **Q-11**: mã hóa và quản lý khóa (U1 không tuyên bố mã hóa at-rest).
-- **Q-12**: mức sẵn sàng toolchain/chất lượng ở phạm vi rộng hơn (baseline đã chạy và ghi nhận ngày 2026-11-22; CI hiện không chạy test `--ignored`).
-- **Audit retention** chưa được quyết định: U1 giữ mọi dòng audit và job purge bỏ qua audit.
-- **Non-owner technical guards** (chủ sở hữu có thể xác nhận hoặc thay): giới hạn body JSON 16 KiB, kích thước trang danh sách 20 (tối đa 100), kích thước fixture cố định, chu kỳ dò khôi phục DB 60 s.
-- **E2E-ENV-01**: UI chạy ở `localhost:3002` gọi API khác origin; chưa chọn cách kiểm thử trình duyệt, nên kiểm tra UI trong trình duyệt bị chặn (UI được phủ bằng component test).
-- **Chưa được cho phép**: staging dữ liệu thật, upload hoặc chấp nhận preflight, restore, download, dùng production, job `succeeded`, kết quả `recovery-required`.
-- **Giới hạn đã biết**: kiểm tra quyền chỉ chủ sở hữu (owner-only ACL) trên Windows chưa được xác minh (T-14, owner chấp nhận cho dữ liệu synthetic-only); `migrate down` và `migrate status` chỉ bao phủ migrator của posts nên không có đường rollback bằng CLI cho bảng backup (RK-08); CI hiện không chạy test cần Docker (RK-09), nên không có tuyên bố CI xanh.
+- **Q-06**: RPO/RTO. **Q-07**: chính sách production (restore production đang tắt). **Q-12**: CI hiện không chạy test `--ignored`, nên không có tuyên bố CI xanh cho các test cần Docker.
+- **Audit retention**: thời hạn lưu `backup_audit` chưa được owner quyết định; bảng chỉ thêm, không bị xóa bởi retention của job.
+- **Giới hạn đã biết**: package được mã hóa từng thành phần trong bộ nhớ, tối đa 256 MiB; chưa có backup theo lịch; `migrate down` và `migrate status` chỉ bao phủ migrator của posts nên không có đường rollback bằng CLI cho bảng backup (RK-08); kiểm tra owner-only ACL trên Windows chưa được xác minh.

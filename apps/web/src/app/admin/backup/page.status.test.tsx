@@ -43,7 +43,11 @@ const job = (id: string, over: Partial<BackupJob> = {}): BackupJob => ({
   operation: 'backup_db_slice',
   status: 'incomplete',
   reason_code: 'REQUIRED_COMPONENTS_UNAVAILABLE',
-  synthetic: true,
+  step: null,
+  package_id: null,
+  warnings: 0,
+  recovery_point_id: null,
+  synthetic: false,
   download_eligible: false,
   components: [],
   progress: null,
@@ -58,7 +62,6 @@ const ready: BackupStatus = {
   disabled_reason: null,
   db_healthy: true,
   admissions_open: true,
-  synthetic_only: true,
   reconciliation: null,
   cleanup: null,
   escalation: { owner: 'project_owner', visible: false },
@@ -68,19 +71,19 @@ const renderPage = () => render(<MemoryRouter><AdminBackupPage /></MemoryRouter>
 
 describe('AdminBackupPage status wiring (WU-14)', () => {
   beforeEach(() => {
-    instancesMock.mockReset().mockResolvedValue({ synthetic: true, instances: [instance] });
+    instancesMock.mockReset().mockResolvedValue({ instances: [instance] });
     createMock.mockReset();
     jobsMock.mockReset().mockResolvedValue({ jobs: [job('job-a'), job('job-b', { status: 'failed' })], next_cursor: null });
     statusMock.mockReset().mockResolvedValue(ready);
   });
 
-  it('renders the status banner, the job list and the synthetic preview panel', async () => {
+  it('renders the status banner, the job list and the restore panel', async () => {
     renderPage();
     expect(await screen.findByRole('table', { name: /backup jobs/i })).toBeInTheDocument();
     expect(await screen.findByText(/backup is ready/i)).toBeInTheDocument();
     expect(statusMock).toHaveBeenCalledWith('tok');
     expect(jobsMock).toHaveBeenCalledWith('tok');
-    expect(screen.getByRole('heading', { name: /synthetic restore preview/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /restore from a backup package/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /download/i })).not.toBeInTheDocument();
   });
 

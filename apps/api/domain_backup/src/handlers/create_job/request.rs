@@ -11,7 +11,13 @@ pub const MAX_BODY_BYTES: usize = 16 * 1024;
 /// A request that passed every check of F-05 and F-06.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateRequest {
+    /// `backup` or `restore` (`domain::idempotency::OPERATION` / `RESTORE_OPERATION`).
+    pub operation: &'static str,
     pub instance_id: String,
+    /// Restore only: the package to apply (`instance_id` is the target).
+    pub package_id: Option<uuid::Uuid>,
+    /// Restore only: the instance the package was created from (audit).
+    pub source_instance_id: Option<String>,
     /// Validated raw key. Used only to derive the digest; never stored or logged.
     pub idempotency_key: String,
 }
@@ -34,7 +40,7 @@ pub fn parse_create_request(
     content_type: Option<&str>,
     idempotency_key: Option<&str>,
     body: &[u8],
-    configured_instance: &str,
+    allowed_instances: &[String],
 ) -> Result<CreateRequest, CreateJobError> {
     if !is_json_content_type(content_type) {
         return Err(CreateJobError::UnsupportedMediaType);
@@ -48,10 +54,13 @@ pub fn parse_create_request(
         KeyError::Missing => CreateJobError::IdempotencyKeyRequired,
         KeyError::Invalid => CreateJobError::IdempotencyKeyInvalid,
     })?;
-    if parsed.instance_id != configured_instance {
+    if !allowed_instances.contains(&parsed.instance_id) {
         return Err(CreateJobError::InstanceNotAllowed);
     }
     Ok(CreateRequest {
+        operation: crate::domain::idempotency::OPERATION,
+        package_id: None,
+        source_instance_id: None,
         instance_id: parsed.instance_id,
         idempotency_key: key.to_owned(),
     })
@@ -74,7 +83,7 @@ mod tests {
         key: Option<&str>,
         body: &[u8],
     ) -> Result<CreateRequest, CreateJobError> {
-        parse_create_request(ct, key, body, INSTANCE)
+        parse_create_request(ct, key, body, &[INSTANCE.to_owned()])
     }
 
     #[test]

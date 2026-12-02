@@ -21,7 +21,7 @@ use std::sync::Arc;
 use super::fs_namespace_lock::is_link;
 use crate::ports::allocation_store::{AllocationError, AllocationState, AllocationStore};
 use crate::ports::fixture_storage::{
-    DeleteOutcome, EntryKind, FixtureStorage, InventoryEntry, InventoryPage, StorageError,
+    DeleteOutcome, EntryKind, FixtureStorage, InventoryEntry, InventoryPage, NewFile, StorageError,
     StorageKey,
 };
 
@@ -176,8 +176,80 @@ fn create_new_file(path: &Path) -> std::io::Result<std::fs::File> {
     o.open(path)
 }
 
+impl FsFixtureStorage {
+    /// The ledger row of `key`, which must exist and be `registered` (register before write).
+    async fn registered_row(
+        &self,
+        key: &StorageKey,
+    ) -> Result<crate::ports::allocation_store::Allocation, StorageError> {
+        let row = self
+            .ledger
+            .get(key.allocation_id())
+            .await
+            .map_err(ledger_error)?
+            .ok_or(StorageError::NotRegistered)?;
+        if row.state != AllocationState::Registered || row.storage_key != *key {
+            return Err(StorageError::NotRegistered);
+        }
+        Ok(row)
+    }
+
+    /// Refuse an existing entry at `path`: a regular file is `AlreadyExists`, anything else is
+    /// `Ambiguous`.
+    fn refuse_existing(path: &Path) -> Result<(), StorageError> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) => Err(if kind_of(&meta) == EntryKind::RegularFile {
+                StorageError::AlreadyExists
+            } else {
+                StorageError::Ambiguous
+            }),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(StorageError::Unavailable),
+        }
+    }
+}
+
 #[async_trait]
 impl FixtureStorage for FsFixtureStorage {
+    async fn create_file(&self, key: &StorageKey) -> Result<NewFile, StorageError> {
+        let row = self.registered_row(key).await?;
+        if !self.check_dirs()? {
+            return Err(StorageError::Unavailable);
+        }
+        let path = self.alloc_dir().join(key_name(key));
+        Self::refuse_existing(&path)?;
+        let file = match create_new_file(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                return Err(StorageError::AlreadyExists)
+            }
+            Err(_) => return Err(StorageError::Unavailable),
+        };
+        Ok(NewFile {
+            file,
+            max_bytes: row.bytes_reserved,
+        })
+    }
+
+    async fn open_file(&self, key: &StorageKey) -> Result<std::fs::File, StorageError> {
+        if !self.check_dirs()? {
+            return Err(StorageError::Unavailable);
+        }
+        let path = self.alloc_dir().join(key_name(key));
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if kind_of(&meta) == EntryKind::RegularFile => {}
+            Ok(_) => return Err(StorageError::Ambiguous),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Err(StorageError::NotRegistered),
+            Err(_) => return Err(StorageError::Unavailable),
+        }
+        let file = std::fs::File::open(&path).map_err(|_| StorageError::Unavailable)?;
+        // The path may have been swapped between the check and the open.
+        match file.metadata() {
+            Ok(meta) if meta.is_file() => Ok(file),
+            _ => Err(StorageError::Ambiguous),
+        }
+    }
+
     async fn write(&self, key: &StorageKey, bytes: &[u8]) -> Result<(), StorageError> {
         // Register before write: the ledger row must exist and still be `registered`.
         let row = self

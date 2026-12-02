@@ -1,30 +1,48 @@
-//! Backup configuration, bounds validation and loopback guard. F-01, F-39.
+//! Backup configuration, bounds validation, transport and instance allowlist. F-01, F-39, R1, R2.
 
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use serde::Deserialize;
+
+use super::instance::{Environment, InstanceDef, InstanceSecrets, Secret};
+
 const ESCALATION_OWNER: &str = "project_owner";
+const DEFAULT_INSTANCES_FILE: &str = "/run/secrets/backup_instances";
+const DEFAULT_KEY_FILE: &str = "/run/secrets/backup_encryption_key";
+const MIB: u64 = 1024 * 1024;
+/// DB ceiling `backup_allocations_bytes_check` (`bytes_reserved <= 268435456`).
+pub const ALLOC_CEILING_BYTES: u64 = 256 * MIB;
 
 /// Closed set of reasons backup is disabled. Carries no value (secret-free).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisabledReason {
     NotConfigured,
-    NonLoopbackBind,
     InvalidConfig,
 }
 
 impl DisabledReason {
-    /// Wire spelling: NOT_CONFIGURED | NON_LOOPBACK_BIND | INVALID_CONFIG.
+    /// Wire spelling: NOT_CONFIGURED | INVALID_CONFIG.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::NotConfigured => "NOT_CONFIGURED",
-            Self::NonLoopbackBind => "NON_LOOPBACK_BIND",
             Self::InvalidConfig => "INVALID_CONFIG",
         }
     }
 }
 
-/// Owner-approved bounds CFG-05..CFG-15 (Q-05). Only the default is valid.
+/// How requests reach the API. `Loopback`: the process binds 127.0.0.0/8 or ::1 and the
+/// `Host` header must be a loopback name with the port. `Proxied`: any other bind; a trusted
+/// proxy must set `Host` (checked against the allowlist) and `X-Forwarded-Proto: https` (R1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    Loopback,
+    Proxied,
+}
+
+/// Owner-approved bounds CFG-05..CFG-15 (Q-05). Most keys accept only the default; the job
+/// deadline and the two byte limits are settable inside a finite range (R2, G4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupBounds {
     staging_expiry_secs: u64,
@@ -50,8 +68,8 @@ impl Default for BackupBounds {
             cleanup_backoff_secs: 60,
             job_deadline_secs: 10 * 60,
             max_concurrent_jobs: 1,
-            alloc_max_bytes: 256 * 1024 * 1024,
-            total_max_bytes: 1024 * 1024 * 1024,
+            alloc_max_bytes: ALLOC_CEILING_BYTES,
+            total_max_bytes: 1024 * MIB,
             retention_days: 30,
             escalation_owner: ESCALATION_OWNER.to_string(),
         }
@@ -65,13 +83,18 @@ impl Default for BackupBounds {
 /// with those paths before first use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupConfig {
-    instance_id: String,
-    instance_label: String,
+    instances: Vec<InstanceDef>,
+    encryption_key_id: String,
+    encryption_key: Secret,
     storage_root: PathBuf,
     bounds: BackupBounds,
     allowed_origins: Vec<String>,
+    allowed_hosts: Vec<String>,
+    transport: Transport,
     request_timeout_secs: u64,
     max_header_bytes: u64,
+    max_storage_objects: u64,
+    upload_timeout_secs: u64,
 }
 
 /// Outcome of loading configuration. Never an error: the CMS must still start.
@@ -120,11 +143,20 @@ impl BackupBounds {
 }
 
 impl BackupConfig {
-    pub fn instance_id(&self) -> &str {
-        &self.instance_id
+    /// Ids of every allowlisted instance.
+    pub fn instance_ids(&self) -> Vec<String> {
+        self.instances.iter().map(|i| i.id.clone()).collect()
     }
-    pub fn instance_label(&self) -> &str {
-        &self.instance_label
+
+    pub fn instances(&self) -> &[InstanceDef] {
+        &self.instances
+    }
+    pub fn encryption_key_id(&self) -> &str {
+        &self.encryption_key_id
+    }
+    /// Base64 of the 32-byte master key. For `package::crypto::MasterKey` only.
+    pub fn encryption_key(&self) -> &Secret {
+        &self.encryption_key
     }
     pub fn storage_root(&self) -> &Path {
         &self.storage_root
@@ -135,11 +167,23 @@ impl BackupConfig {
     pub fn allowed_origins(&self) -> &[String] {
         &self.allowed_origins
     }
+    pub fn allowed_hosts(&self) -> &[String] {
+        &self.allowed_hosts
+    }
+    pub fn transport(&self) -> Transport {
+        self.transport
+    }
     pub fn request_timeout_secs(&self) -> u64 {
         self.request_timeout_secs
     }
     pub fn max_header_bytes(&self) -> u64 {
         self.max_header_bytes
+    }
+    pub fn max_storage_objects(&self) -> u64 {
+        self.max_storage_objects
+    }
+    pub fn upload_timeout_secs(&self) -> u64 {
+        self.upload_timeout_secs
     }
 }
 
@@ -150,148 +194,6 @@ impl BackupConfigState {
             Self::Disabled { reason } => Some(reason.as_str()),
             Self::Enabled(_) => None,
         }
-    }
-}
-
-/// Why the U2 real-capture capability was refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RealCaptureDisabledReason {
-    NotEnabled,
-    InvalidConfig,
-}
-
-impl RealCaptureDisabledReason {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::NotEnabled => "REAL_CAPTURE_DISABLED",
-            Self::InvalidConfig => "BACKUP_NOT_READY",
-        }
-    }
-}
-
-/// Result of validating the explicit U2 switch and finite bounds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RealCaptureConfigState {
-    Disabled { reason: RealCaptureDisabledReason },
-    Enabled(RealCaptureConfig),
-}
-
-/// Validated U2-only capture limits. Does not establish source or quiescence readiness.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RealCaptureConfig {
-    package_root: PathBuf,
-    max_capture_bytes: u64,
-    max_storage_objects: u64,
-    job_deadline_secs: u64,
-    storage_download_concurrency: u32,
-    quiescence_budget_secs: u32,
-}
-
-impl RealCaptureConfig {
-    pub fn package_root(&self) -> &Path {
-        &self.package_root
-    }
-    pub fn max_capture_bytes(&self) -> u64 {
-        self.max_capture_bytes
-    }
-    pub fn max_storage_objects(&self) -> u64 {
-        self.max_storage_objects
-    }
-    pub fn job_deadline_secs(&self) -> u64 {
-        self.job_deadline_secs
-    }
-    pub fn storage_download_concurrency(&self) -> u32 {
-        self.storage_download_concurrency
-    }
-    pub fn quiescence_budget_secs(&self) -> u32 {
-        self.quiescence_budget_secs
-    }
-}
-
-impl RealCaptureConfigState {
-    pub fn disabled_reason(&self) -> Option<&'static str> {
-        match self {
-            Self::Disabled { reason } => Some(reason.as_str()),
-            Self::Enabled(_) => None,
-        }
-    }
-}
-
-impl RealCaptureConfig {
-    /// Load only explicit U2 configuration. The switch is false unless exactly `true`;
-    /// invalid or missing finite controls fail closed. Configuration alone never enables
-    /// capture: runtime readiness and explicit policy approval are separate controls.
-    pub fn load<F>(lookup: F) -> RealCaptureConfigState
-    where
-        F: Fn(&str) -> Option<String>,
-    {
-        let disabled = |reason| RealCaptureConfigState::Disabled { reason };
-        if lookup("BACKUP_REAL_DATA_ENABLED").as_deref() != Some("true") {
-            return disabled(RealCaptureDisabledReason::NotEnabled);
-        }
-
-        let Some(package_root) = lookup("BACKUP_PACKAGE_ROOT")
-            .filter(|value| !value.is_empty() && value.trim() == value)
-            .map(PathBuf::from)
-        else {
-            return disabled(RealCaptureDisabledReason::InvalidConfig);
-        };
-        if validate_storage_root(&package_root, &[]).is_err() {
-            return disabled(RealCaptureDisabledReason::InvalidConfig);
-        }
-        let Ok(root_metadata) = std::fs::metadata(&package_root) else {
-            return disabled(RealCaptureDisabledReason::InvalidConfig);
-        };
-        if !root_metadata.is_dir() {
-            return disabled(RealCaptureDisabledReason::InvalidConfig);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if root_metadata.permissions().mode() & 0o777 != 0o700 {
-                return disabled(RealCaptureDisabledReason::InvalidConfig);
-            }
-        }
-
-        let Some(max_capture_bytes) = lookup("BACKUP_MAX_CAPTURE_BYTES")
-            .and_then(|v| parse_canonical::<u64>(&v))
-            .filter(|n| *n > 0)
-        else {
-            return disabled(RealCaptureDisabledReason::InvalidConfig);
-        };
-        let Some(max_storage_objects) = lookup("BACKUP_MAX_STORAGE_OBJECTS")
-            .and_then(|v| parse_canonical::<u64>(&v))
-            .filter(|n| *n > 0)
-        else {
-            return disabled(RealCaptureDisabledReason::InvalidConfig);
-        };
-        let Some(job_deadline_secs) = lookup("BACKUP_JOB_DEADLINE_SECS")
-            .and_then(|v| parse_canonical::<u64>(&v))
-            .filter(|n| *n > 0)
-        else {
-            return disabled(RealCaptureDisabledReason::InvalidConfig);
-        };
-        let Some(storage_download_concurrency) = lookup("BACKUP_STORAGE_DOWNLOAD_CONCURRENCY")
-            .and_then(|v| parse_canonical::<u32>(&v))
-            .filter(|n| *n > 0)
-        else {
-            return disabled(RealCaptureDisabledReason::InvalidConfig);
-        };
-        let Some(quiescence_budget_secs) = lookup("BACKUP_QUIESCENCE_BUDGET_SECS")
-            .and_then(|v| parse_canonical::<u32>(&v))
-            .filter(|n| *n > 0 && *n < 30)
-        else {
-            return disabled(RealCaptureDisabledReason::InvalidConfig);
-        };
-
-        RealCaptureConfigState::Enabled(RealCaptureConfig {
-            package_root,
-            max_capture_bytes,
-            max_storage_objects,
-            job_deadline_secs,
-            storage_download_concurrency,
-            quiescence_budget_secs,
-        })
     }
 }
 
@@ -318,6 +220,18 @@ where
     }
 }
 
+/// An optional numeric key with a finite inclusive range: absent means the default.
+fn ranged(
+    value: Option<String>,
+    default: u64,
+    range: std::ops::RangeInclusive<u64>,
+) -> Option<u64> {
+    match value {
+        None => Some(default),
+        Some(v) => parse_canonical::<u64>(&v).filter(|n| range.contains(n)),
+    }
+}
+
 /// A required, non-zero canonical number (CFG-17, CFG-18).
 fn required_positive(value: Option<String>) -> Option<u64> {
     value
@@ -328,6 +242,18 @@ fn required_positive(value: Option<String>) -> Option<u64> {
 /// A required value: non-empty and without leading or trailing whitespace.
 fn required_text(value: Option<String>) -> Option<String> {
     value.filter(|v| !v.is_empty() && v.trim() == v)
+}
+
+fn is_valid_host_name(host: &str) -> bool {
+    !host.is_empty()
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 /// One exact origin: `http(s)://host[:port]`, no path, wildcard or whitespace; port 1..=65535 (CFG-16).
@@ -343,16 +269,8 @@ fn is_valid_origin(origin: &str) -> bool {
         Some((host, port)) => (host, Some(port)),
         None => (rest, None),
     };
-    let host_ok = host.split('.').all(|label| {
-        !label.is_empty()
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    });
     let port_ok = port.is_none_or(|p| parse_canonical::<u16>(p).is_some_and(|n| n > 0));
-    host_ok && port_ok
+    is_valid_host_name(host) && port_ok
 }
 
 fn parse_origins(value: Option<String>) -> Option<Vec<String>> {
@@ -363,11 +281,150 @@ fn parse_origins(value: Option<String>) -> Option<Vec<String>> {
         .then_some(origins)
 }
 
+/// One allowed `Host` value: `name` or `name:port`, no scheme, path or wildcard.
+fn is_valid_allowed_host(entry: &str) -> bool {
+    let (host, port) = match entry.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (entry, None),
+    };
+    is_valid_host_name(host)
+        && port.is_none_or(|p| parse_canonical::<u16>(p).is_some_and(|n| n > 0))
+}
+
+/// Comma-separated allowed hosts; absent or empty gives an empty list.
+fn parse_allowed_hosts(value: Option<String>) -> Option<Vec<String>> {
+    let Some(value) = value.filter(|v| !v.is_empty()) else {
+        return Some(Vec::new());
+    };
+    let hosts: Vec<String> = value.split(',').map(|h| h.to_ascii_lowercase()).collect();
+    hosts
+        .iter()
+        .all(|h| is_valid_allowed_host(h))
+        .then_some(hosts)
+}
+
+/// Identifier-safe: instance ids and schema names reach file names, SQL identifiers and argv.
+fn is_slug(value: &str, max: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        && !value.starts_with(['-', '_'])
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstanceEntry {
+    id: String,
+    label: String,
+    environment: Environment,
+    db_url: String,
+    storage_url: String,
+    service_role_key: String,
+    app_schemas: Vec<String>,
+}
+
+fn instance_from_entry(entry: InstanceEntry) -> Option<InstanceDef> {
+    let db_ok = (entry.db_url.starts_with("postgres://")
+        || entry.db_url.starts_with("postgresql://"))
+        && entry.db_url.trim() == entry.db_url;
+    let storage_ok = (entry.storage_url.starts_with("https://")
+        || (entry.environment == Environment::Local && entry.storage_url.starts_with("http://")))
+        && entry.storage_url.trim() == entry.storage_url
+        && !entry.storage_url.ends_with('/');
+    let tls_ok = entry.environment == Environment::Local
+        || entry.db_url.contains("sslmode=require")
+        || entry.db_url.contains("sslmode=verify-full");
+    let schemas_ok = !entry.app_schemas.is_empty()
+        && entry.app_schemas.iter().all(|s| is_slug(s, 63))
+        && !entry.app_schemas.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "auth" | "storage" | "pg_catalog" | "information_schema"
+            )
+        });
+    let ok = is_slug(&entry.id, 64)
+        && !entry.label.is_empty()
+        && entry.label.trim() == entry.label
+        && entry.label.len() <= 100
+        && !entry.service_role_key.is_empty()
+        && db_ok
+        && storage_ok
+        && tls_ok
+        && schemas_ok;
+    ok.then(|| InstanceDef {
+        id: entry.id,
+        label: entry.label,
+        environment: entry.environment,
+        secrets: InstanceSecrets {
+            db_url: Secret::new(entry.db_url),
+            storage_url: Secret::new(entry.storage_url),
+            service_role_key: Secret::new(entry.service_role_key),
+            app_schemas: entry.app_schemas,
+        },
+    })
+}
+
+/// Unix: the secret file must be a regular file with mode 0600 or 0400 (R2).
+fn read_private_file(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode != 0o600 && mode != 0o400 {
+            return None;
+        }
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+/// The instances file: a non-empty JSON array of entries with unique ids.
+fn load_instances(path: &Path) -> Option<Vec<InstanceDef>> {
+    let content = read_private_file(path)?;
+    let entries: Vec<InstanceEntry> = serde_json::from_str(&content).ok()?;
+    if entries.is_empty() || entries.len() > 32 {
+        return None;
+    }
+    let instances: Vec<InstanceDef> = entries
+        .into_iter()
+        .map(instance_from_entry)
+        .collect::<Option<_>>()?;
+    let mut seen = std::collections::HashSet::new();
+    instances
+        .iter()
+        .all(|i| seen.insert(i.id.clone()))
+        .then_some(instances)
+}
+
+/// The master key file: base64 of exactly 32 bytes. The decoded bytes are not kept here.
+fn load_key(path: &Path) -> Option<Secret> {
+    let content = std::fs::read_to_string(path).ok()?;
+    let trimmed = content.trim();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(trimmed)
+        .ok()?;
+    (bytes.len() == 32).then(|| Secret::new(trimmed))
+}
+
+fn is_valid_key_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 impl BackupConfig {
-    /// Load from an injected key lookup (no process-env mutation in tests).
+    /// Load from an injected key lookup (no process-env mutation in tests). `bind_host` is
+    /// the address the listener binds; it alone decides the transport.
     ///
-    /// Reason precedence (F-01): NOT_CONFIGURED, then NON_LOOPBACK_BIND, then INVALID_CONFIG.
-    pub fn load<F>(lookup: F) -> BackupConfigState
+    /// Reason precedence (F-01): NOT_CONFIGURED, then INVALID_CONFIG.
+    pub fn load<F>(lookup: F, bind_host: &str) -> BackupConfigState
     where
         F: Fn(&str) -> Option<String>,
     {
@@ -376,18 +433,19 @@ impl BackupConfig {
         if lookup("BACKUP_ENABLED").as_deref() != Some("true") {
             return disabled(DisabledReason::NotConfigured);
         }
-        let host = lookup("HOST").unwrap_or_else(|| "127.0.0.1".to_string());
-        if !is_loopback_bind(&host) {
-            return disabled(DisabledReason::NonLoopbackBind);
-        }
-        match Self::parse(&lookup) {
+        let transport = if is_loopback_bind(bind_host) {
+            Transport::Loopback
+        } else {
+            Transport::Proxied
+        };
+        match Self::parse(&lookup, transport) {
             Some(config) => BackupConfigState::Enabled(config),
             None => disabled(DisabledReason::InvalidConfig),
         }
     }
 
     /// Validate every key of an enabled configuration; `None` means INVALID_CONFIG.
-    fn parse<F>(lookup: &F) -> Option<BackupConfig>
+    fn parse<F>(lookup: &F, transport: Transport) -> Option<BackupConfig>
     where
         F: Fn(&str) -> Option<String>,
     {
@@ -407,40 +465,82 @@ impl BackupConfig {
                     lookup("BACKUP_CLEANUP_BACKOFF_SECS"),
                     b.cleanup_backoff_secs,
                 )
-                && bound_matches_default(lookup("BACKUP_JOB_DEADLINE_SECS"), b.job_deadline_secs)
                 && bound_matches_default(
                     lookup("BACKUP_MAX_CONCURRENT_JOBS"),
                     b.max_concurrent_jobs,
                 )
-                && bound_matches_default(lookup("BACKUP_ALLOC_MAX_BYTES"), b.alloc_max_bytes)
-                && bound_matches_default(lookup("BACKUP_TOTAL_MAX_BYTES"), b.total_max_bytes)
                 && bound_matches_default(lookup("BACKUP_RETENTION_DAYS"), b.retention_days)
                 && lookup("BACKUP_ESCALATION_OWNER")
                     .is_none_or(|owner| owner == b.escalation_owner);
         if !bounds_ok {
             return None;
         }
+        // Settable inside a finite range (R2, G4): a per-step budget of 1..60 minutes, an
+        // allocation limit up to the DB ceiling, and a total at least as large as one allocation.
+        let job_deadline_secs = ranged(
+            lookup("BACKUP_JOB_DEADLINE_SECS"),
+            b.job_deadline_secs,
+            60..=3600,
+        )?;
+        let alloc_max_bytes = ranged(
+            lookup("BACKUP_ALLOC_MAX_BYTES"),
+            b.alloc_max_bytes,
+            MIB..=ALLOC_CEILING_BYTES,
+        )?;
+        let total_max_bytes = ranged(
+            lookup("BACKUP_TOTAL_MAX_BYTES"),
+            b.total_max_bytes,
+            alloc_max_bytes..=(1024 * 1024 * MIB),
+        )?;
+        let bounds = BackupBounds {
+            job_deadline_secs,
+            alloc_max_bytes,
+            total_max_bytes,
+            ..b
+        };
 
         let storage_root = PathBuf::from(required_text(lookup("BACKUP_STORAGE_ROOT"))?);
         if validate_storage_root(&storage_root, &[]).is_err() {
             return None;
         }
 
+        let allowed_hosts = parse_allowed_hosts(lookup("BACKUP_ALLOWED_HOSTS"))?;
+        if transport == Transport::Proxied && allowed_hosts.is_empty() {
+            return None;
+        }
+
+        let instances_file =
+            lookup("BACKUP_INSTANCES_FILE").unwrap_or_else(|| DEFAULT_INSTANCES_FILE.to_string());
+        let key_file =
+            lookup("BACKUP_ENCRYPTION_KEY_FILE").unwrap_or_else(|| DEFAULT_KEY_FILE.to_string());
+        let encryption_key_id = required_text(lookup("BACKUP_ENCRYPTION_KEY_ID"))?;
+        if !is_valid_key_id(&encryption_key_id) {
+            return None;
+        }
+
         Some(BackupConfig {
-            instance_id: required_text(lookup("BACKUP_INSTANCE_ID"))?,
-            instance_label: required_text(lookup("BACKUP_INSTANCE_LABEL"))?,
+            instances: load_instances(Path::new(&instances_file))?,
+            encryption_key_id,
+            encryption_key: load_key(Path::new(&key_file))?,
             storage_root,
-            bounds: b,
+            bounds,
             allowed_origins: parse_origins(lookup("BACKUP_ALLOWED_ORIGINS"))?,
+            allowed_hosts,
+            transport,
             request_timeout_secs: required_positive(lookup("BACKUP_REQUEST_TIMEOUT_SECS"))?,
             max_header_bytes: required_positive(lookup("BACKUP_MAX_HEADER_BYTES"))?,
+            max_storage_objects: ranged(lookup("BACKUP_MAX_STORAGE_OBJECTS"), 10_000, 1..=100_000)?,
+            upload_timeout_secs: ranged(lookup("BACKUP_UPLOAD_TIMEOUT_SECS"), 600, 10..=3600)?,
         })
     }
 
-    /// Thin wrapper over `load` using the process environment.
+    /// Thin wrapper over `load` using the process environment (`HOST` is the bind host).
     pub fn from_env() -> BackupConfigState {
         // A present but non-UTF-8 value must fail validation rather than count as absent.
-        Self::load(|key| std::env::var_os(key).map(|value| value.into_string().unwrap_or_default()))
+        let lookup =
+            |key: &str| std::env::var_os(key).map(|value| value.into_string().unwrap_or_default());
+        let host = lookup("HOST").unwrap_or_else(|| "127.0.0.1".to_string());
+        Self::load(lookup, &host)
     }
 }
 
@@ -564,26 +664,27 @@ mod tests {
     }
 
     /// Enabled, otherwise valid configuration with no bound keys set (defaults apply).
+    /// `HOST` in the map is the bind host (test convenience; `load` takes it separately).
     fn valid_env() -> Env {
-        [
-            ("BACKUP_ENABLED", "true".to_string()),
-            ("BACKUP_INSTANCE_ID", "local-1".to_string()),
-            ("BACKUP_INSTANCE_LABEL", "Local instance".to_string()),
-            ("BACKUP_STORAGE_ROOT", test_root()),
-            (
-                "BACKUP_ALLOWED_ORIGINS",
-                "http://localhost:3000".to_string(),
-            ),
-            ("BACKUP_REQUEST_TIMEOUT_SECS", "30".to_string()),
-            ("BACKUP_MAX_HEADER_BYTES", "16384".to_string()),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v))
-        .collect()
+        let dir = crate::test_temp_dir().join(format!("backup-config-{}", uuid::Uuid::new_v4()));
+        let mut env = crate::domain::instance::test_env::env(
+            &dir,
+            Path::new(&test_root()),
+            &[("local-1", "local")],
+        );
+        env.insert(
+            "BACKUP_ALLOWED_ORIGINS".to_string(),
+            "http://localhost:3000".to_string(),
+        );
+        env
     }
 
     fn load(env: &Env) -> BackupConfigState {
-        BackupConfig::load(|k| env.get(k).cloned())
+        let host = env
+            .get("HOST")
+            .cloned()
+            .unwrap_or_else(|| "127.0.0.1".to_string());
+        BackupConfig::load(|k| env.get(k).cloned(), &host)
     }
 
     fn with(key: &str, value: &str) -> Env {
@@ -666,7 +767,7 @@ mod tests {
     fn not_configured_takes_precedence() {
         // (b) fully empty environment (default deployment): NOT_CONFIGURED, never INVALID_CONFIG.
         assert_eq!(
-            BackupConfig::load(|_| None),
+            BackupConfig::load(|_| None, "127.0.0.1"),
             not_configured(),
             "empty environment"
         );
@@ -679,23 +780,34 @@ mod tests {
         assert_eq!(load(&falsy), not_configured(), "false flag + 0.0.0.0");
         // Flag false with an invalid bound is still NOT_CONFIGURED.
         let mut bad = with("BACKUP_ENABLED", "false");
-        bad.insert("BACKUP_JOB_DEADLINE_SECS".into(), "601".into());
+        bad.insert("BACKUP_JOB_DEADLINE_SECS".into(), "59".into());
         assert_eq!(load(&bad), not_configured(), "flag false + invalid bound");
     }
 
-    /// TS-02 / TS-08a [Q]: enabled + non-loopback HOST + invalid key. No design source orders
-    /// these two reasons; this test pins NON_LOOPBACK_BIND first because the bind guard is a
-    /// security control. Conductor/owner to confirm.
+    /// R1: a non-loopback bind no longer disables backup; it selects the proxied transport,
+    /// which needs a non-empty `BACKUP_ALLOWED_HOSTS` (else INVALID_CONFIG).
     #[test]
-    fn non_loopback_bind_takes_precedence_over_invalid_config() {
-        let mut env = with("BACKUP_JOB_DEADLINE_SECS", "601");
+    fn proxied_bind_requires_an_allowed_hosts_list() {
+        let mut env = valid_env();
         env.insert("HOST".into(), "0.0.0.0".into());
-        assert_eq!(
-            load(&env),
-            BackupConfigState::Disabled {
-                reason: DisabledReason::NonLoopbackBind
-            }
-        );
+        assert_invalid(&env, "0.0.0.0 without BACKUP_ALLOWED_HOSTS");
+        env.insert("BACKUP_ALLOWED_HOSTS".into(), "cms-api.example".into());
+        let cfg = assert_enabled(&env, "0.0.0.0 with allowed hosts");
+        assert_eq!(cfg.transport(), Transport::Proxied);
+        assert_eq!(cfg.allowed_hosts(), ["cms-api.example".to_string()]);
+        for bad in [
+            "*",
+            "http://cms-api.example",
+            "cms-api.example/x",
+            "a b",
+            ",",
+            "-a.example",
+        ] {
+            env.insert("BACKUP_ALLOWED_HOSTS".into(), bad.into());
+            assert_invalid(&env, bad);
+        }
+        env.insert("BACKUP_ALLOWED_HOSTS".into(), "".into());
+        assert_invalid(&env, "empty allowed hosts");
     }
 
     /// TS-02: the closed set includes null; Enabled projects to None, each Disabled to its string.
@@ -708,7 +820,7 @@ mod tests {
         );
         assert_eq!(
             load(&with("HOST", "0.0.0.0")).disabled_reason(),
-            Some("NON_LOOPBACK_BIND")
+            Some("INVALID_CONFIG")
         );
         assert_eq!(
             load(&without("BACKUP_STORAGE_ROOT")).disabled_reason(),
@@ -717,7 +829,7 @@ mod tests {
         // HOST present but empty is a non-loopback value (F-39), not the 127.0.0.1 default.
         assert_eq!(
             load(&with("HOST", "")).disabled_reason(),
-            Some("NON_LOOPBACK_BIND")
+            Some("INVALID_CONFIG")
         );
     }
 
@@ -728,6 +840,9 @@ mod tests {
     fn invalid_config_always_yields_disabled_state() {
         let mut bad_envs: Vec<(String, Env)> = vec![];
         for (key, _, below, above) in BOUND_CASES {
+            if RANGED_KEYS.contains(&key) {
+                continue; // covered by `ranged_bounds_accept_only_their_range`
+            }
             for v in [
                 below.to_string(),
                 above.to_string(),
@@ -740,8 +855,9 @@ mod tests {
         }
         for key in [
             "BACKUP_STORAGE_ROOT",
-            "BACKUP_INSTANCE_ID",
-            "BACKUP_INSTANCE_LABEL",
+            "BACKUP_INSTANCES_FILE",
+            "BACKUP_ENCRYPTION_KEY_FILE",
+            "BACKUP_ENCRYPTION_KEY_ID",
             "BACKUP_ALLOWED_ORIGINS",
             "BACKUP_REQUEST_TIMEOUT_SECS",
             "BACKUP_MAX_HEADER_BYTES",
@@ -759,17 +875,22 @@ mod tests {
         }
     }
 
-    /// TS-02 / TS-08a wiring: HOST defaults to 127.0.0.1 and non-loopback HOST disables.
+    /// R1 wiring: HOST defaults to loopback; any other bind is the proxied transport, which
+    /// stays enabled once BACKUP_ALLOWED_HOSTS is set.
     #[test]
-    fn host_default_is_loopback_and_non_loopback_host_disables() {
-        assert_enabled(&without("HOST"), "HOST absent defaults to loopback");
-        assert_enabled(&with("HOST", "127.0.0.1"), "HOST 127.0.0.1");
+    fn host_default_is_loopback_and_other_binds_are_proxied() {
+        let cfg = assert_enabled(&without("HOST"), "HOST absent defaults to loopback");
+        assert_eq!(cfg.transport(), Transport::Loopback);
+        assert_eq!(
+            assert_enabled(&with("HOST", "127.0.0.1"), "HOST 127.0.0.1").transport(),
+            Transport::Loopback
+        );
         for host in ["0.0.0.0", "::", "localhost", "192.168.1.10"] {
+            let mut env = with("HOST", host);
+            env.insert("BACKUP_ALLOWED_HOSTS".into(), "cms-api.example:8989".into());
             assert_eq!(
-                load(&with("HOST", host)),
-                BackupConfigState::Disabled {
-                    reason: DisabledReason::NonLoopbackBind
-                },
+                assert_enabled(&env, host).transport(),
+                Transport::Proxied,
                 "HOST={host}"
             );
         }
@@ -779,10 +900,6 @@ mod tests {
     #[test]
     fn disabled_reason_closed_set_spelling() {
         assert_eq!(DisabledReason::NotConfigured.as_str(), "NOT_CONFIGURED");
-        assert_eq!(
-            DisabledReason::NonLoopbackBind.as_str(),
-            "NON_LOOPBACK_BIND"
-        );
         assert_eq!(DisabledReason::InvalidConfig.as_str(), "INVALID_CONFIG");
     }
 
@@ -795,20 +912,11 @@ mod tests {
             &with("BACKUP_STORAGE_ROOT", "relative/dir"),
             "CFG-04 relative",
         );
-        assert_invalid(&without("BACKUP_INSTANCE_ID"), "CFG-02 missing");
-        assert_invalid(&without("BACKUP_INSTANCE_LABEL"), "CFG-03 missing");
-        for (key, bad) in [
-            ("BACKUP_INSTANCE_ID", ""),
-            ("BACKUP_INSTANCE_ID", "   "),
-            ("BACKUP_INSTANCE_LABEL", ""),
-            ("BACKUP_INSTANCE_LABEL", "   "),
-        ] {
-            assert_invalid(&with(key, bad), &format!("{key}={bad:?} malformed"));
-        }
         let cfg = assert_enabled(&valid_env(), "valid baseline");
         assert_eq!(cfg.storage_root, PathBuf::from(test_root()));
-        assert_eq!(cfg.instance_id, "local-1");
-        assert_eq!(cfg.instance_label, "Local instance");
+        assert_eq!(cfg.instances().len(), 1);
+        assert_eq!(cfg.instances()[0].id, "local-1");
+        assert_eq!(cfg.instances()[0].label, "Instance local-1");
     }
 
     /// Scratch directory removed on drop (also on panic). Links are removed before the tree
@@ -974,6 +1082,184 @@ mod tests {
         ("BACKUP_RETENTION_DAYS", 30, 29, 31),
     ];
 
+    /// Keys settable inside a finite range (R2, G4) instead of only their default.
+    const RANGED_KEYS: [&str; 3] = [
+        "BACKUP_JOB_DEADLINE_SECS",
+        "BACKUP_ALLOC_MAX_BYTES",
+        "BACKUP_TOTAL_MAX_BYTES",
+    ];
+
+    #[test]
+    fn ranged_bounds_accept_only_their_range() {
+        const MIB: u64 = 1024 * 1024;
+        let ok = |pairs: &[(&str, u64)]| {
+            let mut env = valid_env();
+            for (k, v) in pairs {
+                env.insert((*k).into(), v.to_string());
+            }
+            env
+        };
+        let cfg = assert_enabled(&ok(&[("BACKUP_JOB_DEADLINE_SECS", 60)]), "min deadline");
+        assert_eq!(cfg.bounds().job_deadline_secs(), 60);
+        assert_enabled(&ok(&[("BACKUP_JOB_DEADLINE_SECS", 3600)]), "max deadline");
+        assert_invalid(&ok(&[("BACKUP_JOB_DEADLINE_SECS", 59)]), "deadline below");
+        assert_invalid(&ok(&[("BACKUP_JOB_DEADLINE_SECS", 3601)]), "deadline above");
+        let cfg = assert_enabled(&ok(&[("BACKUP_ALLOC_MAX_BYTES", MIB)]), "min alloc");
+        assert_eq!(cfg.bounds().alloc_max_bytes(), MIB);
+        assert_enabled(
+            &ok(&[("BACKUP_ALLOC_MAX_BYTES", 256 * MIB)]),
+            "ceiling alloc",
+        );
+        assert_invalid(&ok(&[("BACKUP_ALLOC_MAX_BYTES", MIB - 1)]), "alloc below");
+        assert_invalid(
+            &ok(&[("BACKUP_ALLOC_MAX_BYTES", 256 * MIB + 1)]),
+            "alloc above DB ceiling",
+        );
+        // The total must be at least one allocation.
+        assert_enabled(
+            &ok(&[
+                ("BACKUP_ALLOC_MAX_BYTES", 64 * MIB),
+                ("BACKUP_TOTAL_MAX_BYTES", 64 * MIB),
+            ]),
+            "total == alloc",
+        );
+        assert_invalid(
+            &ok(&[
+                ("BACKUP_ALLOC_MAX_BYTES", 64 * MIB),
+                ("BACKUP_TOTAL_MAX_BYTES", 64 * MIB - 1),
+            ]),
+            "total < alloc",
+        );
+        assert_enabled(
+            &ok(&[("BACKUP_TOTAL_MAX_BYTES", 10 * 1024 * MIB)]),
+            "large total",
+        );
+        assert_invalid(
+            &ok(&[("BACKUP_TOTAL_MAX_BYTES", 2 * 1024 * 1024 * MIB)]),
+            "absurd total",
+        );
+    }
+
+    /// New limits: finite ranges with defaults (R2).
+    #[test]
+    fn storage_object_and_upload_limits_have_finite_ranges() {
+        let cfg = assert_enabled(&valid_env(), "defaults");
+        assert_eq!(cfg.max_storage_objects(), 10_000);
+        assert_eq!(cfg.upload_timeout_secs(), 600);
+        for (key, bad) in [
+            ("BACKUP_MAX_STORAGE_OBJECTS", "0"),
+            ("BACKUP_MAX_STORAGE_OBJECTS", "100001"),
+            ("BACKUP_UPLOAD_TIMEOUT_SECS", "9"),
+            ("BACKUP_UPLOAD_TIMEOUT_SECS", "3601"),
+        ] {
+            assert_invalid(&with(key, bad), &format!("{key}={bad}"));
+        }
+    }
+
+    /// R2: the instances file and the key file fail closed.
+    #[test]
+    fn instances_and_key_files_fail_closed() {
+        let dir =
+            crate::test_temp_dir().join(format!("backup-config-files-{}", uuid::Uuid::new_v4()));
+        let base = crate::domain::instance::test_env::env(
+            &dir,
+            Path::new(&test_root()),
+            &[("local-1", "local"), ("stg-1", "staging")],
+        );
+        let cfg = assert_enabled(&base, "two instances");
+        assert_eq!(cfg.instances().len(), 2);
+        assert_eq!(cfg.instances()[1].environment, Environment::Staging);
+        let file = base["BACKUP_INSTANCES_FILE"].clone();
+        let write = |content: &str, mode: u32| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            std::fs::write(&file, content).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+            let _ = mode;
+        };
+        let entry = |extra: &str| {
+            format!(
+                r#"[{{"id":"a","label":"A","environment":"local","db_url":"postgres://u:p@h/db","storage_url":"http://h:5000","service_role_key":"k","app_schemas":["public"]{extra}}}]"#
+            )
+        };
+        write(&entry(""), 0o600);
+        assert_enabled(&base, "single entry");
+        write(&entry(""), 0o400);
+        assert_enabled(&base, "mode 0400");
+        #[cfg(unix)]
+        {
+            write(&entry(""), 0o644);
+            assert_invalid(&base, "group/world readable instances file");
+            write(&entry(""), 0o666);
+            assert_invalid(&base, "world writable instances file");
+        }
+        write("[]", 0o600);
+        assert_invalid(&base, "empty array");
+        write("not json", 0o600);
+        assert_invalid(&base, "not json");
+        write(&entry(r#","endpoint":"http://x""#), 0o600);
+        assert_invalid(&base, "unknown field");
+        let dup = format!("[{0},{0}]", &entry("")[1..entry("").len() - 1]);
+        write(&dup, 0o600);
+        assert_invalid(&base, "duplicate ids");
+        // Non-local needs TLS everywhere.
+        let staging = |db: &str, st: &str| {
+            format!(
+                r#"[{{"id":"s","label":"S","environment":"staging","db_url":"{db}","storage_url":"{st}","service_role_key":"k","app_schemas":["public"]}}]"#
+            )
+        };
+        write(&staging("postgres://u:p@h/db", "https://h"), 0o600);
+        assert_invalid(&base, "staging without sslmode");
+        write(
+            &staging("postgres://u:p@h/db?sslmode=require", "http://h"),
+            0o600,
+        );
+        assert_invalid(&base, "staging with http storage");
+        write(
+            &staging("postgres://u:p@h/db?sslmode=verify-full", "https://h"),
+            0o600,
+        );
+        assert_enabled(&base, "staging with TLS");
+        // Schema names are identifiers; auth and storage are never app schemas.
+        for bad in ["Public", "a b", "auth", "storage", ""] {
+            write(
+                &entry("").replace(r#"["public"]"#, &format!(r#"["{bad}"]"#)),
+                0o600,
+            );
+            assert_invalid(&base, bad);
+        }
+        // Key file: base64 of exactly 32 bytes.
+        write(&entry(""), 0o600);
+        let key_file = base["BACKUP_ENCRYPTION_KEY_FILE"].clone();
+        for bad in ["", "not base64!!", "AAECAwQ="] {
+            std::fs::write(&key_file, bad).unwrap();
+            assert_invalid(&base, &format!("key {bad:?}"));
+        }
+        std::fs::remove_file(&key_file).unwrap();
+        assert_invalid(&base, "missing key file");
+    }
+
+    /// R2: secrets never show in `Debug` of the config.
+    #[test]
+    fn config_debug_is_redacted() {
+        let cfg = assert_enabled(&valid_env(), "baseline");
+        let debug = format!("{cfg:?}");
+        for secret in [
+            "db-canary-password",
+            "service-canary-key",
+            crate::domain::instance::test_env::KEY_B64,
+        ] {
+            assert!(!debug.contains(secret), "{secret} leaked in {debug}");
+        }
+    }
+
     /// TS-02: non-numeric, empty, negative, fractional or zero bound values refuse the capability.
     #[test]
     fn invalid_numeric_env_refuses_capability() {
@@ -997,6 +1283,10 @@ mod tests {
                 "18446744073709551616".to_string(),
                 "4294967296".to_string(),
             ] {
+                // 4 GiB is a valid total byte limit now that it is range-settable.
+                if key == "BACKUP_TOTAL_MAX_BYTES" && bad == "4294967296" {
+                    continue;
+                }
                 assert_invalid(&with(key, &bad), &format!("{key}={bad:?}"));
             }
         }
@@ -1032,6 +1322,9 @@ mod tests {
                 BackupBounds::default(),
                 "{key} default keeps owner bounds"
             );
+            if RANGED_KEYS.contains(&key) {
+                continue; // settable inside a range, see `ranged_bounds_accept_only_their_range`
+            }
             assert_invalid(
                 &with(key, &below.to_string()),
                 &format!("{key} below default"),
@@ -1239,22 +1532,21 @@ mod tests {
     /// AC-003 S3, T-11 (behaviour 6): padded required text is INVALID_CONFIG, via injected lookup.
     #[test]
     fn padded_required_text_is_invalid_config() {
-        for key in [
-            "BACKUP_INSTANCE_ID",
-            "BACKUP_INSTANCE_LABEL",
-            "BACKUP_STORAGE_ROOT",
-        ] {
+        for key in ["BACKUP_ENCRYPTION_KEY_ID", "BACKUP_STORAGE_ROOT"] {
             for (pre, post) in [(" ", ""), ("", " "), (" ", " "), ("\t", "\n")] {
                 let core = if key == "BACKUP_STORAGE_ROOT" {
                     test_root()
                 } else {
-                    "local-1".to_string()
+                    "key-1".to_string()
                 };
                 let value = format!("{pre}{core}{post}");
                 assert_invalid(&with(key, &value), &format!("{key}={value:?}"));
             }
         }
-        assert_enabled(&with("BACKUP_INSTANCE_ID", "local-1"), "unpadded control");
+        assert_enabled(
+            &with("BACKUP_ENCRYPTION_KEY_ID", "key-1"),
+            "unpadded control",
+        );
     }
 
     /// Probe run in a child process by `from_env_non_utf8_value_fails_validation` (inert alone).
@@ -1306,7 +1598,7 @@ mod tests {
             for (k, v) in valid_env() {
                 cmd.env(k, v);
             }
-            cmd.env("BACKUP_INSTANCE_ID", instance_id);
+            cmd.env("BACKUP_ENCRYPTION_KEY_ID", instance_id);
             let out = cmd.output().unwrap();
             let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
             assert!(
@@ -1315,7 +1607,7 @@ mod tests {
                 String::from_utf8_lossy(&out.stderr)
             );
         };
-        run("valid", &OsString::from("local-1"));
+        run("valid", &OsString::from("key-1"));
         run("invalid", &bad);
     }
 
@@ -1374,150 +1666,6 @@ mod tests {
         assert_enabled(
             &with("BACKUP_ALLOWED_ORIGINS", "http://a-b.ex-ample:8080"),
             "inner hyphen control",
-        );
-    }
-}
-
-#[cfg(test)]
-mod real_capture_config_tests_wu01 {
-    use super::{RealCaptureConfig, RealCaptureConfigState, RealCaptureDisabledReason};
-    use std::collections::HashMap;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn root() -> PathBuf {
-        static NEXT_ROOT: AtomicUsize = AtomicUsize::new(0);
-        let root = crate::test_temp_dir().join(format!(
-            "makara-real-backup-config-{}-{}",
-            std::process::id(),
-            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        root
-    }
-
-    fn config() -> HashMap<String, String> {
-        HashMap::from([
-            ("BACKUP_REAL_DATA_ENABLED".into(), "true".into()),
-            (
-                "BACKUP_PACKAGE_ROOT".into(),
-                root().to_string_lossy().into_owned(),
-            ),
-            ("BACKUP_MAX_CAPTURE_BYTES".into(), "1048576".into()),
-            ("BACKUP_MAX_STORAGE_OBJECTS".into(), "100".into()),
-            ("BACKUP_JOB_DEADLINE_SECS".into(), "600".into()),
-            ("BACKUP_STORAGE_DOWNLOAD_CONCURRENCY".into(), "4".into()),
-            ("BACKUP_QUIESCENCE_BUDGET_SECS".into(), "29".into()),
-        ])
-    }
-
-    fn load(values: &HashMap<String, String>) -> RealCaptureConfigState {
-        RealCaptureConfig::load(|key| values.get(key).cloned())
-    }
-
-    #[test]
-    fn ts001_real_capture_is_disabled_unless_explicitly_enabled() {
-        assert_eq!(
-            RealCaptureConfig::load(|_| None).disabled_reason(),
-            Some("REAL_CAPTURE_DISABLED")
-        );
-        for value in ["false", "TRUE", "1", "yes", " true", "true "] {
-            assert_eq!(
-                RealCaptureConfig::load(|key| {
-                    (key == "BACKUP_REAL_DATA_ENABLED").then(|| value.to_owned())
-                })
-                .disabled_reason(),
-                Some("REAL_CAPTURE_DISABLED"),
-                "value {value:?} must not enable the capability"
-            );
-        }
-        assert!(matches!(
-            load(&config()),
-            RealCaptureConfigState::Enabled(_)
-        ));
-    }
-
-    #[test]
-    fn ts001_missing_or_invalid_finite_settings_fail_closed() {
-        let baseline = config();
-        for key in [
-            "BACKUP_PACKAGE_ROOT",
-            "BACKUP_MAX_CAPTURE_BYTES",
-            "BACKUP_MAX_STORAGE_OBJECTS",
-            "BACKUP_JOB_DEADLINE_SECS",
-            "BACKUP_STORAGE_DOWNLOAD_CONCURRENCY",
-            "BACKUP_QUIESCENCE_BUDGET_SECS",
-        ] {
-            let mut values = baseline.clone();
-            values.remove(key);
-            assert_eq!(
-                load(&values).disabled_reason(),
-                Some("BACKUP_NOT_READY"),
-                "missing {key}"
-            );
-        }
-        for (key, value) in [
-            ("BACKUP_MAX_CAPTURE_BYTES", "0"),
-            ("BACKUP_MAX_STORAGE_OBJECTS", "-1"),
-            ("BACKUP_JOB_DEADLINE_SECS", "01"),
-            ("BACKUP_STORAGE_DOWNLOAD_CONCURRENCY", "4294967296"),
-            ("BACKUP_QUIESCENCE_BUDGET_SECS", "30"),
-            ("BACKUP_QUIESCENCE_BUDGET_SECS", "0"),
-        ] {
-            let mut values = baseline.clone();
-            values.insert(key.into(), value.into());
-            assert_eq!(
-                load(&values).disabled_reason(),
-                Some("BACKUP_NOT_READY"),
-                "invalid {key}={value}"
-            );
-        }
-    }
-
-    #[test]
-    fn ts001_unavailable_or_non_private_package_root_fails_closed() {
-        let mut values = config();
-        let missing_root = root().join("missing");
-        values.insert(
-            "BACKUP_PACKAGE_ROOT".into(),
-            missing_root.to_string_lossy().into_owned(),
-        );
-        assert_eq!(load(&values).disabled_reason(), Some("BACKUP_NOT_READY"));
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let unsafe_root = root();
-            std::fs::set_permissions(&unsafe_root, std::fs::Permissions::from_mode(0o755)).unwrap();
-            values.insert(
-                "BACKUP_PACKAGE_ROOT".into(),
-                unsafe_root.to_string_lossy().into_owned(),
-            );
-            assert_eq!(load(&values).disabled_reason(), Some("BACKUP_NOT_READY"));
-            std::fs::remove_dir_all(unsafe_root).unwrap();
-        }
-    }
-
-    #[test]
-    fn validated_config_exposes_only_bounded_settings() {
-        let state = load(&config());
-        let RealCaptureConfigState::Enabled(config) = state else {
-            panic!("valid config should pass structural validation")
-        };
-        assert_eq!(config.max_capture_bytes(), 1_048_576);
-        assert_eq!(config.max_storage_objects(), 100);
-        assert_eq!(config.job_deadline_secs(), 600);
-        assert_eq!(config.storage_download_concurrency(), 4);
-        assert_eq!(config.quiescence_budget_secs(), 29);
-        assert!(config.package_root().is_absolute());
-        assert_eq!(
-            RealCaptureDisabledReason::InvalidConfig.as_str(),
-            "BACKUP_NOT_READY"
         );
     }
 }

@@ -182,6 +182,9 @@ fn ctx() -> AcceptContext {
 
 fn req(instance: &str, key: &str) -> CreateRequest {
     CreateRequest {
+        operation: crate::domain::idempotency::OPERATION,
+        package_id: None,
+        source_instance_id: None,
         instance_id: instance.to_owned(),
         idempotency_key: key.to_owned(),
     }

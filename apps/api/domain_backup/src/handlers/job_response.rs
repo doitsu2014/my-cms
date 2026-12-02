@@ -1,4 +1,4 @@
-//! Safe projection of persisted jobs to the U1 REST representation (FN-10, TS-12b, TS-49).
+//! Safe projection of persisted jobs to the REST representation (FN-10, TS-12b, TS-49).
 
 use serde::Serialize;
 
@@ -14,6 +14,12 @@ pub struct JobResponse {
     pub operation: String,
     pub status: BackupJobStatus,
     pub reason_code: Option<String>,
+    pub step: Option<String>,
+    pub package_id: Option<String>,
+    /// Objects flagged during a backup (a succeeded job with `warnings > 0` still restores).
+    pub warnings: u32,
+    /// The recovery-point package of a restore (kept while the job is `recovery-required`).
+    pub recovery_point_id: Option<String>,
     pub synthetic: bool,
     pub download_eligible: bool,
     pub components: Components,
@@ -39,7 +45,9 @@ pub enum ProjectionError {
 impl JobResponse {
     /// Convert the store row without exposing actor identity, storage paths or database detail.
     pub fn from_row(row: &JobRow, instance_label: &str) -> Result<Self, ProjectionError> {
-        let status = project_status(JobKind::BackupDbSlice, row.status)
+        let kind = JobKind::from_operation(&row.operation)
+            .ok_or(ProjectionError::UnreachableStatus(row.status))?;
+        let status = project_status(kind, row.status)
             .map_err(|refused| ProjectionError::UnreachableStatus(refused.0))?;
         Ok(Self {
             id: row.id.to_string(),
@@ -48,8 +56,15 @@ impl JobResponse {
             operation: row.operation.clone(),
             status,
             reason_code: row.reason_code.clone(),
-            synthetic: true,
-            download_eligible: false,
+            step: row.step.clone(),
+            package_id: row.package_id.map(|id| id.to_string()),
+            warnings: row.components.warnings(),
+            recovery_point_id: row.components.recovery_point_id().map(str::to_owned),
+            synthetic: row.synthetic,
+            // The package may still have expired; the download handler decides (uniform 404).
+            download_eligible: kind == JobKind::Backup
+                && status == BackupJobStatus::Succeeded
+                && row.package_id.is_some(),
             components: row.components.clone(),
             progress: measured_progress(&row.components),
             correlation_id: row.correlation_id.clone(),
@@ -88,6 +103,8 @@ mod tests {
             actor_sub: "must-not-be-projected".to_owned(),
             instance_id: "local-1".to_owned(),
             operation: "backup_db_slice".to_owned(),
+            step: None,
+            package_id: None,
             synthetic: true,
             status,
             state_version: 4,
@@ -135,11 +152,11 @@ mod tests {
         source
             .components
             .0
-            .push(crate::ports::job_store::ComponentState {
-                name: ComponentName::Database,
-                state: ComponentOutcome::SyntheticCaptured,
-                reason_code: Some("DB_SYNTHETIC_ONLY".to_owned()),
-            });
+            .push(crate::ports::job_store::ComponentState::new(
+                ComponentName::Database,
+                ComponentOutcome::SyntheticCaptured,
+                Some("DB_SYNTHETIC_ONLY"),
+            ));
         let projected = JobResponse::from_row(&source, "Local").unwrap();
         assert_eq!(
             projected.progress,

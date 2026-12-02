@@ -7,7 +7,6 @@
 mod alloc_support;
 mod allocation_store;
 mod audit_sink;
-mod capabilities_api;
 mod cleaner;
 mod fs_fixture_storage;
 mod fs_namespace_lock;
@@ -15,6 +14,9 @@ mod fs_support;
 mod http_api;
 mod job_store;
 mod lifecycle_support;
+mod package_lifecycle;
+mod real_capture;
+mod real_restore;
 mod reconciler;
 mod reconciliation;
 mod retention;

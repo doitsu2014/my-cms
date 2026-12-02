@@ -28,27 +28,47 @@ impl BackupJobStatus {
     ];
 }
 
-/// Job kind. U1 has only the synthetic database slice.
+/// Job kind. `BackupDbSlice` is the legacy synthetic U1 operation; `Backup` and `Restore`
+/// are the real ones (R5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JobKind {
     BackupDbSlice,
-    /// Reserved U2 operation. It must remain disabled until all mandatory capture,
-    /// quiescence, package, and security controls are composed and verified.
-    BackupFull,
+    Backup,
+    Restore,
 }
 
-/// A status was refused for a U1 job.
+impl JobKind {
+    /// Stored `backup_jobs.operation` spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JobKind::BackupDbSlice => "backup_db_slice",
+            JobKind::Backup => "backup",
+            JobKind::Restore => "restore",
+        }
+    }
+
+    /// `None` for an operation this build does not know.
+    pub fn from_operation(operation: &str) -> Option<Self> {
+        match operation {
+            "backup_db_slice" => Some(JobKind::BackupDbSlice),
+            "backup" => Some(JobKind::Backup),
+            "restore" => Some(JobKind::Restore),
+            _ => None,
+        }
+    }
+}
+
+/// A status was refused for a legacy U1 job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusRefused(pub BackupJobStatus);
 
-/// U1 jobs never reach `succeeded` or `recovery-required`.
+/// Legacy U1 jobs never reach `succeeded` or `recovery-required`.
 fn guard(kind: JobKind, status: BackupJobStatus) -> Result<BackupJobStatus, StatusRefused> {
     match (kind, status) {
         (
             JobKind::BackupDbSlice,
             BackupJobStatus::Succeeded | BackupJobStatus::RecoveryRequired,
         ) => Err(StatusRefused(status)),
-        (JobKind::BackupFull, _) => Err(StatusRefused(status)),
         _ => Ok(status),
     }
 }
@@ -127,22 +147,23 @@ mod tests {
                 }
             }
         }
-        for s in BackupJobStatus::ALL {
-            assert_eq!(
-                checked_status_for_write(JobKind::BackupFull, s),
-                Err(StatusRefused(s)),
-                "U2 status {s:?} is unreachable until capture is composed"
-            );
-            assert_eq!(
-                project_status(JobKind::BackupFull, s),
-                Err(StatusRefused(s)),
-                "U2 status {s:?} cannot be projected before verified capture"
-            );
+        // The real operations may reach every status.
+        for kind in [JobKind::Backup, JobKind::Restore] {
+            for s in BackupJobStatus::ALL {
+                assert_eq!(checked_status_for_write(kind, s), Ok(s));
+                assert_eq!(project_status(kind, s), Ok(s));
+            }
         }
     }
 
-    /// TS-11 enum contract (IFC 3.1): documented values kept, `incomplete` added,
-    /// wire spelling as documented (`recovery-required` via explicit rename).
+    #[test]
+    fn operation_spelling_round_trips() {
+        for kind in [JobKind::BackupDbSlice, JobKind::Backup, JobKind::Restore] {
+            assert_eq!(JobKind::from_operation(kind.as_str()), Some(kind));
+        }
+        assert_eq!(JobKind::from_operation("backup_full"), None);
+    }
+
     #[test]
     fn wire_spelling_keeps_documented_values_and_adds_incomplete() {
         let expected = [

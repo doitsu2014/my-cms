@@ -42,3 +42,7 @@ async-graphql-axum = { version = "7.2.1" }
 test_helpers = { path = "../test_helpers" }
 # Mints HS256 test tokens for the composed-router security tests (TS-03, TS-07, TS-55); same version as domain_auth.
 jsonwebtoken = "9.3.1"
+# backup_cli decrypt round-trip test: build a package and a temp dir.
+tempfile = "3"
+uuid = "1"
+chrono = "0.4"

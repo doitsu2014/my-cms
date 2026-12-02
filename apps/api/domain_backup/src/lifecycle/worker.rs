@@ -4,10 +4,10 @@
 //! A queued job is claimed (CAS `queued -> running`), re-checked through the claim policy
 //! port (FN-04, work-units discrepancy 1), given a registered allocation (register before
 //! write), captured through the `CaptureAdapter` under the job deadline, and ends
-//! `incomplete` (`REQUIRED_COMPONENTS_UNAVAILABLE`) or `failed` with a safe reason. It
-//! never ends `succeeded` (ADR-002, D-10). A lost compare-and-set changes nothing.
-//!
-//! WU-05 red-tests compile shell: no behaviour yet.
+//! `failed` with a safe reason. A legacy synthetic `backup_db_slice` job ends `incomplete`
+//! (`REQUIRED_COMPONENTS_UNAVAILABLE`); a real `backup` job ends `succeeded` with its package
+//! (`complete_backup`); a `restore` job runs `restore_run::execute_restore`. A lost
+//! compare-and-set changes nothing.
 
 use chrono::Duration as ChronoDuration;
 use std::fmt;
@@ -16,20 +16,25 @@ use std::time::Duration;
 
 use crate::domain::status::BackupJobStatus;
 use crate::ports::allocation_store::{Allocation, AllocationError, BudgetKind};
-use crate::ports::capture::{CaptureContext, CaptureError};
-use crate::ports::job_store::{Components, TransitionResult};
+use crate::ports::capture::CaptureContext;
+use crate::ports::capture::PackageInfo;
+use crate::ports::job_store::{Components, JobStep, TransitionResult};
+use crate::ports::package_store::{NewPackage, PackageKind, PackageStore};
 use crate::ports::policy::PolicyDecision;
 use uuid::Uuid;
 
 use crate::domain::clock::Clock;
-use crate::lifecycle::fixture_capture::FIXTURE_BYTES;
 use crate::ports::allocation_store::AllocationStore;
+use crate::ports::audit::AuditSink;
 use crate::ports::capture::CaptureAdapter;
 use crate::ports::job_store::{JobRow, JobStore, ReasonCode, StoreError};
 use crate::ports::policy::ClaimPolicy;
+use crate::ports::restore::RestoreAdapter;
 
 /// Terminal-write retries after a refused (audit-blocked) terminal transition
 /// (FD section 3.2, FN-16..FN-20: "retries up to 3 times at 1 s intervals", code constants [D]).
+/// Synthetic fixture size of the legacy `backup_db_slice` operation (code constant).
+pub const FIXTURE_BYTES: u64 = 4096;
 pub const TERMINAL_RETRIES: u32 = 3;
 pub const TERMINAL_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -43,6 +48,10 @@ pub struct WorkerConfig {
     pub fixture_bytes: u64,
     /// CFG-05: allocation `expires_at = now + allocation_ttl` (default 24 h).
     pub allocation_ttl: Duration,
+    /// Bytes reserved for a real backup or a recovery point (the allocation limit).
+    pub package_reserve_bytes: u64,
+    /// Expiry of created packages and recovery points (30 days).
+    pub package_ttl: Duration,
     pub terminal_retries: u32,
     pub terminal_retry_interval: Duration,
 }
@@ -54,6 +63,8 @@ impl WorkerConfig {
             deadline: Duration::from_secs(600),
             fixture_bytes: FIXTURE_BYTES,
             allocation_ttl: Duration::from_secs(24 * 3600),
+            package_reserve_bytes: 256 * 1024 * 1024,
+            package_ttl: Duration::from_secs(30 * 24 * 3600),
             terminal_retries: TERMINAL_RETRIES,
             terminal_retry_interval: TERMINAL_RETRY_INTERVAL,
         }
@@ -67,6 +78,10 @@ pub enum RunOutcome {
     Idle,
     /// `running -> incomplete`, `REQUIRED_COMPONENTS_UNAVAILABLE`.
     Incomplete { job_id: Uuid },
+    /// `running -> succeeded` (a real backup or a restore).
+    Succeeded { job_id: Uuid },
+    /// `running -> recovery-required` (a restore whose rollback failed).
+    RecoveryRequired { job_id: Uuid },
     /// `running|queued -> failed` with a safe reason.
     Failed { job_id: Uuid, reason: ReasonCode },
     /// Another actor won a compare-and-set (a terminal job is never overwritten); this
@@ -78,12 +93,18 @@ pub enum RunOutcome {
 }
 
 pub struct Worker {
-    jobs: Arc<dyn JobStore>,
-    allocations: Arc<dyn AllocationStore>,
-    adapter: Arc<dyn CaptureAdapter>,
+    pub(super) jobs: Arc<dyn JobStore>,
+    pub(super) allocations: Arc<dyn AllocationStore>,
+    pub(super) adapter: Arc<dyn CaptureAdapter>,
     policy: Arc<dyn ClaimPolicy>,
-    clock: Arc<dyn Clock>,
-    config: WorkerConfig,
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) config: WorkerConfig,
+    /// Package index (real backups, restores). Without it only legacy synthetic jobs can run.
+    pub(super) packages: Option<Arc<dyn PackageStore>>,
+    /// Restore target adapter. Without it a `restore` job fails `PERSISTENCE_ERROR`.
+    pub(super) restore: Option<Arc<dyn RestoreAdapter>>,
+    /// Audit of recovery point and rollback events (job events are written by the job store).
+    pub(super) audit: Option<Arc<dyn AuditSink>>,
 }
 
 impl fmt::Debug for Worker {
@@ -108,7 +129,25 @@ impl Worker {
             policy,
             clock,
             config,
+            packages: None,
+            restore: None,
+            audit: None,
         }
+    }
+
+    pub fn with_packages(mut self, packages: Arc<dyn PackageStore>) -> Self {
+        self.packages = Some(packages);
+        self
+    }
+
+    pub fn with_restore(mut self, restore: Arc<dyn RestoreAdapter>) -> Self {
+        self.restore = Some(restore);
+        self
+    }
+
+    pub fn with_audit(mut self, audit: Arc<dyn AuditSink>) -> Self {
+        self.audit = Some(audit);
+        self
     }
 
     /// Claim the oldest queued job (CAS) and run it. A refused claim (audit or store
@@ -147,6 +186,10 @@ impl Worker {
                 .fail(current, ReasonCode::InstanceNotAllowed, None)
                 .await;
         }
+        if current.operation == "restore" {
+            return self.execute_restore(current).await;
+        }
+        let real = current.operation == "backup";
         let now = self.clock.now();
         let Some(deadline_at) = current.deadline_at else {
             return self.fail(current, ReasonCode::PersistenceError, None).await;
@@ -155,15 +198,19 @@ impl Worker {
         if remaining.is_zero() {
             return self.fail(current, ReasonCode::DeadlineExceeded, None).await;
         }
-        let expires = now.checked_add_signed(
-            ChronoDuration::from_std(self.config.allocation_ttl).unwrap_or(ChronoDuration::MAX),
-        );
+        let (reserve, ttl) = if real {
+            (self.config.package_reserve_bytes, self.config.package_ttl)
+        } else {
+            (self.config.fixture_bytes, self.config.allocation_ttl)
+        };
+        let expires =
+            now.checked_add_signed(ChronoDuration::from_std(ttl).unwrap_or(ChronoDuration::MAX));
         let Some(expires) = expires else {
             return self.fail(current, ReasonCode::PersistenceError, None).await;
         };
         let mut allocation = match self
             .allocations
-            .register(Some(id), self.config.fixture_bytes, current.epoch, expires)
+            .register(Some(id), reserve, current.epoch, expires)
             .await
         {
             Ok(allocation) => allocation,
@@ -174,9 +221,34 @@ impl Worker {
         };
         // Registration may await long enough to consume part or all of the job's
         // deadline. Budget capture from the actual remaining time after it returns.
-        let remaining = (deadline_at - self.clock.now())
+        let mut remaining = (deadline_at - self.clock.now())
             .to_std()
             .unwrap_or(Duration::ZERO);
+        if real {
+            // A fresh per-step budget (G4); the claim deadline covered only the claim.
+            match self
+                .jobs
+                .set_step(
+                    id,
+                    current.state_version,
+                    JobStep::Capture,
+                    self.config.deadline,
+                    None,
+                )
+                .await
+            {
+                Ok(TransitionResult::Applied) => remaining = self.config.deadline,
+                Ok(TransitionResult::Lost) => {
+                    self.release(&allocation).await;
+                    return RunOutcome::Lost { job_id: id };
+                }
+                Err(_) => {
+                    return self
+                        .fail_with_allocation(current, ReasonCode::PersistenceError, allocation)
+                        .await
+                }
+            }
+        }
         if remaining.is_zero() {
             return self
                 .fail_with_allocation(current, ReasonCode::DeadlineExceeded, allocation)
@@ -195,13 +267,16 @@ impl Worker {
                     .fail_with_allocation(current, ReasonCode::DeadlineExceeded, allocation)
                     .await
             }
-            Ok(Err(CaptureError::Failed)) => {
+            Ok(Err(error)) => {
                 return self
-                    .fail_with_allocation(current, ReasonCode::AdapterError, allocation)
+                    .fail_with_allocation(current, error.reason_code(), allocation)
                     .await
             }
             Ok(Ok(outcome)) => outcome,
         };
+        if real {
+            return self.complete_backup(current, allocation, outcome).await;
+        }
         if self
             .allocations
             .mark_written(allocation.id, allocation.state_version)
@@ -232,6 +307,102 @@ impl Worker {
         }
     }
 
+    /// A real backup: size the reservation to the package, index it, then `running -> succeeded`
+    /// with `package_id` in the same compare-and-set. Flagged objects are warnings, not a failure.
+    async fn complete_backup(
+        &self,
+        current: JobRow,
+        mut allocation: Allocation,
+        outcome: crate::ports::capture::CaptureOutcome,
+    ) -> RunOutcome {
+        let (Some(package), Some(packages)) = (outcome.package, self.packages.as_ref()) else {
+            return self
+                .fail_with_allocation(current, ReasonCode::AdapterError, allocation)
+                .await;
+        };
+        if self
+            .allocations
+            .mark_written_sized(allocation.id, allocation.state_version, package.bytes)
+            .await
+            .is_err()
+        {
+            return self
+                .fail_with_allocation(current, ReasonCode::PersistenceError, allocation)
+                .await;
+        }
+        allocation.state_version += 1;
+        let package_id = match self
+            .index_package(
+                packages.as_ref(),
+                PackageKind::Created,
+                &current,
+                &allocation,
+                &package,
+            )
+            .await
+        {
+            Ok(id) => id,
+            Err(()) => {
+                return self
+                    .fail_with_allocation(current, ReasonCode::PersistenceError, allocation)
+                    .await
+            }
+        };
+        match self
+            .transition_retry_with(
+                &current,
+                BackupJobStatus::Succeeded,
+                None,
+                Some(outcome.components),
+                Some(package_id),
+                Some(JobStep::Package),
+            )
+            .await
+        {
+            Ok(TransitionResult::Applied) => RunOutcome::Succeeded { job_id: current.id },
+            Ok(TransitionResult::Lost) => {
+                self.release(&allocation).await;
+                RunOutcome::Lost { job_id: current.id }
+            }
+            Err(_) => RunOutcome::Stalled { job_id: current.id },
+        }
+    }
+
+    /// Insert the `backup_packages` row of a written allocation; its expiry is the allocation's.
+    pub(super) async fn index_package(
+        &self,
+        packages: &dyn PackageStore,
+        kind: PackageKind,
+        job: &JobRow,
+        allocation: &Allocation,
+        package: &PackageInfo,
+    ) -> Result<Uuid, ()> {
+        // The package row carries the id the manifest names.
+        let id = package
+            .manifest
+            .get("package_id")
+            .and_then(|v| v.as_str())
+            .and_then(|v| Uuid::try_parse(v).ok())
+            .unwrap_or_else(Uuid::new_v4);
+        packages
+            .insert(NewPackage {
+                id,
+                kind,
+                instance_id: job.instance_id.clone(),
+                actor_sub: job.actor_sub.clone(),
+                job_id: Some(job.id),
+                allocation_id: allocation.id,
+                sha256: package.sha256.clone(),
+                bytes: i64::try_from(package.bytes).map_err(|_| ())?,
+                manifest: package.manifest.clone(),
+                created_at: self.clock.now(),
+                expires_at: allocation.expires_at,
+            })
+            .await
+            .map(|()| id)
+            .map_err(|_| ())
+    }
+
     /// FN-19: a queued job that cannot be dispatched to a worker goes
     /// `queued -> failed` with `DISPATCH_FAILED`.
     pub async fn fail_dispatch(&self, job_id: Uuid) -> Result<RunOutcome, StoreError> {
@@ -259,14 +430,14 @@ impl Worker {
         }
     }
 
-    async fn release(&self, allocation: &Allocation) {
+    pub(super) async fn release(&self, allocation: &Allocation) {
         let _ = self
             .allocations
             .release(allocation.id, allocation.state_version)
             .await;
     }
 
-    async fn fail_with_allocation(
+    pub(super) async fn fail_with_allocation(
         &self,
         job: JobRow,
         reason: ReasonCode,
@@ -279,7 +450,7 @@ impl Worker {
         result
     }
 
-    async fn fail(
+    pub(super) async fn fail(
         &self,
         job: JobRow,
         reason: ReasonCode,
@@ -298,22 +469,39 @@ impl Worker {
         }
     }
 
-    async fn transition_retry(
+    pub(super) async fn transition_retry(
         &self,
         job: &JobRow,
         to: BackupJobStatus,
         reason: Option<ReasonCode>,
         components: Option<Components>,
     ) -> Result<TransitionResult, StoreError> {
+        self.transition_retry_with(job, to, reason, components, None, None)
+            .await
+    }
+
+    /// The terminal write, retried while the audit sink or store is unavailable. `package_id` and
+    /// `step` are written in the same compare-and-set (terminal rows are immutable afterwards).
+    pub(super) async fn transition_retry_with(
+        &self,
+        job: &JobRow,
+        to: BackupJobStatus,
+        reason: Option<ReasonCode>,
+        components: Option<Components>,
+        package_id: Option<Uuid>,
+        step: Option<JobStep>,
+    ) -> Result<TransitionResult, StoreError> {
         for attempt in 0..=self.config.terminal_retries {
             match self
                 .jobs
-                .transition(
+                .finish(
                     job.id,
                     (job.status, job.state_version),
                     to,
                     reason,
                     components.clone(),
+                    package_id,
+                    step,
                 )
                 .await
             {

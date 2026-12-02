@@ -25,10 +25,19 @@ pub enum ReasonCode {
     DispatchFailed,
     AbandonedQueued,
     InstanceNotAllowed,
+    PreflightRequired,
+    RollbackFailed,
+    RestoreFailed,
+    RolledBack,
+    VerifyFailed,
+    InterruptedAfterTargetChange,
+    PackageExpired,
+    ChecksumMismatch,
+    StorageUnavailable,
 }
 
 impl ReasonCode {
-    pub const ALL: [ReasonCode; 9] = [
+    pub const ALL: [ReasonCode; 18] = [
         ReasonCode::RequiredComponentsUnavailable,
         ReasonCode::AdapterError,
         ReasonCode::DeadlineExceeded,
@@ -38,6 +47,15 @@ impl ReasonCode {
         ReasonCode::DispatchFailed,
         ReasonCode::AbandonedQueued,
         ReasonCode::InstanceNotAllowed,
+        ReasonCode::PreflightRequired,
+        ReasonCode::RollbackFailed,
+        ReasonCode::RestoreFailed,
+        ReasonCode::RolledBack,
+        ReasonCode::VerifyFailed,
+        ReasonCode::InterruptedAfterTargetChange,
+        ReasonCode::PackageExpired,
+        ReasonCode::ChecksumMismatch,
+        ReasonCode::StorageUnavailable,
     ];
 
     /// Stored spelling, for example `ADAPTER_ERROR`.
@@ -52,6 +70,15 @@ impl ReasonCode {
             ReasonCode::DispatchFailed => "DISPATCH_FAILED",
             ReasonCode::AbandonedQueued => "ABANDONED_QUEUED",
             ReasonCode::InstanceNotAllowed => "INSTANCE_NOT_ALLOWED",
+            ReasonCode::PreflightRequired => "PREFLIGHT_REQUIRED",
+            ReasonCode::RollbackFailed => "ROLLBACK_FAILED",
+            ReasonCode::RestoreFailed => "RESTORE_FAILED",
+            ReasonCode::RolledBack => "ROLLED_BACK",
+            ReasonCode::VerifyFailed => "VERIFY_FAILED",
+            ReasonCode::InterruptedAfterTargetChange => "INTERRUPTED_AFTER_TARGET_CHANGE",
+            ReasonCode::PackageExpired => "PACKAGE_EXPIRED",
+            ReasonCode::ChecksumMismatch => "CHECKSUM_MISMATCH",
+            ReasonCode::StorageUnavailable => "STORAGE_UNAVAILABLE",
         }
     }
 }
@@ -63,6 +90,8 @@ pub enum ComponentName {
     Database,
     Auth,
     Storage,
+    /// The restore job's pre-restore snapshot; `package_id` names it.
+    RecoveryPoint,
 }
 
 /// Component state (IFC section 2.3).
@@ -71,6 +100,11 @@ pub enum ComponentName {
 pub enum ComponentOutcome {
     SyntheticCaptured,
     Unavailable,
+    Captured,
+    /// Captured with some objects flagged (changed or deleted during capture): a warning.
+    Flagged,
+    Restored,
+    Failed,
 }
 
 /// One entry of the `components` jsonb array: `{name, state, reason_code}`
@@ -81,6 +115,38 @@ pub struct ComponentState {
     pub name: ComponentName,
     pub state: ComponentOutcome,
     pub reason_code: Option<String>,
+    /// The recovery-point package id (`recovery_point` component only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_id: Option<String>,
+    /// Flagged object count (`storage` component in state `flagged`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+}
+
+impl ComponentState {
+    pub fn new(name: ComponentName, state: ComponentOutcome, reason: Option<&str>) -> Self {
+        Self {
+            name,
+            state,
+            reason_code: reason.map(str::to_owned),
+            package_id: None,
+            count: None,
+        }
+    }
+}
+
+impl Components {
+    /// Number of flagged objects across components (the job `warnings`).
+    pub fn warnings(&self) -> u32 {
+        self.0.iter().filter_map(|c| c.count).sum()
+    }
+
+    pub fn recovery_point_id(&self) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|c| c.name == ComponentName::RecoveryPoint)
+            .and_then(|c| c.package_id.as_deref())
+    }
 }
 
 /// Stored as the `components` jsonb array.
@@ -94,6 +160,10 @@ pub struct NewJob {
     pub id: Uuid,
     pub actor_sub: String,
     pub instance_id: String,
+    /// `backup` or `restore` (the legacy `backup_db_slice` is no longer created).
+    pub operation: String,
+    /// A restore job's input package.
+    pub package_id: Option<Uuid>,
     pub correlation_id: String,
     pub epoch: i64,
     pub created_at: DateTime<Utc>,
@@ -122,14 +192,18 @@ pub struct JobRow {
     pub id: Uuid,
     pub actor_sub: String,
     pub instance_id: String,
-    /// Always `backup_db_slice` in U1.
+    /// `backup_db_slice` (legacy rows), `backup` or `restore`.
     pub operation: String,
-    /// Always true in U1.
+    /// True only for legacy `backup_db_slice` rows.
     pub synthetic: bool,
     pub status: BackupJobStatus,
     pub state_version: i64,
     pub reason_code: Option<String>,
     pub components: Components,
+    /// Current step while `running`, the failing step once `failed`.
+    pub step: Option<String>,
+    /// A backup job's output package; a restore job's input package. No FK (G2).
+    pub package_id: Option<Uuid>,
     pub epoch: i64,
     pub correlation_id: String,
     pub created_at: DateTime<Utc>,
@@ -138,6 +212,17 @@ pub struct JobRow {
     pub finished_at: Option<DateTime<Utc>>,
     pub deadline_at: Option<DateTime<Utc>>,
     pub retain_until: DateTime<Utc>,
+}
+
+impl JobRow {
+    /// A restore past its recovery point may already have changed the target: a crash or a
+    /// deadline there must end in `recovery-required`, never a plain `failed` (R9, G4).
+    pub fn target_touched(&self) -> bool {
+        self.operation == "restore"
+            && self.step.as_deref().is_some_and(|step| {
+                matches!(step, "db_apply" | "storage_apply" | "verify" | "rollback")
+            })
+    }
 }
 
 /// A stored idempotency row found for a key digest (FN-08). Digests only.
@@ -194,6 +279,32 @@ pub enum StoreError {
     Persistence,
 }
 
+/// The step a job is in (R5), shown to operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum JobStep {
+    Capture,
+    Package,
+    RecoveryPoint,
+    DbApply,
+    StorageApply,
+    Verify,
+    Rollback,
+}
+
+impl JobStep {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JobStep::Capture => "capture",
+            JobStep::Package => "package",
+            JobStep::RecoveryPoint => "recovery_point",
+            JobStep::DbApply => "db_apply",
+            JobStep::StorageApply => "storage_apply",
+            JobStep::Verify => "verify",
+            JobStep::Rollback => "rollback",
+        }
+    }
+}
+
 #[async_trait]
 pub trait JobStore: Send + Sync {
     /// Insert a `queued` job and its idempotency row on the caller's transaction.
@@ -206,10 +317,10 @@ pub trait JobStore: Send + Sync {
 
     async fn get(&self, id: Uuid) -> Result<Option<JobRow>, StoreError>;
 
-    /// Read one instance's jobs in stable newest-first order (IF-03).
+    /// Read the jobs of the given instances in stable newest-first order (IF-03).
     async fn list(
         &self,
-        _instance: &str,
+        _instances: &[String],
         _limit: u32,
         _before: Option<JobCursor>,
     ) -> Result<Vec<JobRow>, StoreError> {
@@ -253,6 +364,39 @@ pub trait JobStore: Send + Sync {
         reason: Option<ReasonCode>,
         comps: Option<Components>,
     ) -> Result<TransitionResult, StoreError>;
+
+    /// Same compare-and-set as `transition`, also recording the job's `package_id` and
+    /// `step` in the same statement (terminal rows are immutable afterwards). The default
+    /// is for stores that do not track them.
+    #[allow(clippy::too_many_arguments)]
+    async fn finish(
+        &self,
+        id: Uuid,
+        expect: (BackupJobStatus, i64),
+        to: BackupJobStatus,
+        reason: Option<ReasonCode>,
+        comps: Option<Components>,
+        _package_id: Option<Uuid>,
+        _step: Option<JobStep>,
+    ) -> Result<TransitionResult, StoreError> {
+        self.transition(id, expect, to, reason, comps).await
+    }
+
+    /// Set the current step of a `running` job. `state_version` is NOT bumped, so the
+    /// worker's compare-and-set handle stays valid, and `deadline_at` is refreshed to
+    /// `now + deadline` (a per-step budget, G4). `components`, when given, replaces the stored
+    /// array (a restore records its recovery point before the target is touched, so a crash
+    /// still shows it). `Lost` when the job is no longer `running`.
+    async fn set_step(
+        &self,
+        _id: Uuid,
+        _expect_version: i64,
+        _step: JobStep,
+        _deadline: Duration,
+        _components: Option<Components>,
+    ) -> Result<TransitionResult, StoreError> {
+        Ok(TransitionResult::Applied)
+    }
 
     /// Conditional claim of the oldest `queued` job to `running`: sets `epoch`,
     /// `started_at` and `deadline_at = now + deadline`, bumps `state_version`, and

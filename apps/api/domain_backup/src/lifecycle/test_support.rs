@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::domain::clock::Clock;
 use crate::domain::state_machine::is_allowed;
-use crate::domain::status::BackupJobStatus;
+use crate::domain::status::{BackupJobStatus, JobKind};
 use crate::ports::allocation_store::{
     Allocation, AllocationError, AllocationState, AllocationStore, AllocationTotals, BudgetKind,
     CleanupFailureOutcome,
@@ -25,7 +25,7 @@ use crate::ports::fixture_storage::{
 };
 use crate::ports::job_store::{
     AcceptResult, ComponentName, ComponentOutcome, ComponentState, Components, IdemRecord, JobRow,
-    JobStore, NewJob, ReasonCode, StoreError, TransitionResult,
+    JobStep, JobStore, NewJob, ReasonCode, StoreError, TransitionResult,
 };
 use crate::ports::policy::{ClaimPolicy, PolicyDecision, PolicyError};
 
@@ -78,21 +78,21 @@ pub(crate) async fn advance_both(clock: &FakeClock, by: Duration) {
 /// The exact components array of the contract (IFC section 2.3, TS-47).
 pub(crate) fn contract_components() -> Components {
     Components(vec![
-        ComponentState {
-            name: ComponentName::Database,
-            state: ComponentOutcome::SyntheticCaptured,
-            reason_code: Some("DB_SYNTHETIC_ONLY".to_owned()),
-        },
-        ComponentState {
-            name: ComponentName::Auth,
-            state: ComponentOutcome::Unavailable,
-            reason_code: Some("AUTH_NOT_CAPTURED".to_owned()),
-        },
-        ComponentState {
-            name: ComponentName::Storage,
-            state: ComponentOutcome::Unavailable,
-            reason_code: Some("STORAGE_NOT_CAPTURED".to_owned()),
-        },
+        ComponentState::new(
+            ComponentName::Database,
+            ComponentOutcome::SyntheticCaptured,
+            Some("DB_SYNTHETIC_ONLY"),
+        ),
+        ComponentState::new(
+            ComponentName::Auth,
+            ComponentOutcome::Unavailable,
+            Some("AUTH_NOT_CAPTURED"),
+        ),
+        ComponentState::new(
+            ComponentName::Storage,
+            ComponentOutcome::Unavailable,
+            Some("STORAGE_NOT_CAPTURED"),
+        ),
     ])
 }
 
@@ -134,6 +134,10 @@ struct MemJobs {
     calls: Vec<TransitionCall>,
     terminal_failures: VecDeque<StoreError>,
     terminal_attempt_times: Vec<tokio::time::Instant>,
+    /// `set_step` calls in order: the steps a job went through.
+    steps: Vec<JobStep>,
+    /// Steps at which `set_step` reports `Lost` (the job is no longer ours).
+    lose_at: Option<JobStep>,
 }
 
 impl std::fmt::Debug for MemJobStore {
@@ -152,9 +156,40 @@ impl MemJobStore {
         })
     }
 
+    /// `set_step` reports `Lost` for `step` (the job was taken over).
+    pub fn lose_at(&self, step: JobStep) {
+        self.state.lock().unwrap().lose_at = Some(step);
+    }
+
     /// Make `parties` concurrent `claim_next` calls meet before any of them claims.
     pub fn gate_claims(&self, parties: usize) {
         *self.claim_gate.lock().unwrap() = Some(Arc::new(tokio::sync::Barrier::new(parties)));
+    }
+
+    /// Steps `set_step` was called with, in order.
+    pub fn steps(&self) -> Vec<JobStep> {
+        self.state.lock().unwrap().steps.clone()
+    }
+
+    /// Queue a job of `operation` (`backup`, `restore`) with an optional input package.
+    pub fn seed_operation(&self, instance: &str, operation: &str, package: Option<Uuid>) -> Uuid {
+        let id = self.seed_queued(instance);
+        let mut s = self.state.lock().unwrap();
+        let row = s.rows.get_mut(&id).expect("seeded");
+        row.operation = operation.to_owned();
+        row.synthetic = operation == "backup_db_slice";
+        row.package_id = package;
+        id
+    }
+
+    /// A `succeeded` backup of `instance` whose package is `package`.
+    pub fn seed_succeeded_backup(&self, instance: &str, package: Option<Uuid>) -> Uuid {
+        let id = self.seed_operation(instance, "backup", package);
+        let mut s = self.state.lock().unwrap();
+        let row = s.rows.get_mut(&id).expect("seeded");
+        row.status = BackupJobStatus::Succeeded;
+        row.finished_at = Some(row.created_at);
+        id
     }
 
     pub fn seed_queued(&self, instance: &str) -> Uuid {
@@ -165,6 +200,8 @@ impl MemJobStore {
             actor_sub: "admin-sub-1".to_owned(),
             instance_id: instance.to_owned(),
             operation: "backup_db_slice".to_owned(),
+            step: None,
+            package_id: None,
             synthetic: true,
             status: BackupJobStatus::Queued,
             state_version: 0,
@@ -272,7 +309,12 @@ impl JobStore for MemJobStore {
             }
         }
         let (from, version) = expect;
-        if !is_allowed(from, to) {
+        let kind = s
+            .rows
+            .get(&id)
+            .and_then(|r| JobKind::from_operation(&r.operation))
+            .unwrap_or(JobKind::BackupDbSlice);
+        if !is_allowed(kind, from, to) {
             record(&mut s, Err(StoreError::IllegalTransition { from, to }));
             return Err(StoreError::IllegalTransition { from, to });
         }
@@ -294,10 +336,59 @@ impl JobStore for MemJobStore {
         if let Some(c) = comps {
             row.components = c;
         }
-        if matches!(to, BackupJobStatus::Failed | BackupJobStatus::Incomplete) {
+        if !matches!(to, BackupJobStatus::Queued | BackupJobStatus::Running) {
             row.finished_at = Some(now);
         }
         record(&mut s, Ok(true));
+        Ok(TransitionResult::Applied)
+    }
+
+    async fn finish(
+        &self,
+        id: Uuid,
+        expect: (BackupJobStatus, i64),
+        to: BackupJobStatus,
+        reason: Option<ReasonCode>,
+        comps: Option<Components>,
+        package_id: Option<Uuid>,
+        step: Option<JobStep>,
+    ) -> Result<TransitionResult, StoreError> {
+        let result = self.transition(id, expect, to, reason, comps).await?;
+        if result == TransitionResult::Applied {
+            let mut s = self.state.lock().unwrap();
+            if let Some(row) = s.rows.get_mut(&id) {
+                row.package_id = package_id.or(row.package_id);
+                row.step = step.map(|s| s.as_str().to_owned()).or(row.step.take());
+            }
+        }
+        Ok(result)
+    }
+
+    async fn set_step(
+        &self,
+        id: Uuid,
+        expect_version: i64,
+        step: JobStep,
+        deadline: Duration,
+        components: Option<Components>,
+    ) -> Result<TransitionResult, StoreError> {
+        let now = self.clock.now();
+        let mut s = self.state.lock().unwrap();
+        if s.lose_at == Some(step) {
+            return Ok(TransitionResult::Lost);
+        }
+        s.steps.push(step);
+        let Some(row) = s.rows.get_mut(&id) else {
+            return Err(StoreError::NotFound);
+        };
+        if row.status != BackupJobStatus::Running || row.state_version != expect_version {
+            return Ok(TransitionResult::Lost);
+        }
+        row.step = Some(step.as_str().to_owned());
+        row.deadline_at = Some(now + ChronoDuration::from_std(deadline).unwrap());
+        if let Some(c) = components {
+            row.components = c;
+        }
         Ok(TransitionResult::Applied)
     }
 
@@ -668,7 +759,11 @@ impl FixtureStorage for MemStorage {
 #[derive(Debug, Clone)]
 pub(crate) enum Script {
     Ok,
+    /// A real capture: components plus a package.
+    Package,
     Fail,
+    /// The Storage API is down: `CaptureError::StorageUnavailable`.
+    FailStorage,
     /// Signals `entered`, waits for `release`, then follows the inner script.
     Block(Box<Script>),
 }
@@ -730,7 +825,21 @@ impl CaptureAdapter for ScriptedAdapter {
         match script {
             Script::Ok => Ok(CaptureOutcome {
                 components: contract_components(),
+                package: None,
             }),
+            Script::Package => Ok(CaptureOutcome {
+                components: Components(vec![
+                    ComponentState::new(ComponentName::Database, ComponentOutcome::Captured, None),
+                    ComponentState::new(ComponentName::Auth, ComponentOutcome::Captured, None),
+                    ComponentState::new(ComponentName::Storage, ComponentOutcome::Captured, None),
+                ]),
+                package: Some(crate::ports::capture::PackageInfo {
+                    sha256: "a".repeat(64),
+                    bytes: 1234,
+                    manifest: serde_json::json!({"format_version": 1}),
+                }),
+            }),
+            Script::FailStorage => Err(CaptureError::StorageUnavailable),
             _ => Err(CaptureError::Failed),
         }
     }
@@ -821,5 +930,238 @@ pub(crate) async fn join_within<T>(task: tokio::task::JoinHandle<T>) -> T {
     match tokio::time::timeout(Duration::from_secs(1), task).await {
         Ok(joined) => joined.expect("join"),
         Err(_) => panic!("the worker did not finish: the deadline is not enforced on tokio time"),
+    }
+}
+
+// ---------------------------------------------------------------- package store double
+
+/// In-memory `PackageStore`.
+#[derive(Default)]
+pub(crate) struct MemPackageStore {
+    rows: Mutex<HashMap<Uuid, crate::ports::package_store::PackageRow>>,
+    fail_insert: std::sync::atomic::AtomicBool,
+}
+
+impl std::fmt::Debug for MemPackageStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemPackageStore").finish_non_exhaustive()
+    }
+}
+
+impl MemPackageStore {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn fail_inserts(&self) {
+        self.fail_insert.store(true, Ordering::SeqCst);
+    }
+
+    pub fn all(&self) -> Vec<crate::ports::package_store::PackageRow> {
+        self.rows.lock().unwrap().values().cloned().collect()
+    }
+
+    /// An uploaded package with a `passed` preflight for `target`.
+    pub fn seed_preflighted(
+        &self,
+        target: &str,
+        allocation_id: Uuid,
+        expires_at: DateTime<Utc>,
+    ) -> Uuid {
+        use crate::ports::package_store::{
+            PackageKind, PackageRow, PreflightStatus, PreflightVerdict,
+        };
+        let id = Uuid::new_v4();
+        self.rows.lock().unwrap().insert(
+            id,
+            PackageRow {
+                id,
+                kind: PackageKind::Uploaded,
+                instance_id: "source-1".to_owned(),
+                actor_sub: "admin-sub-1".to_owned(),
+                job_id: None,
+                allocation_id,
+                sha256: "b".repeat(64),
+                bytes: 100,
+                manifest: serde_json::json!({}),
+                preflight: Some(PreflightVerdict {
+                    status: PreflightStatus::Passed,
+                    target: target.to_owned(),
+                    reason_code: None,
+                    report: None,
+                }),
+                created_at: t0(),
+                expires_at,
+            },
+        );
+        id
+    }
+
+    pub fn set_verdict(
+        &self,
+        id: Uuid,
+        verdict: Option<crate::ports::package_store::PreflightVerdict>,
+    ) {
+        self.rows
+            .lock()
+            .unwrap()
+            .get_mut(&id)
+            .expect("package")
+            .preflight = verdict;
+    }
+}
+
+#[async_trait]
+impl crate::ports::package_store::PackageStore for MemPackageStore {
+    async fn insert(&self, p: crate::ports::package_store::NewPackage) -> Result<(), StoreError> {
+        if self.fail_insert.load(Ordering::SeqCst) {
+            return Err(StoreError::Persistence);
+        }
+        self.rows.lock().unwrap().insert(
+            p.id,
+            crate::ports::package_store::PackageRow {
+                id: p.id,
+                kind: p.kind,
+                instance_id: p.instance_id,
+                actor_sub: p.actor_sub,
+                job_id: p.job_id,
+                allocation_id: p.allocation_id,
+                sha256: p.sha256,
+                bytes: p.bytes,
+                manifest: p.manifest,
+                preflight: None,
+                created_at: p.created_at,
+                expires_at: p.expires_at,
+            },
+        );
+        Ok(())
+    }
+
+    async fn get(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<crate::ports::package_store::PackageRow>, StoreError> {
+        Ok(self.rows.lock().unwrap().get(&id).cloned())
+    }
+
+    async fn set_preflight(
+        &self,
+        id: Uuid,
+        verdict: crate::ports::package_store::PreflightVerdict,
+    ) -> Result<(), StoreError> {
+        match self.rows.lock().unwrap().get_mut(&id) {
+            Some(row) => {
+                row.preflight = Some(verdict);
+                Ok(())
+            }
+            None => Err(StoreError::NotFound),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- restore adapter double
+
+/// What a scripted restore adapter method does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Act {
+    Ok,
+    Fail,
+    Checksum,
+    /// Never completes: only a deadline ends it.
+    Hang,
+}
+
+/// Scripted `RestoreAdapter`: every call is logged by name; `plan` says what the Nth call of a
+/// method (1-based) does, everything else succeeds.
+pub(crate) struct ScriptedRestore {
+    calls: Mutex<Vec<&'static str>>,
+    plan: Mutex<Vec<(&'static str, usize, Act)>>,
+}
+
+impl std::fmt::Debug for ScriptedRestore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScriptedRestore").finish_non_exhaustive()
+    }
+}
+
+impl ScriptedRestore {
+    pub fn new(plan: Vec<(&'static str, usize, Act)>) -> Arc<Self> {
+        Arc::new(Self {
+            calls: Mutex::default(),
+            plan: Mutex::new(plan),
+        })
+    }
+
+    pub fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    async fn act(&self, name: &'static str) -> Result<(), crate::ports::restore::RestoreError> {
+        use crate::ports::restore::RestoreError;
+        let nth = {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(name);
+            calls.iter().filter(|c| **c == name).count()
+        };
+        let act = self
+            .plan
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(n, i, _)| *n == name && *i == nth)
+            .map(|(_, _, a)| *a)
+            .unwrap_or(Act::Ok);
+        match act {
+            Act::Ok => Ok(()),
+            Act::Fail => Err(RestoreError::Failed),
+            Act::Checksum => Err(RestoreError::ChecksumMismatch),
+            Act::Hang => std::future::pending().await,
+        }
+    }
+}
+
+#[async_trait]
+impl crate::ports::restore::RestoreAdapter for ScriptedRestore {
+    async fn preflight(
+        &self,
+        _target: &str,
+        _manifest: &serde_json::Value,
+    ) -> Result<crate::ports::restore::PreflightOutcome, crate::ports::restore::RestoreError> {
+        self.act("preflight").await?;
+        Ok(crate::ports::restore::PreflightOutcome {
+            passed: true,
+            reason_code: None,
+            report: serde_json::json!({}),
+        })
+    }
+    async fn open(
+        &self,
+        _work: &crate::ports::restore::RestoreWork,
+        _package: &StorageKey,
+        _sha256: &str,
+    ) -> Result<(), crate::ports::restore::RestoreError> {
+        self.act("open").await
+    }
+    async fn apply_db(
+        &self,
+        _work: &crate::ports::restore::RestoreWork,
+    ) -> Result<(), crate::ports::restore::RestoreError> {
+        self.act("apply_db").await
+    }
+    async fn apply_storage(
+        &self,
+        _work: &crate::ports::restore::RestoreWork,
+    ) -> Result<crate::ports::restore::StorageApplied, crate::ports::restore::RestoreError> {
+        self.act("apply_storage").await?;
+        Ok(crate::ports::restore::StorageApplied { restored: 1 })
+    }
+    async fn verify(
+        &self,
+        _work: &crate::ports::restore::RestoreWork,
+    ) -> Result<(), crate::ports::restore::RestoreError> {
+        self.act("verify").await
+    }
+    async fn close(&self, _work: &crate::ports::restore::RestoreWork) {
+        self.calls.lock().unwrap().push("close");
     }
 }

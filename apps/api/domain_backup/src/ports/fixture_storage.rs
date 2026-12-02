@@ -133,8 +133,26 @@ pub enum StorageError {
     Unavailable,
 }
 
+/// A file created for a registered allocation, to be filled by streaming. The caller must not
+/// write more than `max_bytes` (the allocation's reservation) and, on any failure, calls
+/// `FixtureStorage::delete` for the key.
+#[derive(Debug)]
+pub struct NewFile {
+    pub file: std::fs::File,
+    pub max_bytes: u64,
+}
+
 #[async_trait]
 pub trait FixtureStorage: Send + Sync {
+    /// Create-new empty file (0600, `O_EXCL`) for a `registered` allocation, for streamed writes
+    /// of packages that do not fit in memory. Same register-before-write rule as `write`.
+    async fn create_file(&self, _key: &StorageKey) -> Result<NewFile, StorageError> {
+        Err(StorageError::Unavailable)
+    }
+    /// Open an existing regular file read-only (never through a link).
+    async fn open_file(&self, _key: &StorageKey) -> Result<std::fs::File, StorageError> {
+        Err(StorageError::Unavailable)
+    }
     /// Create-new write of `bytes` under the opaque key; refused without a registered
     /// allocation (register before write).
     async fn write(&self, key: &StorageKey, bytes: &[u8]) -> Result<(), StorageError>;

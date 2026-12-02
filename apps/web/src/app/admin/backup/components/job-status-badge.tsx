@@ -31,12 +31,7 @@ function describeStatus(status: BackupJobStatusOrUnknown): StatusView {
     case 'recovery-required':
       return { label: 'Recovery required', icon: AlertTriangle, tone: 'badge-warning' };
     case 'incomplete':
-      return {
-        label: 'Incomplete',
-        icon: MinusCircle,
-        tone: 'badge-warning',
-        note: 'synthetic, database-only, not restorable',
-      };
+      return { label: 'Incomplete', icon: MinusCircle, tone: 'badge-warning', note: 'not restorable' };
     case 'unknown':
       return { label: 'Unknown status', icon: CircleHelp, tone: 'badge-neutral' };
     default: {

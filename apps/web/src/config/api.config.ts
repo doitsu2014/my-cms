@@ -69,6 +69,9 @@ export const getApiUrl = (path: string): string => {
  */
 export const getBackupApiUrl = (path: string): string => {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  // Dev only: PUBLIC_BACKUP_API_URL="" calls /backup same-origin so the rsbuild dev proxy reaches the API
+  // (the API's backup routes have no CORS by design). Unset elsewhere, so production URLs are unchanged.
+  if (import.meta.env.PUBLIC_BACKUP_API_URL === '') return `/backup${cleanPath}`;
   return getApiUrl(`/backup${cleanPath}`);
 };
 

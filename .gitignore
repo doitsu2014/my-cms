@@ -41,6 +41,7 @@ deployments/docker-swarm/volumes/
 deployments/docker-swarm/supabase/volumes/
 deployments/docker-swarm/supabase/volumes/db/data/*
 deployments/docker-swarm/supabase/volumes/secrets/*
+deployments/docker-swarm/apps/secrets/
 
 # Allow the example env files (one per component folder)
 !deployments/docker-swarm/*/.env.example

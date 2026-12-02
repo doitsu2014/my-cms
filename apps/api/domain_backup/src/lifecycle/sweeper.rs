@@ -142,13 +142,23 @@ impl Sweeper {
             .await
             .map_err(from_store)?;
         for job in expired {
+            // A restore past its recovery point may have changed the target: it is never
+            // plainly `failed` (G4).
+            let (to, reason) = if job.target_touched() {
+                (
+                    BackupJobStatus::RecoveryRequired,
+                    ReasonCode::InterruptedAfterTargetChange,
+                )
+            } else {
+                (BackupJobStatus::Failed, ReasonCode::DeadlineExceeded)
+            };
             let moved = self
                 .jobs
                 .transition(
                     job.id,
                     (BackupJobStatus::Running, job.state_version),
-                    BackupJobStatus::Failed,
-                    Some(ReasonCode::DeadlineExceeded),
+                    to,
+                    Some(reason),
                     None,
                 )
                 .await
@@ -203,6 +213,7 @@ impl Sweeper {
             // Expiry alone never releases active work.
             if a.state != AllocationState::Written
                 || row.owner_status == Some(BackupJobStatus::Running)
+                || row.is_live_unowned_package(now)
                 || (a.expires_at > now
                     && !matches!(row.owner_status, None | Some(BackupJobStatus::Failed)))
             {

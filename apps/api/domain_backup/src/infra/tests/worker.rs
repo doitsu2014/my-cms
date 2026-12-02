@@ -249,7 +249,9 @@ async fn ts44b_job_events_are_complete_and_free_of_excluded_fields() {
         "occurred_at",
         "operation",
         "outcome",
+        "package_id",
         "reason_code",
+        "source_instance_id",
     ];
     let root_text = tmp.path().to_string_lossy().into_owned();
     for (job, terminal, terminal_reason) in [

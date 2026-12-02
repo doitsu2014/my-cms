@@ -190,6 +190,6 @@ mod tests {
             .checked_sub(1)
             .expect("posts identities");
         assert!(seo > posts_last, "seo identities follow posts: {ids:?}");
-        assert_eq!(ids.last(), Some(&"m20261122_000002_backup_terminal_guards"));
+        assert_eq!(ids.last(), Some(&"m20261202_000003_backup_restore"));
     }
 }

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{CreateJobError, CreateRequest};
 use crate::domain::clock::Clock;
-use crate::domain::idempotency::{key_digest, request_fingerprint, OPERATION};
+use crate::domain::idempotency::{key_digest, request_fingerprint};
 use crate::ports::audit::{
     AuditError, AuditEvent, AuditEventKind, AuditOutcome, AuditSink, Digest,
 };
@@ -76,6 +76,15 @@ fn audit_refusal(e: AuditError) -> CreateJobError {
     }
 }
 
+/// What the idempotency fingerprint covers besides the operation: the target instance and, for
+/// a restore, the package (the same key with another package is `IDEMPOTENCY_KEY_REUSED`).
+fn fingerprint_target(req: &CreateRequest) -> String {
+    match req.package_id {
+        Some(package) => format!("{}|{package}", req.instance_id),
+        None => req.instance_id.clone(),
+    }
+}
+
 impl CreateJobHandler {
     /// `retention_days` is CFG-14: it bounds both the job metadata and the idempotency
     /// validity window. `epoch` is the lifecycle epoch the new job is stamped with.
@@ -102,12 +111,15 @@ impl CreateJobHandler {
         ctx: &AcceptContext,
         req: CreateRequest,
     ) -> Result<Accepted, CreateJobError> {
-        let digest = key_digest(&ctx.actor_sub, OPERATION, &req.idempotency_key);
-        let fingerprint = request_fingerprint(OPERATION, &req.instance_id);
+        let digest = key_digest(&ctx.actor_sub, req.operation, &req.idempotency_key);
+        let fingerprint = request_fingerprint(req.operation, &fingerprint_target(&req));
 
         // Replay and conflict are decided before the concurrency check, so a replay of an
         // accepted job is never answered CONCURRENCY_LIMIT (IFC section 4).
-        if let Some(found) = self.replay_or_reuse(ctx, &digest, &fingerprint).await? {
+        if let Some(found) = self
+            .replay_or_reuse(ctx, req.operation, &digest, &fingerprint)
+            .await?
+        {
             return Ok(found);
         }
         match self.accept_new(ctx, &req, &digest, &fingerprint).await {
@@ -116,7 +128,10 @@ impl CreateJobHandler {
             // On any unique violation the transaction was rolled back; re-read the
             // idempotency row in a fresh read. Only when no row exists is it the limit.
             Err(AttemptFailure::Conflict) => {
-                match self.replay_or_reuse(ctx, &digest, &fingerprint).await? {
+                match self
+                    .replay_or_reuse(ctx, req.operation, &digest, &fingerprint)
+                    .await?
+                {
                     Some(found) => Ok(found),
                     None => Err(CreateJobError::ConcurrencyLimit),
                 }
@@ -129,12 +144,13 @@ impl CreateJobHandler {
     async fn replay_or_reuse(
         &self,
         ctx: &AcceptContext,
+        operation: &str,
         digest: &str,
         fingerprint: &str,
     ) -> Result<Option<Accepted>, CreateJobError> {
         let found = self
             .store
-            .find_idempotency(&ctx.actor_sub, OPERATION, digest, self.clock.now())
+            .find_idempotency(&ctx.actor_sub, operation, digest, self.clock.now())
             .await
             .map_err(refusal)?;
         let Some(found) = found else {
@@ -171,7 +187,7 @@ impl CreateJobHandler {
 
         let outcome: Result<JobRow, AttemptFailure> = async {
             self.store
-                .delete_expired_idempotency(&tx, &ctx.actor_sub, OPERATION, digest, now)
+                .delete_expired_idempotency(&tx, &ctx.actor_sub, req.operation, digest, now)
                 .await
                 .map_err(refusal)?;
             let job_id = Uuid::new_v4();
@@ -179,6 +195,8 @@ impl CreateJobHandler {
                 id: job_id,
                 actor_sub: ctx.actor_sub.clone(),
                 instance_id: req.instance_id.clone(),
+                operation: req.operation.to_owned(),
+                package_id: req.package_id,
                 correlation_id: ctx.correlation_id.clone(),
                 epoch: self.epoch,
                 created_at: now,
@@ -187,7 +205,7 @@ impl CreateJobHandler {
             let idem = IdemRecord {
                 id: Uuid::new_v4(),
                 actor_sub: ctx.actor_sub.clone(),
-                operation: OPERATION.to_owned(),
+                operation: req.operation.to_owned(),
                 key_digest: digest.to_owned(),
                 request_fingerprint: fingerprint.to_owned(),
                 expires_at: now + self.retention,
@@ -208,8 +226,10 @@ impl CreateJobHandler {
                         actor_sub: Some(ctx.actor_sub.clone()),
                         instance_id: job.instance_id.clone(),
                         job_id: Some(job.id),
+                        source_instance_id: req.source_instance_id.clone(),
+                        package_id: req.package_id,
                         allocation_id: None,
-                        operation: OPERATION.to_owned(),
+                        operation: req.operation.to_owned(),
                         event: AuditEventKind::JobAccepted,
                         outcome: AuditOutcome::Success,
                         reason_code: None,

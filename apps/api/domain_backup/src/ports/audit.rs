@@ -8,6 +8,11 @@ use sea_orm::DatabaseTransaction;
 use thiserror::Error;
 use uuid::Uuid;
 
+/// `backup_audit.instance_id` of rows that belong to no single instance (housekeeping of the
+/// allocation ledger and retention, denials before an instance is known). Rows that concern a
+/// job carry the job's instance and `job_id`.
+pub const SYSTEM_SCOPE: &str = "system";
+
 /// Closed audit event set (IFC section 7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AuditEventKind {
@@ -15,8 +20,18 @@ pub enum AuditEventKind {
     JobRunning,
     JobIncomplete,
     JobFailed,
+    JobSucceeded,
+    JobRecoveryRequired,
     DispatchFailed,
     DownloadDenied,
+    DownloadGranted,
+    PackageUploaded,
+    PreflightPassed,
+    PreflightRejected,
+    RestoreConfirmed,
+    RecoveryPointCreated,
+    RollbackApplied,
+    RollbackFailed,
     CapabilityDenied,
     AllocationRegistered,
     AllocationDeleteClaimed,
@@ -32,13 +47,23 @@ pub enum AuditEventKind {
 }
 
 impl AuditEventKind {
-    pub const ALL: [AuditEventKind; 17] = [
+    pub const ALL: [AuditEventKind; 27] = [
         AuditEventKind::JobAccepted,
         AuditEventKind::JobRunning,
         AuditEventKind::JobIncomplete,
         AuditEventKind::JobFailed,
+        AuditEventKind::JobSucceeded,
+        AuditEventKind::JobRecoveryRequired,
         AuditEventKind::DispatchFailed,
         AuditEventKind::DownloadDenied,
+        AuditEventKind::DownloadGranted,
+        AuditEventKind::PackageUploaded,
+        AuditEventKind::PreflightPassed,
+        AuditEventKind::PreflightRejected,
+        AuditEventKind::RestoreConfirmed,
+        AuditEventKind::RecoveryPointCreated,
+        AuditEventKind::RollbackApplied,
+        AuditEventKind::RollbackFailed,
         AuditEventKind::CapabilityDenied,
         AuditEventKind::AllocationRegistered,
         AuditEventKind::AllocationDeleteClaimed,
@@ -59,8 +84,18 @@ impl AuditEventKind {
             AuditEventKind::JobRunning => "job.running",
             AuditEventKind::JobIncomplete => "job.incomplete",
             AuditEventKind::JobFailed => "job.failed",
+            AuditEventKind::JobSucceeded => "job.succeeded",
+            AuditEventKind::JobRecoveryRequired => "job.recovery_required",
             AuditEventKind::DispatchFailed => "dispatch.failed",
             AuditEventKind::DownloadDenied => "download.denied",
+            AuditEventKind::DownloadGranted => "download.granted",
+            AuditEventKind::PackageUploaded => "package.uploaded",
+            AuditEventKind::PreflightPassed => "preflight.passed",
+            AuditEventKind::PreflightRejected => "preflight.rejected",
+            AuditEventKind::RestoreConfirmed => "restore.confirmed",
+            AuditEventKind::RecoveryPointCreated => "recovery_point.created",
+            AuditEventKind::RollbackApplied => "rollback.applied",
+            AuditEventKind::RollbackFailed => "rollback.failed",
             AuditEventKind::CapabilityDenied => "capability.denied",
             AuditEventKind::AllocationRegistered => "allocation.registered",
             AuditEventKind::AllocationDeleteClaimed => "allocation.delete_claimed",
@@ -124,8 +159,13 @@ pub struct AuditEvent {
     pub occurred_at: DateTime<Utc>,
     /// `None` for system events.
     pub actor_sub: Option<String>,
+    /// The instance the event acts on (the target for restore events), or `system` for
+    /// housekeeping that spans instances.
     pub instance_id: String,
+    /// The source instance of a package (restore and upload events).
+    pub source_instance_id: Option<String>,
     pub job_id: Option<Uuid>,
+    pub package_id: Option<Uuid>,
     pub allocation_id: Option<Uuid>,
     pub operation: String,
     pub event: AuditEventKind,

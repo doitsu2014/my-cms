@@ -1,19 +1,34 @@
-import type { BackupComponent, BackupJob } from '@/domains/backup';
+import { useState } from 'react';
+import { BackupApiError, downloadBackupPackage, type BackupComponent, type BackupJob } from '@/domains/backup';
 import JobStatusBadge from './job-status-badge';
 
 const COMPONENT_STATE_LABEL: Record<BackupComponent['state'], string> = {
-  synthetic_captured: 'Synthetic data captured',
+  synthetic_captured: 'Captured',
   unavailable: 'Unavailable',
+  captured: 'Captured',
+  flagged: 'Flagged',
+  restored: 'Restored',
+  failed: 'Failed',
 };
 
 const NONE = 'None';
 
 /**
- * F-45: one backup job. Every server-supplied value (labels, codes, ids, timestamps) is rendered as a React
- * text child, never as markup (T-10, TS-18). There is no download control for any status: U1 jobs are
- * synthetic and database-only (T-06, TS-12a).
+ * F-45: one backup or restore job. Every server-supplied value (labels, codes, ids, timestamps) is rendered as
+ * a React text child, never as markup (T-10, TS-18). Download is offered only for a succeeded backup.
  */
-export default function JobDetail({ job }: { job: BackupJob }) {
+export default function JobDetail({ job, token = null }: { job: BackupJob; token?: string | null }) {
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  const download = async () => {
+    setDownloadError(null);
+    try {
+      await downloadBackupPackage(token, job.id);
+    } catch (error) {
+      setDownloadError(error instanceof BackupApiError ? (error.reasonCode ?? `HTTP ${error.status}`) : 'DOWNLOAD_FAILED');
+    }
+  };
+
   return (
     <section aria-labelledby="backup-job-details-heading" className="space-y-3">
       <h2 id="backup-job-details-heading" className="text-lg font-semibold">
@@ -28,6 +43,18 @@ export default function JobDetail({ job }: { job: BackupJob }) {
         </dd>
         <dt className="font-medium">Reason</dt>
         <dd>{job.reason_code ?? NONE}</dd>
+        {job.step && (
+          <>
+            <dt className="font-medium">Step</dt>
+            <dd>{job.step}</dd>
+          </>
+        )}
+        {job.warnings > 0 && (
+          <>
+            <dt className="font-medium">Warnings</dt>
+            <dd>{job.warnings}</dd>
+          </>
+        )}
         <dt className="font-medium">Instance</dt>
         <dd>{job.instance_label}</dd>
         <dt className="font-medium">Operation</dt>
@@ -60,9 +87,28 @@ export default function JobDetail({ job }: { job: BackupJob }) {
           </ul>
         )}
       </div>
-      <p className="text-sm text-base-content/70">
-        Download is not available. This job is synthetic and contains no restorable data.
-      </p>
+      {job.status === 'failed' && job.reason_code === 'ROLLED_BACK' && (
+        <p className="text-sm">The target was rolled back to its state before the restore.</p>
+      )}
+      {job.status === 'recovery-required' && (
+        <div role="alert" className="alert alert-warning">
+          <span>
+            Recovery required: target may be inconsistent; recovery point {job.recovery_point_id ?? NONE}
+          </span>
+        </div>
+      )}
+      {job.operation === 'backup' && job.status === 'succeeded' && (
+        <div className="space-y-2">
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => void download()}>
+            Download
+          </button>
+          {downloadError && (
+            <div role="alert" className="alert alert-error">
+              <span>Unable to download the package. Reason: {downloadError}</span>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

@@ -5,8 +5,11 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-/// The one operation U1 accepts (`backup_jobs.operation`).
-pub const OPERATION: &str = "backup_db_slice";
+/// The backup job operation (`backup_jobs.operation`, idempotency scope). Legacy U1 rows keep
+/// `backup_db_slice` and are never created again.
+pub const OPERATION: &str = "backup";
+/// The restore job operation.
+pub const RESTORE_OPERATION: &str = "restore";
 
 /// Inclusive bounds of a valid `Idempotency-Key` (IFC section 4, RK-12).
 pub const KEY_MIN_LEN: usize = 8;
@@ -117,7 +120,7 @@ mod tests {
     #[test]
     fn digest_matches_the_reference_vector() {
         assert_eq!(
-            key_digest("alice", OPERATION, "key-12345678"),
+            key_digest("alice", "backup_db_slice", "key-12345678"),
             DIGEST_VECTOR
         );
     }
@@ -153,7 +156,7 @@ mod tests {
     #[test]
     fn fingerprint_matches_the_reference_vector() {
         assert_eq!(
-            request_fingerprint(OPERATION, "local-1"),
+            request_fingerprint("backup_db_slice", "local-1"),
             FINGERPRINT_VECTOR
         );
     }
