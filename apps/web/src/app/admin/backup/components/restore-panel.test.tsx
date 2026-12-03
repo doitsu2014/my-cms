@@ -1,5 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import RestorePanel from './restore-panel';
 import {
   BackupApiError,
@@ -70,6 +73,8 @@ describe('RestorePanel', () => {
     uploadMock.mockReset().mockResolvedValue(pkg);
     preflightMock.mockReset().mockResolvedValue(passed);
     startMock.mockReset().mockResolvedValue({ job, replayed: false });
+    vi.mocked(toast.success).mockReset();
+    vi.mocked(toast.error).mockReset();
   });
 
   it('makes only restore-capable instances selectable and explains production', () => {
@@ -160,14 +165,16 @@ describe('RestorePanel', () => {
     fireEvent.change(screen.getByLabelText(/type the target id/i), { target: { value: 'local-1' } });
     fireEvent.click(start());
     expect(await screen.findByRole('alert')).toHaveTextContent('INSTANCE_BUSY');
+    expect(toast.error).toHaveBeenCalledWith('The request failed. Reason: INSTANCE_BUSY');
   });
 
-  it('shows the upload rejection reason', async () => {
+  it('shows the upload rejection reason in a toast without an inline routine alert', async () => {
     uploadMock.mockRejectedValue(new BackupApiError(422, 'Unprocessable', 'ZIP_CORRUPT'));
     render(<RestorePanel token="tok" instances={[local]} />);
     fireEvent.click(screen.getByRole('radio', { name: /Local instance/ }));
     fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('ZIP_CORRUPT');
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('The request failed. Reason: ZIP_CORRUPT'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
