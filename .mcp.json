@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "dtech-aidlc": {
+      "command": "dtech-aidlc-mcp",
+      "args": [
+        "--project",
+        "."
+      ]
+    }
+  }
+}

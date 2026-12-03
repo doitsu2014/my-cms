@@ -1,5 +1,38 @@
 {
   "enabledPlugins": {
     "context-mode@context-mode": true
+  },
+  "permissions": {
+    "deny": [
+      "Bash(dtech-aidlc approve:*)",
+      "Bash(dtech-aidlc reject:*)",
+      "Bash(dtech-aidlc back:*)",
+      "Bash(dtech-aidlc skip:*)",
+      "Bash(dtech-aidlc close:*)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dtech-aidlc telemetry collect-session --hook || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dtech-aidlc telemetry collect-session --hook || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }
