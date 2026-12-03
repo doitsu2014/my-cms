@@ -37,6 +37,13 @@ const props = (over: Partial<JobListProps> = {}): JobListProps => ({
 });
 
 describe('JobList', () => {
+  it('shows the shared table skeleton during initial loading and keeps the live announcement', () => {
+    const { container } = render(<JobList {...props({ phase: 'loading' })} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading backup jobs.');
+    expect(screen.getByRole('status')).toHaveClass('sr-only');
+    expect(container.querySelectorAll('.skeleton').length).toBeGreaterThan(0);
+  });
+
   it('renders a labelled table with each job status as text', () => {
     render(<JobList {...props({ jobs: [job('job-a', { status: 'running' }), job('job-b', { status: 'incomplete' })] })} />);
     const table = screen.getByRole('table', { name: /backup jobs/i });

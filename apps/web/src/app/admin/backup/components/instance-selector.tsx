@@ -28,46 +28,30 @@ export default function InstanceSelector({
   disabledReason,
 }: InstanceSelectorProps) {
   if (state === 'loading') {
-    return <div role="status" className="loading loading-spinner" aria-label="Loading backup instances" />;
+    return <div role="status" aria-label="Loading backup instances" className="space-y-2"><div className="skeleton h-6 w-64 max-w-full" /><div className="skeleton h-6 w-64 max-w-full" /></div>;
   }
 
   if (state === 'error') {
     return (
       <div role="alert" className="alert alert-error">
         <span>Unable to load backup instances.</span>
-        {onRetry && (
-          <button type="button" className="btn btn-sm" onClick={onRetry}>
-            Retry
-          </button>
-        )}
+        {onRetry && <button type="button" className="btn btn-sm" onClick={onRetry}>Retry</button>}
       </div>
     );
   }
 
   if (instances.length === 0) {
-    return (
-      <div className="alert alert-warning">
-        <span>No backup instance is available.</span>
-      </div>
-    );
+    return <div className="alert alert-warning"><span>No backup instance is available.</span></div>;
   }
 
   return (
     <fieldset className="space-y-2">
-      <legend className="font-semibold mb-2">{legend}</legend>
+      <legend className="label-text font-medium mb-2">{legend}</legend>
       {instances.map((instance) => {
         const reason = disabledReason?.(instance) ?? null;
         return (
-          <label key={instance.id} className="flex items-center gap-3 cursor-pointer">
-            <input
-              type="radio"
-              name={name}
-              disabled={reason !== null}
-              className="radio radio-primary"
-              value={instance.id}
-              checked={selectedId === instance.id}
-              onChange={() => onSelect(instance.id)}
-            />
+          <label key={instance.id} className="flex flex-wrap items-center gap-3 cursor-pointer">
+            <input type="radio" name={name} disabled={reason !== null} className="radio radio-primary" value={instance.id} checked={selectedId === instance.id} onChange={() => onSelect(instance.id)} />
             <span className="font-medium">{instance.label}</span>
             <span className="badge badge-outline">{instance.environment}</span>
             {reason && <span className="text-sm text-base-content/70">{reason}</span>}

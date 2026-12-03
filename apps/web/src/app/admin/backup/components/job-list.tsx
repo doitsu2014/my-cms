@@ -1,4 +1,5 @@
 import type { BackupJob } from '@/domains/backup';
+import TableSkeleton from '@/app/admin/components/skeleton/table-skeleton';
 import JobStatusBadge from './job-status-badge';
 
 export interface JobListProps {
@@ -26,11 +27,13 @@ function announcement({ jobs, phase, polling, exhausted }: Pick<JobListProps, 'j
  * `aria-current`. Every server string is a React text child (T-10, TS-18) and no row offers a download.
  */
 export default function JobList({ jobs, phase, polling, exhausted, selectedId, onSelect, onRefresh }: JobListProps) {
+  const loading = phase === 'loading' && jobs.length === 0;
   return (
     <div className="space-y-3">
-      <div role="status" aria-live="polite" className="text-sm text-base-content/70">
+      <div role="status" aria-live="polite" className={loading ? 'sr-only' : 'text-sm text-base-content/70'}>
         {announcement({ jobs, phase, polling, exhausted })}
       </div>
+      {loading && <TableSkeleton rows={3} columns={4} />}
       {phase === 'error' && !exhausted && (
         <div role="alert" className="alert alert-warning">
           <span>Unable to refresh backup jobs. Retrying automatically.</span>
@@ -40,16 +43,14 @@ export default function JobList({ jobs, phase, polling, exhausted, selectedId, o
         <div role="alert" className="alert alert-warning">
           <span>A job status could not be determined. Automatic updates have stopped.</span>
           {onRefresh && (
-            <button type="button" className="btn btn-sm" onClick={onRefresh}>
-              Refresh
-            </button>
+            <div className="flex flex-wrap gap-2"><button type="button" className="btn btn-sm" onClick={onRefresh}>Refresh</button></div>
           )}
         </div>
       )}
       {jobs.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="table table-sm" aria-label="Backup jobs">
-            <thead>
+        <div className="overflow-x-auto rounded-lg border border-base-300">
+          <table className="table table-sm table-zebra" aria-label="Backup jobs">
+            <thead className="bg-base-200/50">
               <tr>
                 <th scope="col">Reference</th>
                 <th scope="col">Status</th>
@@ -61,18 +62,9 @@ export default function JobList({ jobs, phase, polling, exhausted, selectedId, o
               {jobs.map((job) => (
                 <tr key={job.id}>
                   <td>
-                    <button
-                      type="button"
-                      className="link link-hover break-all text-left"
-                      aria-current={job.id === selectedId ? 'true' : undefined}
-                      onClick={() => onSelect(job.id)}
-                    >
-                      {job.id}
-                    </button>
+                    <button type="button" className="link link-hover break-all text-left" aria-current={job.id === selectedId ? 'true' : undefined} onClick={() => onSelect(job.id)}>{job.id}</button>
                   </td>
-                  <td>
-                    <JobStatusBadge status={job.status} />
-                  </td>
+                  <td><JobStatusBadge status={job.status} /></td>
                   <td>{job.instance_label}</td>
                   <td>{job.created_at}</td>
                 </tr>
