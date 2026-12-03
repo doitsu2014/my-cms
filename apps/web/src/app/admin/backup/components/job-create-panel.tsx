@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { createBackupJob, type BackupJob } from '@/domains/backup';
 
 export interface JobCreatePanelProps {
@@ -16,18 +17,17 @@ export interface JobCreatePanelProps {
 export default function JobCreatePanel({ token, instanceId, onCreated }: JobCreatePanelProps) {
   const inFlight = useRef(false);
   const [submitting, setSubmitting] = useState(false);
-  const [failed, setFailed] = useState(false);
 
   const submit = async () => {
     if (!instanceId || inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
-    setFailed(false);
     try {
       const { job, replayed } = await createBackupJob(token, instanceId, crypto.randomUUID());
+      toast.success(`Backup job created. Reference: ${job.id}`);
       onCreated?.(job, replayed);
     } catch {
-      setFailed(true);
+      toast.error('Unable to create the backup job. Try again.');
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -36,11 +36,6 @@ export default function JobCreatePanel({ token, instanceId, onCreated }: JobCrea
 
   return (
     <div className="space-y-3">
-      {failed && (
-        <div role="alert" className="alert alert-error">
-          <span>Unable to create the backup job. Try again.</span>
-        </div>
-      )}
       <button
         type="button"
         className="btn btn-primary"

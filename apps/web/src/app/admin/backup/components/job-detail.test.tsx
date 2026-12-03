@@ -1,5 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import JobDetail from './job-detail';
 import { BackupApiError, backupJobSchema, downloadBackupPackage, KNOWN_BACKUP_JOB_STATUSES, type BackupJob } from '@/domains/backup';
 
@@ -10,6 +13,8 @@ vi.mock('@/domains/backup', async () => {
 const downloadMock = vi.mocked(downloadBackupPackage);
 beforeEach(() => {
   downloadMock.mockReset();
+  vi.mocked(toast.success).mockReset();
+  vi.mocked(toast.error).mockReset();
 });
 
 const CANARY = '<img src=x onerror="window.__canary=1">';
@@ -115,17 +120,19 @@ describe('JobDetail', () => {
     downloadMock.mockResolvedValue();
     fireEvent.click(screen.getByRole('button', { name: /download/i }));
     await waitFor(() => expect(downloadMock).toHaveBeenCalledWith('tok', done.id));
+    expect(toast.success).toHaveBeenCalledWith('Backup package download started.');
     rerender(<JobDetail job={{ ...done, operation: 'restore' }} token="tok" />);
     expect(screen.queryByRole('button', { name: /download/i })).not.toBeInTheDocument();
     rerender(<JobDetail job={{ ...done, status: 'running', download_eligible: false }} token="tok" />);
     expect(screen.queryByRole('button', { name: /download/i })).not.toBeInTheDocument();
   });
 
-  it('shows the download failure reason', async () => {
+  it('shows the download failure reason in a fixed-copy toast', async () => {
     downloadMock.mockRejectedValue(new BackupApiError(403, 'Forbidden', 'PACKAGE_EXPIRED'));
     render(<JobDetail job={{ ...baseJob, operation: 'backup', status: 'succeeded', download_eligible: true }} />);
     fireEvent.click(screen.getByRole('button', { name: /download/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('PACKAGE_EXPIRED');
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Unable to download the package. Reason: PACKAGE_EXPIRED'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('ac25_failed_restore_shows_step_reason_and_rollback_text', () => {

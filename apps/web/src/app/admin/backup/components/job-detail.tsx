@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { AlertTriangle, Download } from 'lucide-react';
+import { toast } from 'sonner';
 import { BackupApiError, downloadBackupPackage, type BackupComponent, type BackupJob } from '@/domains/backup';
 import JobStatusBadge from './job-status-badge';
 
@@ -18,14 +20,13 @@ const NONE = 'None';
  * a React text child, never as markup (T-10, TS-18). Download is offered only for a succeeded backup.
  */
 export default function JobDetail({ job, token = null }: { job: BackupJob; token?: string | null }) {
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-
   const download = async () => {
-    setDownloadError(null);
     try {
       await downloadBackupPackage(token, job.id);
+      toast.success('Backup package download started.');
     } catch (error) {
-      setDownloadError(error instanceof BackupApiError ? (error.reasonCode ?? `HTTP ${error.status}`) : 'DOWNLOAD_FAILED');
+      const code = error instanceof BackupApiError ? (error.reasonCode ?? `HTTP ${error.status}`) : 'DOWNLOAD_FAILED';
+      toast.error(`Unable to download the package. Reason: ${code}`);
     }
   };
 
@@ -88,26 +89,23 @@ export default function JobDetail({ job, token = null }: { job: BackupJob; token
         )}
       </div>
       {job.status === 'failed' && job.reason_code === 'ROLLED_BACK' && (
-        <p className="text-sm">The target was rolled back to its state before the restore.</p>
+        <p role="status" className="alert alert-warning">
+          The target was rolled back to its state before the restore.
+        </p>
       )}
       {job.status === 'recovery-required' && (
         <div role="alert" className="alert alert-warning">
+          <AlertTriangle aria-hidden="true" />
           <span>
             Recovery required: target may be inconsistent; recovery point {job.recovery_point_id ?? NONE}
           </span>
         </div>
       )}
       {job.operation === 'backup' && job.status === 'succeeded' && (
-        <div className="space-y-2">
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => void download()}>
-            Download
-          </button>
-          {downloadError && (
-            <div role="alert" className="alert alert-error">
-              <span>Unable to download the package. Reason: {downloadError}</span>
-            </div>
-          )}
-        </div>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => void download()}>
+          <Download aria-hidden="true" />
+          Download
+        </button>
       )}
     </section>
   );
