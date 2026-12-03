@@ -1,0 +1,83 @@
+{
+  "id": "modernize-ui-backup-restore-page",
+  "title": "modernize ui backup/restore page",
+  "parent": null,
+  "created": "2026-12-02T16:26:50.569Z",
+  "stage": "build",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "ductranhuu",
+      "origin": "claude-session",
+      "at": "2026-12-02T16:28:28.510Z"
+    },
+    "design": {
+      "status": "approved",
+      "by": "ductranhuu",
+      "origin": "claude-session",
+      "at": "2026-12-02T16:45:03.573Z"
+    },
+    "build": {
+      "status": "pending"
+    },
+    "test": {
+      "status": "pending"
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-02T16:26:50.569Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T16:28:18.112Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T16:28:28.510Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T16:33:23.414Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T16:45:03.573Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T01:02:26.874Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    }
+  ]
+}
