@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import AdminBackupPage from './page';
 import { BackupApiError, createBackupJob, getBackupStatus, listBackupInstances, type BackupInstance, type BackupJob } from '@/domains/backup';
 
@@ -63,6 +66,8 @@ describe('AdminBackupPage', () => {
   beforeEach(() => {
     listMock.mockReset();
     createMock.mockReset();
+    vi.mocked(toast.success).mockReset();
+    vi.mocked(toast.error).mockReset();
   });
 
   it('lists instances with the caller token and renders label and environment', async () => {
@@ -113,7 +118,7 @@ describe('AdminBackupPage', () => {
     expect(token).toBe('tok');
     expect(instanceId).toBe('inst-1');
     expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-    expect(await screen.findByText(/job-1/)).toBeInTheDocument();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Backup job created. Reference: job-1'));
   });
 
   // AC5: the create control is not rendered while backup is disabled
