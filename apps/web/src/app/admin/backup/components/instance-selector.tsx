@@ -50,8 +50,8 @@ export default function InstanceSelector({
       {instances.map((instance) => {
         const reason = disabledReason?.(instance) ?? null;
         return (
-          <label key={instance.id} className="flex flex-wrap items-center gap-3 cursor-pointer">
-            <input type="radio" name={name} disabled={reason !== null} className="radio radio-primary" value={instance.id} checked={selectedId === instance.id} onChange={() => onSelect(instance.id)} />
+          <label key={instance.id} htmlFor={`${name}-${instance.id}`} className="flex flex-wrap items-center gap-3 cursor-pointer">
+            <input id={`${name}-${instance.id}`} type="radio" name={name} disabled={reason !== null} className="radio radio-primary" value={instance.id} checked={selectedId === instance.id} onChange={() => onSelect(instance.id)} onInput={() => onSelect(instance.id)} />
             <span className="font-medium">{instance.label}</span>
             <span className="badge badge-outline">{instance.environment}</span>
             {reason && <span className="text-sm text-base-content/70">{reason}</span>}

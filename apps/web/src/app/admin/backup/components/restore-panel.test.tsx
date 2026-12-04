@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 
@@ -112,6 +113,22 @@ describe('RestorePanel', () => {
     fireEvent.change(input, { target: { value: 'LOCAL-1' } });
     expect(start()).toBeDisabled();
     fireEvent.change(input, { target: { value: 'local-1' } });
+    expect(start()).toBeEnabled();
+  });
+
+  it('enables start only after keyboard instance select and typed confirmation match a passed preflight', async () => {
+    const user = userEvent.setup();
+    render(<RestorePanel token="tok" instances={[local]} />);
+    const radio = screen.getByRole('radio', { name: /Local instance/ });
+    radio.focus();
+    await user.keyboard(' ');
+    fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    await screen.findByText(/package uploaded/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Preflight' }));
+    await screen.findByText(/preflight passed/i);
+    expect(start()).toBeDisabled();
+    await user.type(screen.getByLabelText(/type the target id/i), 'local-1');
     expect(start()).toBeEnabled();
   });
 

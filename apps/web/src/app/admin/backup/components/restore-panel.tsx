@@ -170,7 +170,7 @@ export default function RestorePanel({ token, instances, onStarted }: RestorePan
       {preflight && <VerdictPanel preflight={preflight} />}
       <div className="form-control w-full sm:max-w-md">
         <label className="label" htmlFor="restore-confirm-target"><span className="label-text font-medium">Type the target id to confirm</span></label>
-        <input id="restore-confirm-target" type="text" autoComplete="off" aria-describedby={targetId ? 'restore-target-hint' : undefined} className="input input-bordered w-full focus:input-primary" value={confirmText} onChange={(event) => setConfirmText(event.target.value)} />
+        <input id="restore-confirm-target" type="text" autoComplete="off" aria-describedby={targetId ? 'restore-target-hint' : undefined} className="input input-bordered w-full focus:input-primary" value={confirmText} onChange={(event) => setConfirmText(event.target.value)} onInput={(event) => setConfirmText((event.target as HTMLInputElement).value)} />
         {targetId && <div id="restore-target-hint" className="label"><span className="label-text-alt">Type {targetId} to confirm.</span></div>}
       </div>
       <button type="button" className="btn btn-error" disabled={!canStart} onClick={() => void start()}><ShieldAlert aria-hidden="true" />Start restore</button>

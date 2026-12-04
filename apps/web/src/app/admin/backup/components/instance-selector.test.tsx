@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import InstanceSelector from './instance-selector';
 import type { BackupInstance } from '@/domains/backup';
@@ -58,6 +59,16 @@ describe('InstanceSelector', () => {
     const { container } = render(<InstanceSelector instances={[hostile]} state="ready" selectedId={null} onSelect={vi.fn()} />);
     expect(container.querySelector('img')).toBeNull();
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
+  });
+
+  it('selects an instance radio with keyboard Space', async () => {
+    const onSelect = vi.fn();
+    const user = userEvent.setup();
+    render(<InstanceSelector instances={[instance]} state="ready" selectedId={null} onSelect={onSelect} />);
+    const option = screen.getByRole('radio', { name: /Local development instance/ });
+    option.focus();
+    await user.keyboard(' ');
+    expect(onSelect).toHaveBeenCalledWith('inst-1');
   });
 
   it('disables an instance and shows the reason when disabledReason returns one', () => {
