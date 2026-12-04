@@ -299,6 +299,9 @@ mod tests {
             // directory's external attributes (high 16 bits) directly
             let mut zip = raw_zip(&[("a.enc", b"target", Some(0o644))]);
             patch_u16(&mut zip, b"PK\x01\x02", 40, mode as u16);
+            // Unix file modes are interpreted only when the central-directory creator OS is Unix.
+            // The ZIP writer defaults to DOS on Windows, so mark the record as Unix-made too.
+            patch_u16(&mut zip, b"PK\x01\x02", 4, (3 << 8) | 20);
             assert_eq!(
                 inspect_bytes(&zip, &lim()).unwrap_err(),
                 Reject::UnsafePath,

@@ -1,0 +1,7 @@
+{
+  "agents": {
+    "dtech-aidlc-planner": "fable",
+    "dtech-aidlc-designer": "opus",
+    "dtech-aidlc-builder": "opus"
+  }
+}
