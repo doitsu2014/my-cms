@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { AlertTriangle, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { BackupApiError, downloadBackupPackage, type BackupComponent, type BackupJob } from '@/domains/backup';

@@ -45,7 +45,7 @@ export interface TipTapEditorProps {
   readOnly?: boolean;
   defaultValue?: string;
   onTextChange?: (html: string) => void;
-  onSelectionChange?: (...args: any[]) => void;
+  onSelectionChange?: (...args: unknown[]) => void;
   className?: string;
   placeholder?: string;
 }
@@ -59,7 +59,6 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
   placeholder = 'Start writing...',
 }) => {
   const { token } = useAuth();
-  const [isUploadingPaste, setIsUploadingPaste] = useState(false);
   const tokenRef = useRef(token);
   const lastAppliedDefaultValueRef = useRef(defaultValue);
   const insertionTargetRef = useRef(new EditorInsertionTarget());

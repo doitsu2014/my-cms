@@ -105,7 +105,8 @@ export default function AdminBucketsPage() {
   };
 
   useEffect(() => {
-    loadBuckets();
+    void loadBuckets();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the auth token changes
   }, [token]);
 
   const openCreate = () => {

@@ -64,7 +64,6 @@ export class EditorInsertionTarget {
 
   insertCodeBlock(state: EditorState): Transaction | null {
     if (!this.bookmark) return null;
-    const selection = this.bookmark.resolve(state.doc);
     const codeBlock = state.schema.nodes.codeBlock;
     if (!codeBlock) return null;
     this.clear();

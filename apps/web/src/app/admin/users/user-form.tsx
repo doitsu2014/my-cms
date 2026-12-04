@@ -9,7 +9,6 @@ import {
   resetPasswordSchema,
   type CreateUserFormData,
   type ModifyUserFormData,
-  type ResetPasswordFormData,
 } from '@/schemas/user.schema';
 import {
   UserRoleEnum,

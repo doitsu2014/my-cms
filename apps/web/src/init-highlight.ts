@@ -7,8 +7,14 @@
 import hljs from 'highlight.js';
 import 'highlight.js/styles/atom-one-dark.css';
 
+declare global {
+  interface Window {
+    hljs: typeof hljs;
+  }
+}
+
 // Expose highlight.js globally for Quill's Syntax module
 // Must be done before any Quill imports in the application
-(window as any).hljs = hljs;
+window.hljs = hljs;
 
-console.log('highlight.js initialized globally:', !!(window as any).hljs);
+console.log('highlight.js initialized globally:', Boolean(window.hljs));

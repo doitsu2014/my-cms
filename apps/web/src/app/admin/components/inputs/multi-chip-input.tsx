@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+// eslint-disable-next-line react-refresh/only-export-components -- colour helper used by this input
 export const getRandomColor = () => {
   const colors = [
     'bg-primary',

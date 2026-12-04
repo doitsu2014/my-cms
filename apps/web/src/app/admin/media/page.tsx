@@ -94,11 +94,13 @@ export default function AdminMediaPage() {
   };
 
   useEffect(() => {
-    loadBuckets();
+    void loadBuckets();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the auth token changes
   }, [token]);
 
   useEffect(() => {
-    loadMediaFiles();
+    void loadMediaFiles();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the token or bucket query changes
   }, [token, bucketParam]);
 
   // Filtering

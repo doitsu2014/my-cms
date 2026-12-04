@@ -20,7 +20,7 @@ export default function HeadAssetForm({ id }: { id?: string }) {
     try { const asset = await getSeoHeadAsset(token, id); rowVersion.current = asset.rowVersion; reset({ label: asset.label, html: asset.html, enabled: asset.enabled, sortOrder: asset.sortOrder }); }
     catch { setFailure('Unable to load this asset.'); } finally { setLoading(false); }
   };
-  useEffect(() => { void load(); }, [id, token]);
+  useEffect(() => { void load(); }, [id, token]); // eslint-disable-line react-hooks/exhaustive-deps -- load is local to this form
 
   const onSubmit = async (values: SeoHeadAssetFormValues) => {
     setSaveFailure(null);

@@ -1,4 +1,4 @@
-import { ArchiveRestore, DatabaseBackup, Home, ListChecks } from 'lucide-react';
+import { DatabaseBackup, Home, ListChecks } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import Breadcrumbs from '@/app/admin/components/my-breadcrumbs';
 import { useAuth } from '@/auth/AuthContext';
@@ -37,6 +37,8 @@ export default function AdminBackupPage() {
     }
   }, [token]);
 
+  // Fetch instances on mount / token change; keep load() so Retry still works.
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- initial load is required product behaviour
   useEffect(() => { void load(); }, [load]);
 
   const submitInstanceId = state === 'ready' && instances.some((item) => item.id === selectedId) ? selectedId : null;

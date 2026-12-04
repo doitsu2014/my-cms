@@ -187,6 +187,7 @@ export default function BlogForm({ id }: { id?: string }) {
       setOriginalContent('');
       setOriginalTranslationContents({});
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per id/token; reloadPostData is stable enough here
   }, [id, reset, token]);
 
   // Fetch AI models when modal is opened
@@ -194,6 +195,7 @@ export default function BlogForm({ id }: { id?: string }) {
     if ((showTranslateModal || showRetranslateDialog) && aiModels.length === 0) {
       fetchAIModels();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetch models only when a translate dialog opens
   }, [showTranslateModal, showRetranslateDialog]);
 
   useEffect(() => {
