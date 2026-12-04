@@ -1,0 +1,24 @@
+services:
+  my-cms-api:
+    environment:
+      HOST: 0.0.0.0
+      BACKUP_ALLOWED_HOSTS: localhost
+      BACKUP_ALLOWED_ORIGINS: http://localhost:3002
+      BACKUP_INSTANCES_FILE: /run/local-secrets/backup_instances
+      BACKUP_ENCRYPTION_KEY_FILE: /run/local-secrets/backup_encryption_key
+    volumes:
+      - local_backup_secrets:/run/local-secrets:ro
+    labels:
+      - "traefik.http.middlewares.backup-local-https.headers.customrequestheaders.X-Forwarded-Proto=https"
+      - "traefik.http.routers.api.middlewares=api-cors,api-buff,backup-local-https"
+  my-cms-frontend:
+    build:
+      args:
+        PUBLIC_BACKUP_API_URL: ""
+    environment:
+      PUBLIC_BACKUP_API_URL: ""
+    volumes:
+      - ./nginx.manual-backup.conf:/etc/nginx/conf.d/default.conf:ro
+volumes:
+  local_backup_secrets:
+    name: my-cms-local-backup-secrets
