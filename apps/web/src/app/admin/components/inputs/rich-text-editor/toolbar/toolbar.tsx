@@ -45,8 +45,6 @@ import {
   ChevronDown,
   Plus,
   Minus,
-  CornerDownLeft,
-  Upload,
   FileDown,
   FileUp,
   Workflow,
@@ -65,6 +63,7 @@ const markdownFence = (source: string): string => {
   return '`'.repeat(Math.max(3, longestRun + 1));
 };
 
+// eslint-disable-next-line react-refresh/only-export-components -- conversion helper used by import/export
 export const htmlToMarkdown = (html: string): string => {
   const turndownService = new TurndownService({
     headingStyle: 'atx',
@@ -84,6 +83,7 @@ export const htmlToMarkdown = (html: string): string => {
   return turndownService.turndown(html);
 };
 
+// eslint-disable-next-line react-refresh/only-export-components -- conversion helper used by import/export
 export const markdownToEditorHtml = async (markdown: string): Promise<string> => {
   const html = await marked(markdown);
   return html
@@ -156,10 +156,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onOpenImagePicker,
   onInsertImageUrl,
 }) => {
-  const [showLinkInput, setShowLinkInput] = useState(false);
+  const [, setShowLinkInput] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('');
-  const [showYoutubeInput, setShowYoutubeInput] = useState(false);
+  const [, setShowYoutubeInput] = useState(false);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [showMarkdownModal, setShowMarkdownModal] = useState(false);
   const [markdownInput, setMarkdownInput] = useState('');
@@ -196,10 +196,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     setYoutubeUrl('');
     setShowYoutubeInput(false);
   }, [editor, youtubeUrl]);
-
-  // Color picker state
-  const [showColorPicker, setShowColorPicker] = useState(false);
-  const [showHighlightPicker, setShowHighlightPicker] = useState(false);
 
   // Import markdown handler
   const importMarkdown = useCallback(async () => {

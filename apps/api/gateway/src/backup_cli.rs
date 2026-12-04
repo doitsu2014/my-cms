@@ -1,124 +1,64 @@
-//! Operator-only backup inventory and fail-closed restore planning.
+//! Operator-only offline backup tooling: `my-cms-api backup decrypt <zip> <out-dir>`.
 //!
-//! This intentionally does not execute a destructive database restore. A safe
-//! full Supabase restore requires a verified platform-wide recovery procedure,
-//! including Supabase-managed schemas and service coordination.
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::{
-    env,
-    path::{Component, Path},
-    process::ExitCode,
-    time::{SystemTime, UNIX_EPOCH},
+//! Decrypts a backup package with the master key from `BACKUP_ENCRYPTION_KEY_FILE` (default
+//! `/run/secrets/backup_encryption_key`, base64 of 32 bytes) and the key id from
+//! `BACKUP_ENCRYPTION_KEY_ID`. It never contacts a database or the network and never executes
+//! anything found in the package. Failures print only a stable reason code.
+use domain_backup::package::{crypto::MasterKey, decrypt_to_dir, Limits};
+use std::{env, fs, path::Path, process::ExitCode};
+
+const DEFAULT_KEY_FILE: &str = "/run/secrets/backup_encryption_key";
+const LIMITS: Limits = Limits {
+    max_entries: 20_000,
+    max_entry_bytes: 256 * 1024 * 1024,
+    max_total_bytes: 1024 * 1024 * 1024,
 };
 
-const FORMAT_VERSION: u32 = 1;
+const USAGE: &str = "Usage: my-cms-api backup decrypt <zip> <out-dir>\n\
+     Reads the master key from BACKUP_ENCRYPTION_KEY_FILE (default \
+     /run/secrets/backup_encryption_key) and its id from BACKUP_ENCRYPTION_KEY_ID.\n\
+     <out-dir> must not exist; it is created with mode 0700.";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Manifest {
-    format_version: u32,
-    backup_id: String,
-    started_unix_seconds: u64,
-    completed_unix_seconds: u64,
-    consistency: String,
-    database_archive: Option<String>,
-    database_sha256: Option<String>,
-    objects: Vec<ObjectEntry>,
-    complete: bool,
-    outcome: String,
+#[derive(Debug, PartialEq, Eq)]
+enum CliError {
+    Usage,
+    /// A stable, secret-free reason code.
+    Failed(&'static str),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ObjectEntry {
-    key: String,
-    sha256: String,
-    bytes: u64,
+fn master_key(env: &impl Fn(&str) -> Option<String>) -> Result<MasterKey, CliError> {
+    let key_id = env("BACKUP_ENCRYPTION_KEY_ID")
+        .filter(|v| !v.is_empty())
+        .ok_or(CliError::Failed("KEY_ID_MISSING"))?;
+    let key_file = env("BACKUP_ENCRYPTION_KEY_FILE").unwrap_or_else(|| DEFAULT_KEY_FILE.to_owned());
+    let b64 = fs::read_to_string(key_file).map_err(|_| CliError::Failed("KEY_FILE_UNREADABLE"))?;
+    MasterKey::from_base64(&key_id, b64.trim_end()).map_err(|_| CliError::Failed("INVALID_KEY"))
 }
 
-fn valid_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 80
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
-fn safe_relative_path(value: &str) -> bool {
-    let path = Path::new(value);
-    !value.is_empty()
-        && !path.is_absolute()
-        && path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
-}
-
-fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-fn now_seconds() -> Result<u64, String> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .map_err(|_| "system clock precedes Unix epoch".to_string())
-}
-
-fn credentials_present() -> bool {
-    env::var_os("AWS_ACCESS_KEY_ID").is_some()
-        || env::var_os("AWS_PROFILE").is_some()
-        || env::var_os("AWS_WEB_IDENTITY_TOKEN_FILE").is_some()
-}
-
-fn usage() {
-    eprintln!("Usage: my-cms-api backup <create|list|restore BACKUP_ID>\n\
-             create requires AWS credentials, BACKUP_S3_ENDPOINT and BACKUP_LOCAL_ROOT.\n\
-             restore is currently unavailable: full Supabase managed-data recovery is not verified.");
+fn run(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<(), CliError> {
+    let [cmd, zip, out] = args else {
+        return Err(CliError::Usage);
+    };
+    if cmd != "decrypt" {
+        return Err(CliError::Usage);
+    }
+    let master = master_key(&env)?;
+    decrypt_to_dir(Path::new(zip), Path::new(out), &master, &LIMITS)
+        .map_err(|e| CliError::Failed(e.reason_code()))
 }
 
 pub async fn handle_args(args: &[String]) -> ExitCode {
-    match args.first().map(String::as_str) {
-        Some("--help") | Some("-h") => {
-            usage();
+    match run(args, |k| env::var(k).ok()) {
+        Ok(()) => {
+            eprintln!("decrypt ok");
             ExitCode::SUCCESS
         }
-        Some("restore") => {
-            let Some(id) = args.get(1) else {
-                eprintln!("restore requires a backup ID");
-                return ExitCode::FAILURE;
-            };
-            if !valid_id(id) {
-                eprintln!("invalid backup ID");
-                return ExitCode::FAILURE;
-            }
-            eprintln!("restore refused: safe full Supabase restore, including managed schemas and metadata, is not verified; no data was changed");
+        Err(CliError::Usage) => {
+            eprintln!("{USAGE}");
             ExitCode::FAILURE
         }
-        Some("create") => {
-            if !credentials_present() {
-                eprintln!("backup failed: AWS credentials are not configured");
-                return ExitCode::FAILURE;
-            }
-            if env::var_os("BACKUP_S3_ENDPOINT").is_none()
-                || env::var_os("BACKUP_LOCAL_ROOT").is_none()
-            {
-                eprintln!(
-                    "backup failed: BACKUP_S3_ENDPOINT and BACKUP_LOCAL_ROOT must be configured"
-                );
-                return ExitCode::FAILURE;
-            }
-            eprintln!("backup failed: S3 transfer adapter is not configured; no complete backup was created");
-            ExitCode::FAILURE
-        }
-        Some("list") => {
-            if !credentials_present() {
-                eprintln!("list failed: AWS credentials are not configured");
-                return ExitCode::FAILURE;
-            }
-            eprintln!("list failed: S3 transfer adapter is not configured");
-            ExitCode::FAILURE
-        }
-        _ => {
-            usage();
+        Err(CliError::Failed(code)) => {
+            eprintln!("decrypt failed: {code}");
             ExitCode::FAILURE
         }
     }
@@ -127,75 +67,146 @@ pub async fn handle_args(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn hashes_archive_payload_deterministically() {
-        assert_eq!(
-            digest(b"archive"),
-            "0eb3e36bfb24dcd9bb1d1bece1531216b59539a8fde17ee80224af0653c92aa3"
-        );
+    use domain_backup::package::{Counts, ManifestMeta, PackageWriter, SourceInfo, Versions};
+    use std::io::Cursor;
+
+    const KEY_B64: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=";
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_owned()).collect()
     }
-    #[test]
-    fn rejects_unsafe_backup_ids_and_paths() {
-        assert!(!valid_id("../prod"));
-        assert!(!valid_id("id/../../x"));
-        assert!(!safe_relative_path("../secret"));
-        assert!(!safe_relative_path("/etc/passwd"));
-        assert!(valid_id("backup_2026-01"));
-        assert!(safe_relative_path("db/globals.sql"));
+
+    fn env_with<'a>(
+        key_file: &'a Path,
+        key_id: Option<&'a str>,
+    ) -> impl Fn(&str) -> Option<String> + 'a {
+        move |k| match k {
+            "BACKUP_ENCRYPTION_KEY_FILE" => Some(key_file.to_string_lossy().into_owned()),
+            "BACKUP_ENCRYPTION_KEY_ID" => key_id.map(str::to_owned),
+            _ => None,
+        }
     }
-    #[test]
-    fn manifest_requires_full_version_and_integrity_fields() {
-        let manifest = Manifest {
-            format_version: FORMAT_VERSION,
-            backup_id: "b1".into(),
-            started_unix_seconds: 1,
-            completed_unix_seconds: 2,
-            consistency: "best-effort; no cross-store point-in-time guarantee".into(),
-            database_archive: Some("database.dump".into()),
-            database_sha256: Some(digest(b"dump")),
-            objects: vec![],
-            complete: true,
-            outcome: "success".into(),
+
+    fn package() -> Vec<u8> {
+        let master = MasterKey::from_base64("k1", KEY_B64).unwrap();
+        let mut w =
+            PackageWriter::new(Cursor::new(Vec::new()), uuid::Uuid::from_u128(1), &master).unwrap();
+        w.add_component("database", "database.dump.enc", b"dump bytes")
+            .unwrap();
+        w.add_component("storage_blob", "storage/blobs/0.enc", b"blob")
+            .unwrap();
+        let meta = ManifestMeta {
+            created_at: chrono::Utc::now(),
+            source: SourceInfo {
+                instance_id: "i".into(),
+                label: "l".into(),
+                environment: "test".into(),
+            },
+            versions: Versions {
+                pg_major: 17,
+                pg_server_version: "17.0".into(),
+                app_migrations: Default::default(),
+                auth_schema_version: "1".into(),
+                storage_migration: 1,
+            },
+            consistency: "quiesced".into(),
+            counts: Counts {
+                tables: Default::default(),
+                auth_users: 0,
+                storage_buckets: 0,
+                storage_objects: 0,
+            },
+            flagged_objects: vec![],
         };
-        let encoded = serde_json::to_vec(&manifest).unwrap();
-        let decoded: Manifest = serde_json::from_slice(&encoded).unwrap();
-        assert_eq!(decoded.format_version, FORMAT_VERSION);
-        assert!(decoded.complete);
+        w.finish(meta).unwrap().into_inner()
+    }
+
+    #[test]
+    fn wrong_arguments_print_usage() {
+        let no_env = |_: &str| None;
+        for a in [
+            args(&[]),
+            args(&["decrypt"]),
+            args(&["decrypt", "a"]),
+            args(&["decrypt", "a", "b", "c"]),
+            args(&["create"]),
+            args(&["list"]),
+            args(&["restore", "id"]),
+            args(&["--help"]),
+        ] {
+            assert_eq!(run(&a, no_env), Err(CliError::Usage), "{a:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn usage_exit_code_is_failure() {
+        assert_eq!(handle_args(&args(&["nope"])).await, ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn decrypt_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zip = tmp.path().join("b.zip");
+        std::fs::write(&zip, package()).unwrap();
+        let key_file = tmp.path().join("key");
+        std::fs::write(&key_file, format!("{KEY_B64}\n")).unwrap();
+        let out = tmp.path().join("out");
+        let a = args(&["decrypt", zip.to_str().unwrap(), out.to_str().unwrap()]);
+
+        run(&a, env_with(&key_file, Some("k1"))).unwrap();
         assert_eq!(
-            decoded.database_sha256.as_deref(),
-            Some(digest(b"dump").as_str())
+            std::fs::read(out.join("database.dump")).unwrap(),
+            b"dump bytes"
         );
-        assert_ne!(
-            decoded.database_sha256.as_deref(),
-            Some(digest(b"tampered").as_str())
+        assert_eq!(std::fs::read(out.join("storage/blobs/0")).unwrap(), b"blob");
+        assert!(out.join("manifest.json").is_file());
+
+        // refuses to write into an existing directory
+        assert_eq!(
+            run(&a, env_with(&key_file, Some("k1"))),
+            Err(CliError::Failed("IO_ERROR"))
         );
     }
+
     #[test]
-    fn rejects_incomplete_manifest_for_success() {
-        let manifest = Manifest {
-            format_version: FORMAT_VERSION,
-            backup_id: "b1".into(),
-            started_unix_seconds: 1,
-            completed_unix_seconds: 2,
-            consistency: "best-effort".into(),
-            database_archive: None,
-            database_sha256: None,
-            objects: vec![],
-            complete: false,
-            outcome: "failed".into(),
+    fn decrypt_failures_report_only_reason_codes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zip = tmp.path().join("b.zip");
+        std::fs::write(&zip, package()).unwrap();
+        let key_file = tmp.path().join("key");
+        std::fs::write(&key_file, KEY_B64).unwrap();
+        let bad_key = tmp.path().join("bad");
+        std::fs::write(&bad_key, "not a key").unwrap();
+        let junk = tmp.path().join("junk.zip");
+        std::fs::write(&junk, b"junk").unwrap();
+        let go = |zip: &Path, env: &dyn Fn(&str) -> Option<String>| {
+            // every case fails before the output directory would be created
+            let out = tmp.path().join("out");
+            run(
+                &args(&["decrypt", zip.to_str().unwrap(), out.to_str().unwrap()]),
+                env,
+            )
         };
-        assert!(!manifest.complete);
-        assert!(manifest.database_archive.is_none());
-    }
-    #[test]
-    fn disallows_invalid_object_keys() {
-        assert!(!safe_relative_path("../../outside"));
-        assert!(!safe_relative_path(""));
-        assert!(safe_relative_path("bucket/path/image.jpg"));
-    }
-    #[test]
-    fn reports_missing_credentials_without_echoing_secrets() {
-        let error = "backup failed: AWS credentials are not configured";
-        assert!(!error.contains("sentinel-secret"));
+
+        assert_eq!(
+            go(&zip, &env_with(&key_file, None)),
+            Err(CliError::Failed("KEY_ID_MISSING"))
+        );
+        assert_eq!(
+            go(&zip, &env_with(&key_file, Some("other"))),
+            Err(CliError::Failed("UNKNOWN_KEY_ID"))
+        );
+        assert_eq!(
+            go(&zip, &env_with(&bad_key, Some("k1"))),
+            Err(CliError::Failed("INVALID_KEY"))
+        );
+        assert_eq!(
+            go(&zip, &env_with(&tmp.path().join("missing"), Some("k1"))),
+            Err(CliError::Failed("KEY_FILE_UNREADABLE"))
+        );
+        assert_eq!(
+            go(&junk, &env_with(&key_file, Some("k1"))),
+            Err(CliError::Failed("ZIP_CORRUPT"))
+        );
     }
 }

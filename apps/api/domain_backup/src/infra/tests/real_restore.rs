@@ -1,0 +1,300 @@
+//! AC17 and AC18 against a real Supabase stack (PostgreSQL 15 + Storage API): a package captured
+//! by the capture adapter is restored by the restore adapter and the target matches it again; a
+//! failing database step leaves the target as it was.
+//!
+//! Opt-in (`-- --ignored`), same environment as `real_capture.rs`. A restore replaces the whole
+//! app-schema and auth content of the stack: use a throwaway stack.
+
+use std::sync::Arc;
+
+use sea_orm::{ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement};
+use uuid::Uuid;
+
+use super::fs_support::{ledger_row, FakeLedger, TempDir};
+use super::real_capture::{put_object, registry, stack, Stack, MASTER_B64, STACK_LOCK};
+use crate::domain::clock::SystemClock;
+use crate::infra::fs_fixture_storage::FsFixtureStorage;
+use crate::infra::supabase::pg_capture::PgStorageCaptureAdapter;
+use crate::infra::supabase::pg_restore::SupabaseRestoreAdapter;
+use crate::infra::supabase::storage_url;
+use crate::package::crypto::MasterKey;
+use crate::package::Limits;
+use crate::ports::allocation_store::AllocationState;
+use crate::ports::capture::{CaptureAdapter, CaptureContext, PackageInfo};
+use crate::ports::fixture_storage::{FixtureStorage, StorageKey};
+use crate::ports::restore::{RestoreAdapter, RestoreWork};
+
+const CANARY: &str = "CANARY-RESTORE-5d1e";
+
+struct Rig {
+    s: Stack,
+    db: DatabaseConnection,
+    http: reqwest::Client,
+    capture: PgStorageCaptureAdapter,
+    restore: SupabaseRestoreAdapter,
+    work_root: std::path::PathBuf,
+    ids: [Uuid; 2],
+    _dirs: (TempDir, TempDir),
+}
+
+async fn rig(s: Stack) -> Rig {
+    let files = TempDir::new("real-restore-files");
+    let work = TempDir::new("real-restore-work");
+    let ids = [Uuid::new_v4(), Uuid::new_v4()];
+    let ledger = FakeLedger::with(
+        ids.iter()
+            .map(|id| ledger_row(*id, AllocationState::Registered, 64 << 20))
+            .collect(),
+    );
+    let storage: Arc<dyn FixtureStorage> =
+        Arc::new(FsFixtureStorage::open(&files.root(), ledger).unwrap());
+    let master = MasterKey::from_base64("it-key", MASTER_B64).unwrap();
+    let http = reqwest::Client::new();
+    let capture = PgStorageCaptureAdapter::new(
+        registry(&s),
+        master.clone(),
+        storage.clone(),
+        http.clone(),
+        Arc::new(SystemClock),
+        1000,
+    );
+    let work_root = work.root().join("w");
+    let restore = SupabaseRestoreAdapter::new(
+        registry(&s),
+        master,
+        storage,
+        http.clone(),
+        work_root.clone(),
+        Limits::for_budget(64 << 20, 1000),
+    );
+    let db = Database::connect(&s.db_url).await.unwrap();
+    Rig {
+        s,
+        db,
+        http,
+        capture,
+        restore,
+        work_root,
+        ids,
+        _dirs: (files, work),
+    }
+}
+
+impl Rig {
+    async fn sql(&self, sql: &str) {
+        self.db
+            .execute_unprepared(sql)
+            .await
+            .unwrap_or_else(|e| panic!("sql failed: {sql}: {e}"));
+    }
+
+    async fn rows(&self, table: &str) -> Vec<(i32, String)> {
+        let sql = format!("SELECT id, body FROM public.{table} ORDER BY id");
+        let rows = self
+            .db
+            .query_all(Statement::from_string(DatabaseBackend::Postgres, sql))
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|r| (r.try_get("", "id").unwrap(), r.try_get("", "body").unwrap()))
+            .collect()
+    }
+
+    async fn capture(&self, which: usize) -> PackageInfo {
+        let outcome = self
+            .capture
+            .capture(&CaptureContext {
+                job_id: Uuid::new_v4(),
+                instance_id: "it".into(),
+                correlation_id: "corr".into(),
+                storage_key: StorageKey::from_allocation_id(self.ids[which]),
+            })
+            .await
+            .expect("capture");
+        outcome.package.expect("package")
+    }
+
+    fn object_url(&self, bucket: &str, name: &str, public_path: bool) -> reqwest::Url {
+        let kind = if public_path { "authenticated" } else { "" };
+        let segments: Vec<&str> = ["object", kind, bucket]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
+        storage_url(&self.s.storage_url, &segments, Some(name)).unwrap()
+    }
+
+    /// `None` when the object does not exist.
+    async fn get_object(&self, bucket: &str, name: &str) -> Option<Vec<u8>> {
+        let r = self
+            .http
+            .get(self.object_url(bucket, name, true))
+            .bearer_auth(&self.s.key)
+            .header("apikey", &self.s.key)
+            .send()
+            .await
+            .unwrap();
+        r.status()
+            .is_success()
+            .then_some(r.bytes().await.unwrap().to_vec())
+    }
+
+    async fn delete_object(&self, bucket: &str, name: &str) {
+        self.http
+            .delete(self.object_url(bucket, name, false))
+            .bearer_auth(&self.s.key)
+            .send()
+            .await
+            .unwrap();
+    }
+
+    async fn create_bucket(&self, bucket: &str) {
+        let r = self
+            .http
+            .post(format!("{}/bucket", self.s.storage_url))
+            .bearer_auth(&self.s.key)
+            .json(&serde_json::json!({"id": bucket, "name": bucket, "public": false}))
+            .send()
+            .await
+            .unwrap();
+        assert!(r.status().is_success(), "bucket: {}", r.status());
+    }
+
+    async fn delete_bucket(&self, bucket: &str) {
+        self.http
+            .delete(format!("{}/bucket/{bucket}", self.s.storage_url))
+            .bearer_auth(&self.s.key)
+            .send()
+            .await
+            .unwrap();
+    }
+
+    fn work(&self) -> RestoreWork {
+        RestoreWork {
+            id: Uuid::new_v4(),
+            target_instance: "it".into(),
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a local Supabase stack, see module docs"]
+async fn ac17_restore_brings_the_target_back_to_the_captured_state() {
+    let Some(s) = stack() else { return };
+    let _stack = STACK_LOCK.lock().await;
+    let r = rig(s).await;
+    let table = format!("it_rt_{}", Uuid::new_v4().simple());
+    let bucket = format!("it-rt-{}", &Uuid::new_v4().simple().to_string()[..12]);
+    r.sql(&format!(
+        "CREATE TABLE public.{table}(id int primary key, body text); \
+         INSERT INTO public.{table} VALUES (1,'{CANARY}'),(2,'two'),(3,'three')"
+    ))
+    .await;
+    r.create_bucket(&bucket).await;
+    put_object(&r.http, &r.s, &bucket, "keep.bin", b"keep-original").await;
+    put_object(&r.http, &r.s, &bucket, "dir/gone later.bin", b"later").await;
+    let original = r.rows(&table).await;
+    let package = r.capture(0).await;
+
+    // The target drifts away from the package in the database and in Storage.
+    r.sql(&format!(
+        "UPDATE public.{table} SET body = 'changed' WHERE id = 1; \
+         DELETE FROM public.{table} WHERE id = 2; INSERT INTO public.{table} VALUES (9,'extra')"
+    ))
+    .await;
+    r.delete_object(&bucket, "dir/gone later.bin").await;
+    put_object(&r.http, &r.s, &bucket, "extra.bin", b"extra").await;
+    put_object(&r.http, &r.s, &bucket, "keep.bin", b"CHANGED-bytes").await;
+    let drifted = r.rows(&table).await;
+
+    let key = StorageKey::from_allocation_id(r.ids[0]);
+    let work = r.work();
+    let steps = async {
+        let verdict = r
+            .restore
+            .preflight("it", &package.manifest)
+            .await
+            .map_err(|_| "preflight")?;
+        if !verdict.passed {
+            return Err("preflight verdict");
+        }
+        r.restore
+            .open(&work, &key, &package.sha256)
+            .await
+            .map_err(|_| "open")?;
+        r.restore.apply_db(&work).await.map_err(|_| "apply_db")?;
+        r.restore
+            .apply_storage(&work)
+            .await
+            .map_err(|_| "apply_storage")?;
+        r.restore.verify(&work).await.map_err(|_| "verify")
+    }
+    .await;
+    r.restore.close(&work).await;
+
+    let restored = r.rows(&table).await;
+    let keep = r.get_object(&bucket, "keep.bin").await;
+    let later = r.get_object(&bucket, "dir/gone later.bin").await;
+    let extra = r.get_object(&bucket, "extra.bin").await;
+    for name in ["keep.bin", "dir/gone later.bin", "extra.bin"] {
+        r.delete_object(&bucket, name).await;
+    }
+    r.delete_bucket(&bucket).await;
+    r.sql(&format!("DROP TABLE public.{table}")).await;
+
+    assert_ne!(drifted, original);
+    assert_eq!(steps, Ok(()));
+    assert_eq!(restored, original, "database rows are the captured ones");
+    assert_eq!(keep.as_deref(), Some(&b"keep-original"[..]));
+    assert_eq!(
+        later.as_deref(),
+        Some(&b"later"[..]),
+        "a deleted object is back"
+    );
+    assert_eq!(extra, None, "an object the package does not have is gone");
+    assert!(
+        !r.work_root.join(work.id.simple().to_string()).exists(),
+        "the work directory is wiped"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a local Supabase stack, see module docs"]
+async fn ac18_a_failing_database_step_changes_nothing() {
+    let Some(s) = stack() else { return };
+    let _stack = STACK_LOCK.lock().await;
+    let r = rig(s).await;
+    let (a, b) = (
+        format!("it_fa_{}", Uuid::new_v4().simple()),
+        format!("it_fb_{}", Uuid::new_v4().simple()),
+    );
+    for table in [&a, &b] {
+        r.sql(&format!(
+            "CREATE TABLE public.{table}(id int primary key, body text); \
+             INSERT INTO public.{table} VALUES (1,'one')"
+        ))
+        .await;
+    }
+    let package = r.capture(1).await;
+
+    // One table of the package is gone from the target, so the replacement cannot complete.
+    r.sql(&format!(
+        "DROP TABLE public.{a}; UPDATE public.{b} SET body = 'kept'"
+    ))
+    .await;
+    let key = StorageKey::from_allocation_id(r.ids[1]);
+    let work = r.work();
+    let opened = r.restore.open(&work, &key, &package.sha256).await;
+    let applied = r.restore.apply_db(&work).await;
+    r.restore.close(&work).await;
+
+    let after = r.rows(&b).await;
+    r.sql(&format!("DROP TABLE public.{b}")).await;
+
+    assert_eq!(opened, Ok(()));
+    assert!(applied.is_err(), "the apply fails");
+    assert_eq!(
+        after,
+        vec![(1, "kept".to_owned())],
+        "the other table was neither truncated nor refilled"
+    );
+}

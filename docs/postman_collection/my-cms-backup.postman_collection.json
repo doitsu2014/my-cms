@@ -1,0 +1,1070 @@
+{
+  "info": {
+    "_postman_id": "b383539d-1af3-5c66-9539-b7ca402139a6",
+    "name": "D Tech - My Cms - Backup and restore",
+    "description": "Round trip of the backup and restore feature against an API on localhost (docs/features/backup-restore.md): create a backup, download it, preflight and restore the package that backup created, then the negative cases. No local file is needed.\n\nSetup\n- Start the local Supabase stack and run the API with HOST=127.0.0.1 and BACKUP_ENABLED=true (loopback transport), with the allowed instances in the `backup_instances` secret. Requests send `Host: localhost:8989` and no `Origin`, as the loopback policy requires. Through a proxy (HOST=0.0.0.0) the policy also needs an allowed Host and `X-Forwarded-Proto: https` from the proxy; this collection does not send that.\n- `admin_token` is the Supabase JWT of an administrator; `non_admin_token` is a JWT of a non-admin user (only for the 403 case). `source_instance_id` and `target_instance_id` default to `local` (ids from GET /backup/instances; use a local or staging target, never production).\n- The restore REPLACES the data of the target instance.\n\nRun (from the repository root, nothing else to prepare):\n  postman collection run docs/postman_collection/my-cms-backup.postman_collection.json --env-var \"admin_token=$ADMIN_TOKEN\" --env-var \"non_admin_token=$USER_TOKEN\"\nAdd `--env-var \"source_instance_id=<id>\" --env-var \"target_instance_id=<id>\"` to use other instances.\n\nUpload (POST /backup/packages) is not in this collection, because a ZIP is sealed with the install's own key and a Postman script cannot save the downloaded bytes to a file. Exercise it through the admin UI or curl (docs/development/backup-restore-drill.md).\n\nRun order: top to bottom (folder 1, then folder 2). The two poll requests re-send themselves until the job is terminal.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1 Backup, download, preflight, restore",
+      "item": [
+        {
+          "name": "GET /backup/status",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "status"
+              ]
+            },
+            "description": "Reports whether backup is enabled. A disabled backup shows disabled_reason (NOT_CONFIGURED, INVALID_CONFIG)."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('backup is enabled', () => pm.expect(body.state).to.eql('ready'));",
+                  "pm.test('no disabled_reason', () => pm.expect(body.disabled_reason).to.eql(null));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/instances",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/instances",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "instances"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const ids = pm.response.json().instances.map(i => i.id);",
+                  "pm.test('source instance is allowlisted', () => pm.expect(ids).to.include(pm.variables.get('source_instance_id')));",
+                  "pm.test('target instance is allowlisted', () => pm.expect(ids).to.include(pm.variables.get('target_instance_id')));",
+                  "pm.test('no connection data or secrets in the list', () => {",
+                  "    const text = pm.response.text();",
+                  "    ['db_url', 'storage_url', 'service_role_key', 'postgres://', 'postgresql://'].forEach(s => pm.expect(text).to.not.include(s));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /backup/jobs",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{backup_idempotency_key}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"instance_id\": \"{{source_instance_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Starts a real backup of source_instance_id. Body carries only the instance id; any other field is rejected."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "// one key per run, reused by the replay request below",
+                  "pm.collectionVariables.set('backup_idempotency_key', pm.variables.replaceIn('{{$guid}}'));",
+                  "pm.collectionVariables.unset('poll_count');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 202', () => pm.response.to.have.status(202));",
+                  "const job = pm.response.json().job;",
+                  "pm.collectionVariables.set('job_id', job.id);",
+                  "pm.test('backup job accepted (queued or running)', () => { pm.expect(job.operation).to.eql('backup'); pm.expect(job.status).to.be.oneOf(['queued', 'running']); });",
+                  "pm.test('not synthetic', () => pm.expect(job.synthetic).to.eql(false));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /backup/jobs - replay same Idempotency-Key",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{backup_idempotency_key}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"instance_id\": \"{{source_instance_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 200 (replay)', () => pm.response.to.have.status(200));",
+                  "pm.test('Idempotent-Replay header', () => pm.expect(pm.response.headers.get('Idempotent-Replay')).to.eql('true'));",
+                  "pm.test('same job id', () => pm.expect(pm.response.json().job.id).to.eql(pm.collectionVariables.get('job_id')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/jobs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('list contains the new job', () => pm.expect(pm.response.json().jobs.map(j => j.id)).to.include(pm.collectionVariables.get('job_id')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/jobs/{id} - poll backup to succeeded",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs/{{job_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs",
+                "{{job_id}}"
+              ]
+            },
+            "description": "Re-sends itself every 2 s (up to 90 polls) while the job is queued or running."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "// 2 s between polls; the first poll goes out immediately",
+                  "if (parseInt(pm.collectionVariables.get('poll_count') || '0', 10) > 0) { setTimeout(function () {}, 2000); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "const MAX_POLLS = 90; // x 2 s",
+                  "const next = (name) => (pm.execution && pm.execution.setNextRequest) ? pm.execution.setNextRequest(name) : postman.setNextRequest(name);",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const job = pm.response.json().job;",
+                  "const polls = parseInt(pm.collectionVariables.get('poll_count') || '0', 10);",
+                  "if (job && ['queued', 'running'].includes(job.status)) {",
+                  "    if (polls >= MAX_POLLS) {",
+                  "        pm.test('job reached a terminal state in time', () => { throw new Error('still ' + job.status + ' after ' + polls + ' polls'); });",
+                  "        pm.collectionVariables.unset('poll_count');",
+                  "        next(null);",
+                  "    } else {",
+                  "        pm.collectionVariables.set('poll_count', String(polls + 1));",
+                  "        next(pm.info.requestName); // poll again",
+                  "    }",
+                  "} else {",
+                  "    pm.collectionVariables.unset('poll_count');",
+                  "    pm.test('operation is backup', () => pm.expect(job.operation).to.eql('backup'));",
+                  "    pm.test('job succeeded', () => pm.expect(job.status, 'status=' + job.status + ' reason=' + job.reason_code + ' step=' + job.step).to.eql('succeeded'));",
+                  "    pm.collectionVariables.set('package_id', job.package_id);",
+                  "    pm.test('package id present', () => pm.expect(job.package_id).to.be.a('string'));",
+                  "    pm.test('eligible for download', () => pm.expect(job.download_eligible).to.eql(true));",
+                  "    if (job.status !== 'succeeded') { next(null); }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/jobs/{id}/download",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs/{{job_id}}/download",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs",
+                "{{job_id}}",
+                "download"
+              ]
+            },
+            "description": "Streams the encrypted ZIP of the backup created above and checks the headers and the ZIP signature. The collection does not save it: the next steps preflight and restore the package the backup created (`package_id`), so no file on disk is needed. Upload (POST /backup/packages) is not part of this collection; exercise it through the admin UI or curl, see docs/development/backup-restore-drill.md."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('zip content type', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/zip'));",
+                  "pm.test('attachment filename', () => pm.expect(pm.response.headers.get('Content-Disposition')).to.match(/^attachment; filename=\"backup-.+\\.zip\"$/));",
+                  "pm.test('body is a ZIP (PK header)', () => pm.expect(pm.response.stream.slice(0, 2).toString()).to.eql('PK'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /backup/preflight",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/preflight",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "preflight"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"package_id\": \"{{package_id}}\",\n    \"target_instance_id\": \"{{target_instance_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Read-only check: manifest tag, checksums, decryption, version compatibility with the target. Must pass before restore."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('passed verdict', () => { const b = pm.response.json(); pm.expect(b.verdict).to.eql('passed'); pm.expect(b.reason_code).to.eql(null); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /backup/restore",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{restore_idempotency_key}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/restore",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "restore"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"package_id\": \"{{package_id}}\",\n    \"target_instance_id\": \"{{target_instance_id}}\",\n    \"confirm_target\": \"{{target_instance_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "REPLACES the data of target_instance_id with the package. Use a local or staging instance only; production restore is disabled and answers PRODUCTION_RESTORE_DISABLED."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.collectionVariables.set('restore_idempotency_key', pm.variables.replaceIn('{{$guid}}'));",
+                  "pm.collectionVariables.unset('poll_count');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 202', () => pm.response.to.have.status(202));",
+                  "const job = pm.response.json().job;",
+                  "pm.collectionVariables.set('restore_job_id', job.id);",
+                  "pm.test('restore job accepted', () => { pm.expect(job.operation).to.eql('restore'); pm.expect(job.status).to.be.oneOf(['queued', 'running']); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/jobs/{id} - poll restore to succeeded",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs/{{restore_job_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs",
+                "{{restore_job_id}}"
+              ]
+            },
+            "description": "A failed job shows step and reason_code; ROLLED_BACK means the target was restored from the recovery point, recovery-required means it may be inconsistent."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "// 2 s between polls; the first poll goes out immediately",
+                  "if (parseInt(pm.collectionVariables.get('poll_count') || '0', 10) > 0) { setTimeout(function () {}, 2000); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "const MAX_POLLS = 90; // x 2 s",
+                  "const next = (name) => (pm.execution && pm.execution.setNextRequest) ? pm.execution.setNextRequest(name) : postman.setNextRequest(name);",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const job = pm.response.json().job;",
+                  "const polls = parseInt(pm.collectionVariables.get('poll_count') || '0', 10);",
+                  "if (job && ['queued', 'running'].includes(job.status)) {",
+                  "    if (polls >= MAX_POLLS) {",
+                  "        pm.test('job reached a terminal state in time', () => { throw new Error('still ' + job.status + ' after ' + polls + ' polls'); });",
+                  "        pm.collectionVariables.unset('poll_count');",
+                  "        next(null);",
+                  "    } else {",
+                  "        pm.collectionVariables.set('poll_count', String(polls + 1));",
+                  "        next(pm.info.requestName); // poll again",
+                  "    }",
+                  "} else {",
+                  "    pm.collectionVariables.unset('poll_count');",
+                  "    pm.test('operation is restore', () => pm.expect(job.operation).to.eql('restore'));",
+                  "    pm.test('job succeeded', () => pm.expect(job.status, 'status=' + job.status + ' reason=' + job.reason_code + ' step=' + job.step).to.eql('succeeded'));",
+                  "    pm.test('no rollback or recovery needed', () => pm.expect(job.reason_code).to.not.be.oneOf(['ROLLED_BACK', 'ROLLBACK_FAILED']));",
+                  "    if (job.status !== 'succeeded') { next(null); }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2 Negative cases",
+      "item": [
+        {
+          "name": "POST /backup/restore - missing confirm_target (4xx)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/restore",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "restore"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"package_id\": \"{{package_id}}\",\n    \"target_instance_id\": \"{{target_instance_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('4xx, no job created', () => { pm.expect(pm.response.code).to.be.within(400, 499); pm.expect(pm.response.json().job).to.eql(undefined); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /backup/restore - wrong confirm_target (4xx)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/restore",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "restore"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"package_id\": \"{{package_id}}\",\n    \"target_instance_id\": \"{{target_instance_id}}\",\n    \"confirm_target\": \"not-the-target\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('4xx, no job created', () => { pm.expect(pm.response.code).to.be.within(400, 499); pm.expect(pm.response.json().job).to.eql(undefined); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /backup/jobs - extra connection field rejected (4xx)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"instance_id\": \"{{source_instance_id}}\",\n    \"db_url\": \"postgres://attacker@example.invalid/db\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('4xx', () => pm.expect(pm.response.code).to.be.within(400, 499));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/jobs/{unknown id} (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs/00000000-0000-4000-8000-000000000000",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs",
+                "00000000-0000-4000-8000-000000000000"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/jobs/{malformed id} (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs/not-a-uuid",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs",
+                "not-a-uuid"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/jobs/{unknown id}/download (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs/00000000-0000-4000-8000-000000000000/download",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs",
+                "00000000-0000-4000-8000-000000000000",
+                "download"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 404, no bytes', () => { pm.response.to.have.status(404); pm.expect(pm.response.headers.get('Content-Type') || '').to.not.include('application/zip'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/status - no auth (401/403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status is one of [401, 403]', () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /backup/jobs - no auth (401/403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/jobs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "jobs"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"instance_id\": \"{{source_instance_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status is one of [401, 403]', () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/status - non-admin token (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{non_admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Set non_admin_token to a valid JWT of a user without the administrator role."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{admin_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8989",
+      "type": "string"
+    },
+    {
+      "key": "host_header",
+      "value": "localhost:8989",
+      "type": "string"
+    },
+    {
+      "key": "admin_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "non_admin_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "source_instance_id",
+      "value": "local",
+      "type": "string"
+    },
+    {
+      "key": "target_instance_id",
+      "value": "local",
+      "type": "string"
+    },
+    {
+      "key": "job_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "package_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "restore_job_id",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

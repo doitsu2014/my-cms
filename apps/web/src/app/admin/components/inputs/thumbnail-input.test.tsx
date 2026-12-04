@@ -18,7 +18,7 @@ function makeFile(name = 'photo.png', type = 'image/png'): File {
 describe('ThumbnailsInput', () => {
   beforeEach(() => {
     fetchMock.mockReset();
-    vi.mocked(useAuth).mockReturnValue({ token: 'fake-token' } as any);
+    vi.mocked(useAuth).mockReturnValue({ token: 'fake-token' } as ReturnType<typeof useAuth>);
   });
 
   it('uses uploadResponse.data.url as the stored thumbnail src (not constructed from path)', async () => {

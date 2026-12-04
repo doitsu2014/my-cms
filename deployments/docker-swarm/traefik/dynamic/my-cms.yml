@@ -33,6 +33,19 @@ http:
         - api-buff
         - security-headers
 
+    # --- cms-api /backup/** → same service, but no api-buff (50 MB buffer would cap
+    # backup package uploads; the API enforces its own byte and time limits).
+    # Do NOT add an X-Forwarded-Proto override here: the API trusts that header as the TLS marker.
+    api-backup:
+      rule: 'Host(`{{ env "CMS_API_HOST" | default "cms-api.ducth.dev" }}`) && PathPrefix(`/backup`)'
+      priority: 100
+      entryPoints:
+        - web
+      service: api-service
+      middlewares:
+        - api-cors
+        - security-headers
+
     # --- supabase Studio → http://${CMS_STUDIO_HOST} → supabase-studio:3000 ---
     # NOTE: Kong (`8000`) and Studio (`3000`) are distinct services with
     # distinct Host rules; this router is the Studio, the next one is Kong.
@@ -122,6 +135,10 @@ http:
           - apikey
           - x-supabase-api-version
           - x-client-info
+          - Idempotency-Key
+        accessControlExposeHeaders:
+          - Content-Disposition
+          - Idempotent-Replay
         accessControlAllowCredentials: true
 
     api-buff:

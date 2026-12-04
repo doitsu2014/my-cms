@@ -30,6 +30,11 @@ export default defineConfig({
     publicDir: {
       name: 'public',
     },
+    // Dev only: backup routes have no CORS, so the browser calls /backup same-origin and rsbuild forwards it.
+    // Use with PUBLIC_BACKUP_API_URL= (empty) in .env.local. Not applied to production builds.
+    proxy: {
+      '/backup': { target: 'http://127.0.0.1:8989', changeOrigin: true },
+    },
   },
   resolve: {
     alias: {

@@ -17,6 +17,7 @@ export const LayoutProvider = ({ children }: { children: React.ReactNode }) => {
   );
 };
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook is the public API of this context module
 export const useLayout = () => {
   const context = useContext(LayoutContext);
   if (!context) {

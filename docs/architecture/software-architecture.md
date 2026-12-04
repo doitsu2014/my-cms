@@ -47,6 +47,7 @@ startup. The current manifest registers:
 | `domain_auth` | Supabase JWT-layer configuration | Supabase authentication configuration |
 | `domain_media` | Media upload/read/delete and bucket management | Supabase Storage |
 | `domain_user` | Administrative user operations | Supabase GoTrue management API |
+| `domain_backup` | Backup and restore of an allowlisted Supabase instance (Database, Auth users, Storage) as one encrypted ZIP: jobs, worker, staging lifecycle, upload, preflight, restore with rollback | CMS PostgreSQL, a private staging volume, and each instance's PostgreSQL and Storage API |
 
 The gateway owns process-level work:
 
@@ -76,6 +77,97 @@ The gateway merges the router first, then applies the policy exactly once:
 | Public | Anyone | `/`, `/health`, `/healthz`, immutable post GraphQL |
 | Protected | Supabase `writer` or `administrator` role | Post/category CRUD, post translation, AI model list, mutable post GraphQL |
 | Administrator | Supabase `administrator` role | Domain-owned administration routes such as bucket and user management |
+| AdministratorIngress | Supabase `administrator` role, behind ingress limits | The `/backup/**` routes of `domain_backup` |
+
+### Backup domain mount and ingress layers
+
+`domain_backup` registers its routes under `Mount::AdministratorIngress` with the
+prefix `/backup`. The gateway merges these registrations into a separate router
+instead of the plain administrator router and wraps it, outermost to
+innermost, with the request timeout (`BACKUP_REQUEST_TIMEOUT_SECS`, answers 408),
+the header-size limit (`BACKUP_MAX_HEADER_BYTES`, answers 431 before
+authentication), the administrator auth layer, and then the routes
+(`compose_routers_with_limits` in `apps/api/gateway/src/main.rs`). Only the
+backup routes get these ingress layers; every other mount keeps its layering.
+The domain itself adds no authentication layer.
+
+Backup is off unless `BACKUP_ENABLED=true`. Access is checked in this order:
+administrator role, a `Host` allowlist, TLS, then `Origin`. A loopback `HOST`
+uses the strict loopback `Host` list; any other bind is the proxied transport
+and needs `BACKUP_ALLOWED_HOSTS` and a single `X-Forwarded-Proto: https` from
+the trusted proxy (`TLS_REQUIRED` otherwise). Backup migrations use their own
+table (`seaql_migrations_backup`) and run with the other domains' migrations.
+For the `BACKUP_*` keys see the README; for behaviour and open items see
+[backup and restore](../features/backup-restore.md), and for the staging drill
+see [the restore drill](../development/backup-restore-drill.md).
+
+### Backup and restore components
+
+All backup logic stays in `apps/api/domain_backup`; the gateway only composes
+routers and ingress layers.
+
+- **Instance registry**: instances come only from the server-side allowlist
+  secret (`BACKUP_INSTANCES_FILE`); the browser sends an instance id. Restore
+  into `environment: production` is disabled in code.
+- **Capture adapter** (`infra/supabase/pg_capture.rs`): one `SERIALIZABLE, READ
+  ONLY, DEFERRABLE` snapshot, `pg_dump` 15 `--snapshot` for the app schemas and
+  `auth.users`/`auth.identities`, Storage objects read through the Storage API
+  and reconciled against the snapshot's listing.
+- **Restore adapter** (`infra/supabase/pg_restore.rs`, behind the
+  `RestoreAdapter` port): decrypts to a private temp dir, checks the
+  `pg_restore --list` allowlist, applies the database in one `psql
+  --single-transaction`, applies Storage through the Storage API, then verifies.
+  The worker takes a recovery point of the target first and rolls back from it
+  on failure; the job ends `recovery-required` if rollback also fails.
+- **Package** (`package/`): one ZIP of Stored entries, a plaintext manifest and
+  tag, components sealed with AES-256-GCM under a per-package data key wrapped
+  by the master key (Docker secret). ZIP safety checks run before any key use.
+- **Staging**: the `backup_staging` volume at `BACKUP_STORAGE_ROOT` (mode 0700,
+  single replica) holds packages, uploads and restore temp files, tracked by the
+  allocation ledger; created packages and recovery points expire after 30 days,
+  uploads after 24 hours.
+- **Audit**: `backup_audit` is append-only and written before each side effect;
+  it carries actor, source, target, job, package, outcome and reason code, never
+  secrets or data.
+
+```mermaid
+flowchart TB
+    Web["admin UI /admin/backup"] -->|HTTPS via Traefik| GW["gateway ingress layers"]
+    GW --> H["domain_backup handlers"]
+    H --> DB[("CMS PostgreSQL: jobs, packages, audit")]
+    H --> STG["backup_staging volume"]
+    W["worker"] --> CAP["capture adapter"]
+    W --> RES["restore adapter"]
+    W --> DB
+    CAP --> PKG["package: crypto, manifest, zip_safety"]
+    RES --> PKG
+    CAP --> STG
+    RES --> STG
+    CAP --> INST[("instance PostgreSQL + Storage API")]
+    RES --> INST
+    SEC["Docker secrets: backup_instances, backup_encryption_key"] --> H
+    SEC --> W
+```
+
+Text fallback: the admin UI calls the gateway over HTTPS through Traefik; the
+gateway applies the backup ingress layers and hands requests to the
+`domain_backup` handlers, which read and write job, package and audit rows in
+the CMS database and files in the staging volume. A worker runs the capture
+adapter (backup, recovery point) and the restore adapter; both use the package
+module, the staging volume, and the target instance's PostgreSQL and Storage
+API. The two Docker secrets are read by the handlers and the worker.
+
+### Backup runtime and worker start
+
+Runtime start happens in the domain's `startup_health`, after the gateway has
+run the migrations: the service builds the runtime (stores, fixture storage and
+namespace lock), starts it (lock, epoch, reconciliation, start-up cleanup, then
+admissions) and builds the worker for that epoch. A failure never aborts the
+gateway; the runtime stays not ready and the API answers `BACKUP_NOT_READY`.
+When a runtime exists, the gateway spawns two drivers: a worker driver that
+calls `worker_step` every 2 seconds (one job at a time) and a scheduler driver
+that calls `scheduler_step` every 60 seconds, which runs recovery after a
+database outage or the due sweep and cleanup tick.
 
 Domains must not add their own global authentication or cookie layers. Keeping
 routers bare prevents a route receiving a different security envelope depending
@@ -136,7 +228,7 @@ ownership. Keep the owning domain responsible for its schema, commands,
 validation, and migrations; use a designed integration point for everything
 else.
 
-The gateway manifest registers five domains: posts, auth, media, user, and
-SEO. Record a non-trivial change through AI-DLC and follow
+The gateway manifest registers six domains: posts, auth, media, user, SEO, and
+backup. Record a non-trivial change through AI-DLC and follow
 [agent workflow](../development/agent-team.md). Requirements are in
 `aidlc/spaces/default/knowledge/aidlc-shared/`.

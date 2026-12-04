@@ -1,0 +1,42 @@
+{
+  "enabledPlugins": {
+    "context-mode@context-mode": true
+  },
+  "permissions": {
+    "deny": [
+      "Bash(dtech-aidlc approve:*)",
+      "Bash(dtech-aidlc reject:*)",
+      "Bash(dtech-aidlc back:*)",
+      "Bash(dtech-aidlc skip:*)",
+      "Bash(dtech-aidlc close:*)"
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "input=$(cat); printf '\\033[2m'; printf '%s' \"$input\" | jq -r '[.model.display_name, .workspace.current_dir, (if .context_window.used_percentage != null then \"ctx \" + (.context_window.used_percentage | tostring) + \"% used\" else empty end), (if .rate_limits.five_hour.used_percentage != null then \"5h \" + (.rate_limits.five_hour.used_percentage | tostring) + \"%\" else empty end), (if .rate_limits.seven_day.used_percentage != null then \"7d \" + (.rate_limits.seven_day.used_percentage | tostring) + \"%\" else empty end), (.workspace.repo | if . then .owner + \"/\" + .name else empty end), (if .pr.number != null then (if .pr.kind == \"mr\" then \"MR !\" else \"PR #\" end) + (.pr.number | tostring) + \" (\" + (.pr.review_state // \"open\") + \")\" else empty end), (if .prompt_cache.caching_observed == true and .prompt_cache.warm == false then \"cache cold: \" + (.prompt_cache.last_miss_cause.causes[0] // \"unknown\") else empty end), (if .effort.level != null then \"effort \" + .effort.level else empty end), (if .vim.mode != null then \"vim \" + .vim.mode else empty end), (if .agent.name != null then \"agent \" + .agent.name else empty end), (if .output_style.name != null and .output_style.name != \"default\" then \"style \" + .output_style.name else empty end)] | map(select(. != null and . != \"\")) | join(\" | \")'; printf '\\033[0m\\n'"
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dtech-aidlc telemetry collect-session --hook || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dtech-aidlc telemetry collect-session --hook || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

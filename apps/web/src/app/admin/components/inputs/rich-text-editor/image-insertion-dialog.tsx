@@ -104,7 +104,7 @@ export function ImageInsertionDialog({ isOpen, onInsert, onClose, restoreFocusTo
       }
     }
 
-    fileInputRef.current && (fileInputRef.current.value = '');
+    if (fileInputRef.current) fileInputRef.current.value = '';
     setIsUploading(false);
     const message = urls.length > 0
       ? `${urls.length} image${urls.length === 1 ? '' : 's'} added, ${failures} failed.`

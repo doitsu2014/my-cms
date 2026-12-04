@@ -1,0 +1,225 @@
+{
+  "id": "modernize-ui-backup-restore-page",
+  "title": "modernize ui backup/restore page",
+  "parent": null,
+  "created": "2026-12-02T16:26:50.569Z",
+  "stage": "deploy",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "ductranhuu",
+      "origin": "claude-session",
+      "at": "2026-12-02T16:28:28.510Z"
+    },
+    "design": {
+      "status": "approved",
+      "by": "ductranhuu",
+      "origin": "claude-session",
+      "at": "2026-12-02T16:45:03.573Z"
+    },
+    "build": {
+      "status": "approved",
+      "by": "Admin",
+      "origin": "claude-session",
+      "at": "2026-12-03T05:15:04.343Z"
+    },
+    "test": {
+      "status": "approved",
+      "by": "Admin",
+      "origin": "claude-session",
+      "at": "2026-12-03T05:53:57.111Z"
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-02T16:26:50.569Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T16:28:18.112Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T16:28:28.510Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T16:33:23.414Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-02T16:45:03.573Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T01:02:26.874Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T04:48:25.662Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "Admin",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T04:50:36.197Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T04:51:14.137Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T04:51:53.758Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T04:55:23.733Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:09:33.819Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:10:00.874Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:11:08.881Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:11:13.590Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:13:30.997Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:14:15.508Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:15:04.343Z",
+      "action": "approve",
+      "stage": "build",
+      "by": "Admin",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:20:43.631Z",
+      "action": "report",
+      "stage": "test",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:20:58.384Z",
+      "action": "report",
+      "stage": "test",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:21:36.354Z",
+      "action": "report",
+      "stage": "test",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:23:47.269Z",
+      "action": "report",
+      "stage": "test",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-03T05:53:57.111Z",
+      "action": "approve",
+      "stage": "test",
+      "by": "Admin",
+      "via": "ask",
+      "origin": "claude-session"
+    }
+  ]
+}

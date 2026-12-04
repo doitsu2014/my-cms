@@ -1,0 +1,126 @@
+{
+  "id": "lint-keyboard-matrix",
+  "title": "lint keyboard matrix",
+  "parent": "plan-fixes-for-backup-and-restore-featur",
+  "created": "2026-12-04T09:23:46.302Z",
+  "stage": "closed",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "Admin",
+      "origin": "claude-session",
+      "at": "2026-12-04T09:26:34.127Z"
+    },
+    "design": {
+      "status": "approved",
+      "by": "Admin",
+      "origin": "claude-session",
+      "at": "2026-12-04T09:32:04.837Z"
+    },
+    "build": {
+      "status": "approved",
+      "by": "Admin",
+      "origin": "claude-session",
+      "at": "2026-12-04T10:19:01.280Z"
+    },
+    "test": {
+      "status": "pending"
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-04T09:23:46.302Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-04T09:24:45.090Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-04T09:26:34.127Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "Admin",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-04T09:28:57.286Z",
+      "action": "report",
+      "stage": "design",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-04T09:32:04.837Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "Admin",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-04T10:09:03.945Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-04T10:13:58.019Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "Admin",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-04T10:18:21.655Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-04T10:19:01.280Z",
+      "action": "approve",
+      "stage": "build",
+      "by": "Admin",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-04T10:23:27.902Z",
+      "action": "close",
+      "stage": "test",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session",
+      "note": "Close at requester direction; build and manual verification gaps remain."
+    }
+  ],
+  "closed": {
+    "reason": "Close at requester direction; build and manual verification gaps remain.",
+    "at_stage": "test",
+    "by": "Admin",
+    "origin": "claude-session",
+    "at": "2026-12-04T10:23:27.902Z"
+  }
+}

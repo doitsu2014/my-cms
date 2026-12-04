@@ -107,7 +107,8 @@ services:
     image: my-cms-api:dev
     restart: unless-stopped
     ports:
-      - "8989:8989"
+      # Loopback only: X-Forwarded-Proto (the backup TLS check) must come from Traefik, not a direct client.
+      - "127.0.0.1:8989:8989"
     environment:
       DATABASE_URL: ${DATABASE_URL}
       DATABASE_SCHEMA: ${DATABASE_SCHEMA}
@@ -129,6 +130,34 @@ services:
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET}
       AUTHORIZATION_AUDIENCE: ${AUTHORIZATION_AUDIENCE}
+      # Backup and restore (apps/api/domain_backup/src/domain/config.rs). Off unless BACKUP_ENABLED=true.
+      # HOST=0.0.0.0 makes the transport "proxied": it needs BACKUP_ALLOWED_HOSTS and
+      # X-Forwarded-Proto: https from Traefik.
+      BACKUP_ENABLED: ${BACKUP_ENABLED:-false}
+      BACKUP_INSTANCES_FILE: /run/secrets/backup_instances
+      BACKUP_ENCRYPTION_KEY_FILE: /run/secrets/backup_encryption_key
+      BACKUP_ENCRYPTION_KEY_ID: ${BACKUP_ENCRYPTION_KEY_ID:-}
+      BACKUP_STORAGE_ROOT: /var/lib/my-cms/backup-staging
+      BACKUP_ALLOWED_HOSTS: ${BACKUP_ALLOWED_HOSTS:-}
+      BACKUP_ALLOWED_ORIGINS: ${BACKUP_ALLOWED_ORIGINS:-${CMS_ADMIN_ORIGIN:-http://localhost:3002}}
+      BACKUP_REQUEST_TIMEOUT_SECS: ${BACKUP_REQUEST_TIMEOUT_SECS:-30}
+      BACKUP_MAX_HEADER_BYTES: ${BACKUP_MAX_HEADER_BYTES:-16384}
+      BACKUP_MAX_STORAGE_OBJECTS: ${BACKUP_MAX_STORAGE_OBJECTS:-10000}
+      BACKUP_UPLOAD_TIMEOUT_SECS: ${BACKUP_UPLOAD_TIMEOUT_SECS:-600}
+      BACKUP_JOB_DEADLINE_SECS: ${BACKUP_JOB_DEADLINE_SECS:-600}
+      BACKUP_ALLOC_MAX_BYTES: ${BACKUP_ALLOC_MAX_BYTES:-268435456}
+      BACKUP_TOTAL_MAX_BYTES: ${BACKUP_TOTAL_MAX_BYTES:-1073741824}
+    secrets:
+      - backup_instances
+      - backup_encryption_key
+    volumes:
+      # Node-local staging for packages, uploads and restore temp files.
+      # The image pre-creates this path with mode 0700 (the config requires exactly 0700).
+      - backup_staging:/var/lib/my-cms/backup-staging
+    # Exactly one replica: staging is node-local and the namespace lock is a file lock,
+    # so a second replica would not see the first one's packages or lock.
+    deploy:
+      replicas: 1
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -144,7 +173,7 @@ services:
       # Middleware: CORS headers
       - "traefik.http.middlewares.api-cors.headers.accesscontrol.alloworiginlist=${CMS_ADMIN_ORIGIN:-http://localhost:3002}"
       - "traefik.http.middlewares.api-cors.headers.accesscontrol.allowmethods=GET,POST,PUT,DELETE,PATCH,OPTIONS"
-      - "traefik.http.middlewares.api-cors.headers.accesscontrol.allowheaders=Authorization,Content-Type,apikey"
+      - "traefik.http.middlewares.api-cors.headers.accesscontrol.allowheaders=Authorization,Content-Type,apikey,Idempotency-Key"
       - "traefik.http.middlewares.api-cors.headers.accesscontrol.allowcredentials=true"
       - "traefik.http.routers.api.middlewares=api-cors"
       # Middleware: max body 50MB for media uploads
@@ -214,6 +243,29 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.website.middlewares=website-compress"
+
+# ========================================
+# Secrets (backup and restore)
+# File-based, mounted at /run/secrets/<name>. On the host the files must be mode
+# 0600 or 0400 (the API refuses looser modes) and must never be committed.
+#   backup_instances       JSON array of allowlisted instances (db_url, storage_url, service_role_key...)
+#   backup_encryption_key  base64 of the 32-byte master key; keep an offline copy
+# Generate the key with: openssl rand -base64 32 > secrets/backup_encryption_key && chmod 600 secrets/backup_encryption_key
+# Compose fails to start if a file is missing even with BACKUP_ENABLED=false: create empty
+# placeholders (mkdir -p secrets && touch secrets/backup_instances.json secrets/backup_encryption_key).
+# For a real swarm stack replace `file:` with `external: true` (docker secret create ...).
+# ========================================
+secrets:
+  backup_instances:
+    file: ${BACKUP_INSTANCES_SECRET_FILE:-./secrets/backup_instances.json}
+  backup_encryption_key:
+    file: ${BACKUP_ENCRYPTION_KEY_SECRET_FILE:-./secrets/backup_encryption_key}
+
+# ========================================
+# Volumes
+# ========================================
+volumes:
+  backup_staging:
 
 # ========================================
 # Networks

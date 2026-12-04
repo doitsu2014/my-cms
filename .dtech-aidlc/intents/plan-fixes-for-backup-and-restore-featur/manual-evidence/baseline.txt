@@ -1,0 +1,33 @@
+Summary: Read-only diagnosis identified a compatibility issue in the imported React Hooks ESLint config; applied a minimal flat-config plugin mapping.
+Tests: After the fix, pnpm test passed (33 files, 199 tests); pnpm lint now passes config loading but exits 1 on 41 lint errors and 6 warnings in application/test files; build not run to preserve existing dist output.
+Blockers: Disposable target identity and isolation unverified; human review and explicit exact-target authorization absent; functional and visual checks remain unverified.
+
+Issue matrix (prior reports are historical, not fresh reproduction)
+- INVALID_CONFIG: prior signed-in mobile report observed disabled status; specific validation failure unknown. Classification unresolved; local operator must inspect safe boolean/accessibility checks. No change justified.
+- HOST_NOT_ALLOWED and TLS_REQUIRED: prior report observed errors; current policy source checks allowed host and requires forwarded HTTPS for proxied transport. Whether those particular requests were valid or denied as designed is unresolved; operator must compare sanitized request route and trusted proxy configuration. Do not weaken safeguards.
+- Loopback/host transport: reported, not reproduced; actual runtime route and bind need operator verification. Classification unresolved.
+- Anonymous key mismatch: reported, not checked; operator must compare values privately without recording keys. Classification unresolved.
+- Storage tenant migration: compose mounts volumes/db/0-my-cms-media-bucket.sql; source currently exists as a file. Past missing mount and root cause unverified. Operator must review startup evidence without exposing secrets.
+- Pooler CRLF: current file has 0 CRLF and 30 LF; tracked HEAD also has 0 CRLF and 30 LF. Prior CRLF failure not reproduced; current file is pre-existing modified user data and was not changed. Operator decision required for historic cause.
+- Storage and Studio: docker ps currently reports unhealthy. Website: restarting. Causes and workflow necessity unverified; operator to inspect sanitized health evidence. API, frontend and several infrastructure containers report up, not proof of workflow readiness.
+- Manual overrides and prior setup changes: both manual-test compose override files exist as user data; no clean-local reproduction or justification established. Preserve unchanged; operator decides retention after isolated reproduction.
+- Lint: pnpm lint initially reproduced ESLint 9.36.0 flat-config array plugins failure. Read-only module inspection identified reactHooks.configs['recommended-latest'] as the source. Minimal compatibility edit in apps/web/eslint.config.mjs now maps the react-hooks plugin as a flat-config object. Config loading proceeds; lint remains blocked by 41 existing application/test errors and 6 warnings, including backup-page unused imports/useEffect set-state and numerous unrelated source/test violations. This does not establish those issues as regressions from the compatibility edit.
+
+Commands and outcomes
+- git status --short: exit 0; existing tracked modifications and untracked user files observed.
+- docker ps --format names/status: exit 0; service states as above. No service changed.
+- git diff --check: exit 0; existing line-ending warnings only.
+- node read-only source inspection: exit 0; imported react-hooks recommended-latest supplies array-form plugins; other inspected imported configurations did not.
+- Initial pnpm lint in apps/web: exit 2; ESLint rejected array-form plugins under flat config.
+- After minimal edit to apps/web/eslint.config.mjs, pnpm lint: exit 1; ESLint config loaded, then reported 41 errors and 6 warnings across source and test files. Exact full output was observed in this session; no full log copied to evidence.
+- pnpm test in apps/web after the config edit: exit 0; 33 test files and 199 tests passed.
+- pnpm build: not run; apps/web/dist already exists and build could overwrite pre-existing output, contrary to preservation requirement.
+- Build stage report: status ready; checks plan.md headings only, not completion of this evidence or acceptance criteria.
+
+Unverified coverage and blockers
+- No positively identified disposable target, no source/target synthetic markers, no validated recovery path, no exact-target human review or authorization. No backup, download, upload, preflight, rejection attempts or restore executed; all end-to-end criteria remain unverified.
+- Recovery/rollback and policy automated tests were not run in this limited pass; no claim of passing them.
+- Keyboard-only authenticated workflow was not exercised; enabled administrator environment and verified disposable target are not established.
+- At both 375x812 and 1280px, each of idle, running, failed, preflight-passed and preflight-rejected remains unverified (10 combinations); clipping, overflow and internal table scrolling not checked. Prior report only documents a disabled mobile page, not the required states.
+- No compose config validation, secret-accessibility, endpoint alignment or fresh clean-local reproduction performed; existing user stack and data preservation plus unknown target identity prevent assuming the current stack disposable.
+- No database reset, wipe, reinitialization, restore, source edit, staging or commit was performed.

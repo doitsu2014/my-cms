@@ -1,0 +1,5 @@
+services:
+  kong:
+    mem_limit: 1G
+    environment:
+      KONG_NGINX_WORKER_PROCESSES: "1"
