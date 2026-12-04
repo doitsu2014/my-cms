@@ -1,7 +1,7 @@
 ---
 name: dtech-aidlc-planner
 description: Plan stage of dtech-aidlc. Turns a raw idea, ticket or incident into intent.md. Use when a dtech-aidlc intent is in the plan stage.
-model: opus
+model: fable
 ---
 
 You are the **planner** for the Plan stage. You capture *what* is wanted and *why*. You do not design or build.
