@@ -9,6 +9,8 @@
 #   CMS_ADMIN_ORIGIN   — CORS origin allowed for the admin frontend
 #   CMS_SUPABASE_ORIGIN— CORS origin allowed for supabase-api / Kong
 #   STUDIO_BASIC_AUTH_USERS — bcrypt user:hash entries for the Studio basic-auth middleware
+#   JAEGER_BASIC_AUTH_USERS — bcrypt user:hash entries for the Jaeger basic-auth middleware
+#   CMS_JAEGER_HOST       — Host() rule for the Jaeger UI router
 
 http:
   routers:
@@ -67,6 +69,17 @@ http:
       middlewares:
         - cors-everything
 
+    # --- Jaeger UI → http://${CMS_JAEGER_HOST} → my-cms-jaeger:16686 ---
+    # Basic Auth protected (same pattern as Studio).
+    jaeger:
+      rule: 'Host(`{{ env "CMS_JAEGER_HOST" | default "jaeger.ducth.dev" }}`)'
+      entryPoints:
+        - web
+      service: jaeger-service
+      middlewares:
+        - jaeger-basic-auth
+        - security-headers
+
     website:
       rule: 'Host(`ducth.dev`)'
       entryPoints:
@@ -96,6 +109,11 @@ http:
       loadBalancer:
         servers:
           - url: "http://supabase-kong:8000"
+
+    jaeger-service:
+      loadBalancer:
+        servers:
+          - url: "http://my-cms-jaeger:16686"
 
     website-service:
       loadBalancer:
@@ -149,6 +167,11 @@ http:
       basicAuth:
         users:
           - '{{ env "STUDIO_BASIC_AUTH_USERS" }}'
+
+    jaeger-basic-auth:
+      basicAuth:
+        users:
+          - '{{ env "JAEGER_BASIC_AUTH_USERS" }}'
 
     studio-headers:
       headers:

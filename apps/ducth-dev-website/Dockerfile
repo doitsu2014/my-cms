@@ -22,6 +22,8 @@ COPY --from=builder /app/sitemap.mjs ./sitemap.mjs
 COPY --from=builder /app/instrumentation.mjs ./instrumentation.mjs
 COPY --from=builder /app/telemetry-config.mjs ./telemetry-config.mjs
 COPY --from=builder /app/visitor-telemetry.mjs ./visitor-telemetry.mjs
+COPY --from=builder /app/head-assets.mjs ./head-assets.mjs
+COPY --from=builder /app/server-config.mjs ./server-config.mjs
 COPY --from=builder /app/package.json ./package.json
 COPY --from=deps /app/node_modules ./node_modules
 RUN chown -R expressjs:nodejs /app

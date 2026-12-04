@@ -48,3 +48,6 @@ deployments/docker-swarm/apps/secrets/
 # Added by code-review-graph
 .code-review-graph/
 .worktrees/
+
+# Supabase backup output (scripts/backup-supabase.sh)
+backups/
