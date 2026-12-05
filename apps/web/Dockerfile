@@ -22,7 +22,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=editor-prose / /packages/editor-prose
 COPY . .
 
-ARG PUBLIC_BACKUP_API_URL
+# Default to the runtime REST API; local-test explicitly passes an empty value for its proxy.
+ARG PUBLIC_BACKUP_API_URL=runtime
 ENV PUBLIC_BACKUP_API_URL=${PUBLIC_BACKUP_API_URL}
 
 RUN corepack enable pnpm && pnpm run build
