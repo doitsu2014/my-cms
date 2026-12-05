@@ -1,0 +1,8 @@
+# Local-only — untracked. Excludes paths not needed by the API build context.
+deployments/
+.git/
+target/
+node_modules/
+dist/
+.dioxus/
+openspec/

@@ -14,13 +14,56 @@
 //! - `--list`: print migration identities in original order.
 //! - `--help`: print usage to stdout, exit 0.
 
-use sea_orm_migration::MigratorTrait;
+use std::collections::HashSet;
+
+use sea_orm::{ActiveModelTrait, ActiveValue, ConnectionTrait, EntityTrait, TransactionTrait};
+use sea_orm_migration::{seaql_migrations, MigrationTrait, MigratorTrait, SchemaManager};
 
 use crate::migrations::{Migrator, POST_MIGRATION_IDS};
 
 /// Apply pending migrations against the given connection.
+///
+/// The `seaql_migrations` table is shared across domains, so sea-orm's
+/// `Migrator::up` cannot be used: it validates every applied row against
+/// this domain's migration list and fails when other domains' migrations
+/// are present. Instead we read the applied versions without validation
+/// and apply only this domain's own pending migrations.
 pub async fn run(conn: &sea_orm::DatabaseConnection) -> Result<(), sea_orm::DbErr> {
-    Migrator::up(conn, None).await
+    Migrator::install(conn).await?;
+
+    let applied: HashSet<String> = Migrator::get_migration_models(conn)
+        .await?
+        .into_iter()
+        .map(|model| model.version)
+        .collect();
+
+    let pending: Vec<Box<dyn MigrationTrait>> = Migrator::migrations()
+        .into_iter()
+        .filter(|migration| !applied.contains(migration.name()))
+        .collect();
+
+    if pending.is_empty() {
+        return Ok(());
+    }
+
+    let tx = conn.begin().await?;
+    for migration in pending {
+        let name = migration.name().to_owned();
+        migration.up(&SchemaManager::new(&tx)).await?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("SystemTime before UNIX EPOCH!")
+            .as_secs() as i64;
+        seaql_migrations::Entity::insert(seaql_migrations::ActiveModel {
+            version: ActiveValue::Set(name),
+            applied_at: ActiveValue::Set(now),
+        })
+        .exec(&tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    Ok(())
 }
 
 /// Revert the most recent migration batch.
