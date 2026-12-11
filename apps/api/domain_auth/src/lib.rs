@@ -12,6 +12,7 @@
 #![deny(unsafe_code)]
 #![warn(missing_debug_implementations)]
 
+pub mod current_roles;
 pub mod domain;
 pub mod factory;
 pub mod observability;

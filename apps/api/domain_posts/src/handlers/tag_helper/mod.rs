@@ -15,7 +15,9 @@
 pub mod create;
 pub mod delete;
 pub mod read;
+pub mod standalone;
 
 pub use create::{CreateTagsResponse, TagCreateHandler, TagCreateHandlerTrait};
 pub use delete::{TagDeleteHandler, TagDeleteHandlerTrait};
 pub use read::{GetAndClassifyTagCommandResponse, TagReadHandler, TagReadHandlerTrait};
+pub use standalone::{create_standalone_tag, rename_standalone_tag};

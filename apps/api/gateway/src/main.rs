@@ -40,6 +40,7 @@ use domain_auth::service::DomainAuthService;
 use domain_backup::domain::config::{BackupConfig, BackupConfigState};
 use domain_backup::service::DomainBackupService;
 use domain_interface::{DomainContext, DomainService, Mount};
+use domain_mcp::service::DomainMcpService;
 use domain_media::handlers::MediaConfig;
 use domain_media::service::DomainMediaService;
 use domain_posts::service::DomainPostService;
@@ -68,6 +69,7 @@ pub fn manifest(
         Box::new(DomainUserService::from_state(user_state)),
         Box::new(DomainSeoService::new()),
         Box::new(backup),
+        Box::new(DomainMcpService::new()),
     ]
 }
 
@@ -932,15 +934,13 @@ mod tests {
     }
 
     #[test]
-    // Name kept from the five-service era so the test keeps its history; WU-10 adds
-    // `domain-backup`, so it now asserts six entries.
-    fn manifest_with_five_services_returns_five_entries() {
+    fn manifest_includes_all_seven_services() {
         let services = manifest(
             stub_media_config(),
             stub_user_state(),
             stub_backup_service(),
         );
-        assert_eq!(services.len(), 6);
+        assert_eq!(services.len(), 7);
         let names: Vec<&str> = services.iter().map(|s| s.health().name).collect();
         assert!(names.contains(&"domain-posts"));
         assert!(names.contains(&"domain-auth"));
@@ -948,6 +948,7 @@ mod tests {
         assert!(names.contains(&"domain-user"));
         assert!(names.contains(&"domain-seo"));
         assert!(names.contains(&"domain-backup"));
+        assert!(names.contains(&"domain-mcp"));
     }
 
     // ---------------------------------------------------------------------
@@ -968,9 +969,13 @@ mod tests {
 
     /// Link-free, unique storage root (macOS `/var` is a symlink, which CFG-04 rejects).
     fn link_free_root(tag: &str) -> std::path::PathBuf {
-        std::fs::canonicalize(std::env::temp_dir())
-            .expect("resolve temp dir")
-            .join(format!(
+        let temp_dir = std::env::temp_dir();
+        let temp_dir = if cfg!(windows) {
+            temp_dir
+        } else {
+            std::fs::canonicalize(temp_dir).expect("resolve temp dir")
+        };
+        temp_dir.join(format!(
                 "wu10-{tag}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
