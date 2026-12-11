@@ -1,0 +1,40 @@
+[package]
+name = "domain_mcp"
+version = "0.1.1"
+edition = "2021"
+description = "CMS-issued MCP credentials and Streamable HTTP MCP resource (2025-03-26)."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "domain_mcp"
+path = "src/lib.rs"
+
+[dependencies]
+async-trait = "0.1"
+axum = { version = "0.8.9", features = ["http2", "json"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+domain_auth = { path = "../domain_auth" }
+domain_interface = { path = "../domain_interface" }
+domain_posts = { path = "../domain_posts" }
+hex = "0.4"
+hmac = "0.12"
+rand = "0.8"
+sea-orm = { version = "1.1.20", features = ["sqlx-postgres", "runtime-tokio-rustls"] }
+sea-orm-migration = { version = "1.1.20", features = ["runtime-tokio-rustls", "sqlx-postgres"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1.52.3", features = ["full"] }
+tower = "0.5"
+tracing = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+jsonwebtoken = "9.3.1"
+test_helpers = { path = "../test_helpers" }
+tower = { version = "0.5", features = ["util"] }
+wiremock = "0.6"

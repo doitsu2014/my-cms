@@ -21,6 +21,7 @@ domain_media = { path = "../domain_media" }
 domain_user = { path = "../domain_user" }
 domain_seo = { path = "../domain_seo" }
 domain_backup = { path = "../domain_backup" }
+domain_mcp = { path = "../domain_mcp" }
 
 axum = { version = "0.8.9", features = ["http2", "tracing", "multipart"] }
 tokio = { version = "1.52.3", features = ["full"] }

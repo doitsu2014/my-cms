@@ -1,0 +1,104 @@
+# Isolated local-only GoTrue + Postgres for MCP OAuth verification.
+# Unique names/ports/volumes. Do not reuse the swarm supabase_* resources.
+name: mcp-oauth-verify
+
+services:
+  db:
+    image: supabase/postgres:15.14.1.132
+    container_name: mcp-oauth-verify-db
+    restart: "no"
+    mem_limit: 768M
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - log_min_messages=fatal
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: "5432"
+      POSTGRES_PORT: "5432"
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: postgres
+      POSTGRES_DB: postgres
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXP: "3600"
+    volumes:
+      - ./init-roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+      - ../../docker-swarm/supabase/volumes/db/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:ro
+      - mcp-oauth-verify-pgdata:/var/lib/postgresql/data
+      - mcp-oauth-verify-pgconfig:/etc/postgresql-custom
+    networks:
+      - mcp-oauth-verify
+
+  auth:
+    image: supabase/gotrue:v2.179.0
+    container_name: mcp-oauth-verify-auth
+    restart: "no"
+    mem_limit: 256M
+    ports:
+      - "127.0.0.1:19999:9999"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://localhost:9999/health",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://127.0.0.1:19999
+      GOTRUE_DB_DATABASE_URL: postgresql://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_SITE_URL: http://127.0.0.1:19999
+      GOTRUE_URI_ALLOW_LIST: "http://127.0.0.1:*,http://localhost:*"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_SMTP_HOST: 127.0.0.1
+      GOTRUE_SMTP_PORT: 1025
+      GOTRUE_SMTP_ADMIN_EMAIL: verify@localhost
+      GOTRUE_SMTP_SENDER_NAME: mcp-oauth-verify
+      GOTRUE_LOG_LEVEL: info
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_PASSWORD_MIN_LENGTH: 8
+      GOTRUE_OAUTH_SERVER_ENABLED: "true"
+      GOTRUE_OAUTH_SERVER_ALLOW_DYNAMIC_REGISTRATION: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - mcp-oauth-verify
+
+networks:
+  mcp-oauth-verify:
+    name: mcp-oauth-verify
+    driver: bridge
+
+volumes:
+  mcp-oauth-verify-pgdata:
+    name: mcp-oauth-verify-pgdata
+  mcp-oauth-verify-pgconfig:
+    name: mcp-oauth-verify-pgconfig

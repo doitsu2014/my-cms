@@ -17,6 +17,8 @@ path = "src/main.rs"
 [dependencies]
 async-trait = "0.1"
 axum = { version = "0.8.9", features = ["http2"] }
+chrono = "0.4"
+uuid = "1"
 domain_interface = { path = "../domain_interface" }
 jsonwebtoken = "9.3.1"
 reqwest = { version = "0.12.28", features = ["json"] }

@@ -22,7 +22,13 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
   }
 
   if (!authenticated) {
-    return <Navigate to="/admin/login" replace state={{ from: location.pathname }} />;
+    return (
+      <Navigate
+        to={`/admin/login?from=${encodeURIComponent(location.pathname)}`}
+        replace
+        state={{ from: location.pathname }}
+      />
+    );
   }
 
   return <>{children}</>;

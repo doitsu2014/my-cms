@@ -1261,6 +1261,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "chrono",
  "domain_interface",
  "jsonwebtoken",
  "reqwest",
@@ -1270,6 +1271,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -1321,6 +1323,36 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "domain_mcp"
+version = "0.1.1"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64",
+ "chrono",
+ "domain_auth",
+ "domain_interface",
+ "domain_posts",
+ "hex",
+ "hmac 0.12.1",
+ "http-body-util",
+ "jsonwebtoken",
+ "rand 0.8.6",
+ "sea-orm",
+ "sea-orm-migration",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "test_helpers",
+ "thiserror 2.0.18",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+ "wiremock",
 ]
 
 [[package]]
@@ -1839,6 +1871,7 @@ dependencies = [
  "domain_auth",
  "domain_backup",
  "domain_interface",
+ "domain_mcp",
  "domain_media",
  "domain_posts",
  "domain_seo",

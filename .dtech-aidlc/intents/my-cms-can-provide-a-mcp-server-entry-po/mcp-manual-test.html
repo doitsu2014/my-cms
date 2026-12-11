@@ -1,0 +1,206 @@
+<title>MCP Manual Test</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: lab log — summary strip, then evidence rows, then blockers. */
+  :root {
+    --bg: #f3eee6;
+    --fg: #1c1914;
+    --muted: #5c564c;
+    --line: #c9c0b3;
+    --panel: #fffdf8;
+    --accent: #8c2f1b;
+    --pass: #1f6b45;
+    --fail: #8c2f1b;
+    --skip: #8a5a12;
+    --type-display: "IBM Plex Sans", "Segoe UI", sans-serif;
+    --type-body: "IBM Plex Sans", "Segoe UI", sans-serif;
+    --type-mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161410;
+      --fg: #efe8dc;
+      --muted: #b3aa9c;
+      --line: #3a342c;
+      --panel: #1e1a15;
+      --accent: #e07a5f;
+      --pass: #6fbf91;
+      --fail: #e07a5f;
+      --skip: #d4a017;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #161410;
+    --fg: #efe8dc;
+    --muted: #b3aa9c;
+    --line: #3a342c;
+    --panel: #1e1a15;
+    --accent: #e07a5f;
+    --pass: #6fbf91;
+    --fail: #e07a5f;
+    --skip: #d4a017;
+    color-scheme: dark;
+  }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--type-body);
+    line-height: 1.5;
+  }
+  .wrap {
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 1.5rem 3rem;
+    max-width: 52rem;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 1.75rem;
+    font-weight: 600;
+    text-wrap: balance;
+    margin: 0 0 0.35rem;
+  }
+  .lede { color: var(--muted); margin: 0 0 1.5rem; }
+  .verdict {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 1.75rem;
+  }
+  .tile {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    padding: 0.85rem 1rem;
+    min-width: 0;
+    flex: 1 1 10rem;
+  }
+  .tile .k {
+    display: block;
+    font-size: 0.72rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .tile .v { font-weight: 600; }
+  .fail { color: var(--fail); }
+  .pass { color: var(--pass); }
+  .skip { color: var(--skip); }
+  h2 {
+    font-size: 1.05rem;
+    margin: 2rem 0 0.6rem;
+    font-weight: 600;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+  th, td {
+    text-align: left;
+    vertical-align: top;
+    padding: 0.55rem 0.4rem;
+    border-bottom: 1px solid var(--line);
+  }
+  th { color: var(--muted); font-weight: 500; font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; }
+  .scroll { overflow-x: auto; min-width: 0; }
+  code, .mono {
+    font-family: var(--type-mono);
+    font-size: 0.85em;
+  }
+  ul { margin: 0.4rem 0 0; padding-left: 1.1rem; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    padding: 1rem 1.1rem;
+  }
+</style>
+<div class="wrap">
+  <h1>MCP Manual Test</h1>
+  <p class="lede">Manual smoke check on 2026-12-11 against the latest fail-closed MCP build, live loopback CMS API, and isolated GoTrue <span class="mono">v2.179.0</span>. The admin browser UI was not launched in this run.</p>
+  <div class="verdict">
+    <div class="tile"><span class="k">Overall</span><span class="v pass">Local smoke passed; production blocked</span></div>
+    <div class="tile"><span class="k">MCP mutations</span><span class="v skip">Disabled by default</span></div>
+    <div class="tile"><span class="k">OAuth authorization server</span><span class="v fail">Missing on image</span></div>
+    <div class="tile"><span class="k">Image generation</span><span class="v skip">Disabled by spec</span></div>
+  </div>
+
+  <h2>What was exercised</h2>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>Check</th><th>Result</th><th>Evidence</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Isolated Auth stack</td>
+          <td class="pass">Pass</td>
+          <td><span class="mono">mcp-oauth-verify-auth</span> and <span class="mono">mcp-oauth-verify-db</span> healthy. Auth bound to <span class="mono">127.0.0.1:19999</span>.</td>
+        </tr>
+        <tr>
+          <td><span class="mono">GET /health</span></td>
+          <td class="pass">200</td>
+          <td>GoTrue reports version <span class="mono">v2.179.0</span>.</td>
+        </tr>
+        <tr>
+          <td>OAuth metadata</td>
+          <td class="fail">404</td>
+          <td><span class="mono">/.well-known/oauth-authorization-server</span> and OpenID configuration are not served even with <span class="mono">GOTRUE_OAUTH_SERVER_ENABLED=true</span>.</td>
+        </tr>
+        <tr>
+          <td>Authorization-code route</td>
+          <td class="fail">404</td>
+          <td><span class="mono">/oauth/authorize</span> is not present. <span class="mono">/authorize</span> is the social-login provider route.</td>
+        </tr>
+        <tr>
+          <td>MCP initialize</td>
+          <td class="pass">200</td>
+          <td>Live <span class="mono">POST /mcp</span> with <span class="mono">initialize</span> negotiated protocol <span class="mono">2025-03-26</span> and server <span class="mono">my-cms-mcp 0.1.0</span>.</td>
+        </tr>
+        <tr>
+          <td>Credential issuance / current role</td>
+          <td class="skip">Not rerun</td>
+          <td>Last live 201 issuance was before the latest default-disabled mutation gate. No credential was issued during this pass.</td>
+        </tr>
+        <tr>
+          <td>Unauthenticated MCP tools/list</td>
+          <td class="pass">401</td>
+          <td>Live POST to <span class="mono">/mcp</span> without a credential returned <span class="mono">missing credential</span>, before exposing tools.</td>
+        </tr>
+        <tr>
+          <td>Mutation authorization policy</td>
+          <td class="pass">Disabled by default</td>
+          <td>Current build uses <span class="mono">MCP_MUTATIONS_ENABLED</span>, default false; true or invalid values fail startup. Request Host and X-Forwarded-Host are not authorization inputs. This run did not enable or attempt mutation.</td>
+        </tr>
+        <tr>
+          <td>CMS API <span class="mono">:8989</span></td>
+          <td class="pass">200</td>
+          <td>Started on loopback using isolated Postgres and GoTrue. Health returned <span class="mono">CMS is running successfully!</span>; gateway and MCP migrations completed.</td>
+        </tr>
+        <tr>
+          <td>Admin web <span class="mono">:3002</span></td>
+          <td class="skip">Not checked</td>
+          <td>The browser UI was not launched for this run; no UI result is claimed.</td>
+        </tr>
+        <tr>
+          <td>MCP and gateway tests</td>
+          <td class="pass">MCP 10; gateway 34</td>
+          <td><span class="mono">cargo test --offline --manifest-path apps/api/Cargo.toml -p domain_mcp --lib --tests</span>: 10 passed across library, credentials and protocol targets. Gateway binary suite: 34 passed, 4 ignored (container-backed).</td>
+        </tr>
+        <tr>
+          <td>Web tests</td>
+          <td class="pass">205 passed</td>
+          <td><span class="mono">pnpm --dir apps/web test</span>: 205 passed across 34 test files in this run.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>What this does not prove</h2>
+  <div class="panel">
+    <ul>
+      <li>No content mutation was attempted. The latest build disables mutations by default and rejects enabling them until security review.</li>
+      <li>Supabase Auth <span class="mono">v2.179.0</span> is not an OAuth authorization server; the approved revised design instead uses GoTrue login followed by a CMS-issued MCP credential.</li>
+      <li>Human security review has not occurred. No deployment may enable mutations until that review and an approved deployment policy.</li>
+      <li>Image generation remains disabled pending provider, prompt disclosure, and a spending cap.</li>
+    </ul>
+  </div>
+</div>
