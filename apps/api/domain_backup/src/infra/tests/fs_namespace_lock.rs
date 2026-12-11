@@ -27,14 +27,24 @@ impl Drop for ChildGuard {
 }
 
 fn spawn_probe(mode: &str, root: &Path) -> ChildGuard {
-    let child = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .arg("--exact")
         .arg(format!(
             "{}::lock_child_probe",
             module_path!().split_once("::").unwrap().1
         ))
         .arg("--nocapture")
-        .arg("--test-threads=1")
+        .arg("--test-threads=1");
+    // Nightly CI enables `-Zpanic_abort_tests`, which makes libtest launch
+    // each test in a helper process. Bypass that wrapper so this explicitly
+    // spawned probe remains the process that owns the advisory lock and whose
+    // stdin controls its lifetime.
+    if cfg!(panic = "abort") {
+        command.arg("-Z").arg("unstable-options");
+        command.arg("--force-run-in-process");
+    }
+    let child = command
         .env("MAKARA_LOCK_MODE", mode)
         .env("MAKARA_LOCK_ROOT", root)
         .stdin(Stdio::piped())
