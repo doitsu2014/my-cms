@@ -11,16 +11,14 @@ use domain_interface::{
     RouteRegistration,
 };
 
+use crate::oauth_secrets::{oauth_key_from_env, validate_oauth_issuer};
+
 /// `DomainAuthService` — the auth-domain service registered into the gateway.
-///
-/// Auth is HTTP-middleware (not routes) and infrastructure-only (no DB probe).
-/// `startup_health` uses the default `Ok(())` impl from `DomainService`.
 #[derive(Debug, Clone, Default)]
 pub struct DomainAuthService;
 
 impl DomainAuthService {
-    /// Build a `DomainAuthService`. Auth does not need any construction-time
-    /// dependencies — its env-var surface is validated in `validate_config`.
+    /// Build a `DomainAuthService`.
     pub fn new() -> Self {
         Self
     }
@@ -40,6 +38,8 @@ impl DomainService for DomainAuthService {
             "SUPABASE_URL",
             "SUPABASE_JWT_SECRET",
             "AUTHORIZATION_AUDIENCE",
+            "OAUTH_ISSUER",
+            "OAUTH_SECRET_KEY",
         ]
     }
 
@@ -49,15 +49,30 @@ impl DomainService for DomainAuthService {
                 return Err(DomainConfigError::MissingEnv(var));
             }
         }
+        let issuer = std::env::var("OAUTH_ISSUER").expect("checked");
+        let supabase = std::env::var("SUPABASE_URL").expect("checked");
+        validate_oauth_issuer(&issuer, &supabase)
+            .map_err(|e| DomainConfigError::InvalidConfig(e.into()))?;
+        oauth_key_from_env().map_err(|e| DomainConfigError::InvalidConfig(e.into()))?;
         Ok(())
     }
 
     fn migrations(&self) -> Vec<MigrationDescriptor> {
-        Vec::new()
+        crate::oauth::migrations::migration_descriptors()
     }
 
-    fn register_routes(&self, _ctx: &DomainContext) -> Vec<RouteRegistration> {
-        Vec::new()
+    fn register_routes(&self, ctx: &DomainContext) -> Vec<RouteRegistration> {
+        crate::oauth::registrations(ctx)
+    }
+
+    async fn run_migrations(
+        &self,
+        conn: &sea_orm::DatabaseConnection,
+        _descriptors: &[MigrationDescriptor],
+    ) -> Result<(), DomainConfigError> {
+        crate::oauth::migrations::run(conn)
+            .await
+            .map_err(|e| DomainConfigError::MigrationExecution(format!("domain_auth: {e}")))
     }
 }
 
@@ -66,9 +81,26 @@ mod tests {
     use super::*;
     use crate::test_lock::{with_env_var, ENV_LOCK};
 
-    /// Static assertion that `DomainAuthService` is object-safe through
-    /// the `DomainService` trait. If this compiles, `dyn DomainService`
-    /// is sound for the auth impl.
+    const OAUTH_KEY: &str = "oauth-secret-key-32-bytes-minimum!";
+    const LEGACY: &str = "mcp-credential-hmac-key-32b-min!!";
+    const JWT: &str = "gotrue-jwt-secret-not-oauth-key!!";
+    const ISSUER: &str = "http://127.0.0.1:8989";
+    const SUPA: &str = "http://127.0.0.1:54321";
+
+    fn with_base_env<F: FnOnce() -> R, R>(f: F) -> R {
+        with_env_var("SUPABASE_URL", Some(SUPA), || {
+            with_env_var("SUPABASE_JWT_SECRET", Some(JWT), || {
+                with_env_var("AUTHORIZATION_AUDIENCE", Some("authenticated"), || {
+                    with_env_var("OAUTH_ISSUER", Some(ISSUER), || {
+                        with_env_var("OAUTH_SECRET_KEY", Some(OAUTH_KEY), || {
+                            with_env_var("MCP_CREDENTIAL_HMAC_KEY", Some(LEGACY), f)
+                        })
+                    })
+                })
+            })
+        })
+    }
+
     #[test]
     fn domain_auth_service_is_object_safe() {
         let _: Box<dyn DomainService> = Box::new(DomainAuthService::new());
@@ -79,7 +111,6 @@ mod tests {
         let service = DomainAuthService::new();
         let health = service.health();
         assert_eq!(health.name, "domain-auth");
-        // Version comes from CARGO_PKG_VERSION and is non-empty.
         assert!(!health.version.is_empty());
     }
 
@@ -87,28 +118,32 @@ mod tests {
     fn domain_auth_service_required_env_lists_auth_vars_only() {
         let service = DomainAuthService::new();
         let env = service.required_env();
-        assert_eq!(env.len(), 3);
+        assert_eq!(env.len(), 5);
         assert!(env.contains(&"SUPABASE_URL"));
         assert!(env.contains(&"SUPABASE_JWT_SECRET"));
         assert!(env.contains(&"AUTHORIZATION_AUDIENCE"));
+        assert!(env.contains(&"OAUTH_ISSUER"));
+        assert!(env.contains(&"OAUTH_SECRET_KEY"));
     }
 
     #[test]
-    fn domain_auth_service_migrations_is_empty() {
+    fn domain_auth_service_migrations_lists_oauth() {
         let service = DomainAuthService::new();
-        assert!(service.migrations().is_empty());
+        assert_eq!(service.migrations().len(), 1);
     }
 
     #[test]
     fn validate_config_returns_missing_env_for_supabase_url_when_unset() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let service = DomainAuthService::new();
-        // The other two vars are present so we observe only the SUPABASE_URL
-        // failure, not an early-exit on the first missing var.
         let result = with_env_var("SUPABASE_URL", None, || {
-            with_env_var("SUPABASE_JWT_SECRET", Some("secret"), || {
+            with_env_var("SUPABASE_JWT_SECRET", Some(JWT), || {
                 with_env_var("AUTHORIZATION_AUDIENCE", Some("authenticated"), || {
-                    service.validate_config()
+                    with_env_var("OAUTH_ISSUER", Some(ISSUER), || {
+                        with_env_var("OAUTH_SECRET_KEY", Some(OAUTH_KEY), || {
+                            service.validate_config()
+                        })
+                    })
                 })
             })
         });
@@ -123,9 +158,13 @@ mod tests {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let service = DomainAuthService::new();
         let result = with_env_var("SUPABASE_JWT_SECRET", None, || {
-            with_env_var("SUPABASE_URL", Some("http://localhost"), || {
+            with_env_var("SUPABASE_URL", Some(SUPA), || {
                 with_env_var("AUTHORIZATION_AUDIENCE", Some("authenticated"), || {
-                    service.validate_config()
+                    with_env_var("OAUTH_ISSUER", Some(ISSUER), || {
+                        with_env_var("OAUTH_SECRET_KEY", Some(OAUTH_KEY), || {
+                            service.validate_config()
+                        })
+                    })
                 })
             })
         });
@@ -140,9 +179,13 @@ mod tests {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let service = DomainAuthService::new();
         let result = with_env_var("AUTHORIZATION_AUDIENCE", None, || {
-            with_env_var("SUPABASE_URL", Some("http://localhost"), || {
-                with_env_var("SUPABASE_JWT_SECRET", Some("secret"), || {
-                    service.validate_config()
+            with_env_var("SUPABASE_URL", Some(SUPA), || {
+                with_env_var("SUPABASE_JWT_SECRET", Some(JWT), || {
+                    with_env_var("OAUTH_ISSUER", Some(ISSUER), || {
+                        with_env_var("OAUTH_SECRET_KEY", Some(OAUTH_KEY), || {
+                            service.validate_config()
+                        })
+                    })
                 })
             })
         });
@@ -156,16 +199,48 @@ mod tests {
     }
 
     #[test]
+    fn validate_config_fails_when_oauth_key_missing_or_short_or_reused() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let service = DomainAuthService::new();
+        let missing = with_base_env(|| {
+            with_env_var("OAUTH_SECRET_KEY", None, || service.validate_config())
+        });
+        match missing {
+            Err(DomainConfigError::MissingEnv(v)) => assert_eq!(v, "OAUTH_SECRET_KEY"),
+            other => panic!("expected missing OAUTH_SECRET_KEY, got {:?}", other),
+        }
+        let short = with_base_env(|| {
+            with_env_var("OAUTH_SECRET_KEY", Some("short"), || service.validate_config())
+        });
+        assert!(matches!(short, Err(DomainConfigError::InvalidConfig(_))));
+        let reused_legacy = with_base_env(|| {
+            with_env_var("OAUTH_SECRET_KEY", Some(LEGACY), || service.validate_config())
+        });
+        assert!(matches!(
+            reused_legacy,
+            Err(DomainConfigError::InvalidConfig(_))
+        ));
+        let reused_jwt = with_base_env(|| {
+            with_env_var("OAUTH_SECRET_KEY", Some(JWT), || service.validate_config())
+        });
+        assert!(matches!(reused_jwt, Err(DomainConfigError::InvalidConfig(_))));
+    }
+
+    #[test]
+    fn validate_config_fails_when_issuer_equals_gotrue_url() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let service = DomainAuthService::new();
+        let result = with_base_env(|| {
+            with_env_var("OAUTH_ISSUER", Some(SUPA), || service.validate_config())
+        });
+        assert!(matches!(result, Err(DomainConfigError::InvalidConfig(_))));
+    }
+
+    #[test]
     fn validate_config_succeeds_when_all_required_env_vars_are_set() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let service = DomainAuthService::new();
-        let result = with_env_var("SUPABASE_URL", Some("http://localhost"), || {
-            with_env_var("SUPABASE_JWT_SECRET", Some("secret"), || {
-                with_env_var("AUTHORIZATION_AUDIENCE", Some("authenticated"), || {
-                    service.validate_config()
-                })
-            })
-        });
+        let result = with_base_env(|| service.validate_config());
         assert!(result.is_ok(), "expected Ok(()), got {:?}", result);
     }
 }

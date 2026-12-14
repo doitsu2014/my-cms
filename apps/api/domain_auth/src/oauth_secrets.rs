@@ -6,7 +6,7 @@ use rand::{rngs::OsRng, RngCore};
 use sha2::Sha256;
 
 /// Distinguishes OAuth secret classes under the shared keyed hash.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum OAuthSecretPurpose {
     AuthorizationCode,
     AccessToken,
@@ -51,6 +51,31 @@ impl OAuthSecretKey {
         mac.update(&[0]);
         mac.update(secret.as_bytes());
         mac.finalize().into_bytes().into()
+    }
+}
+
+/// Build the AS HMAC key from env. Fails if missing, short, or reused.
+pub fn oauth_key_from_env() -> Result<OAuthSecretKey, &'static str> {
+    let key = std::env::var("OAUTH_SECRET_KEY").map_err(|_| "missing OAUTH_SECRET_KEY")?;
+    let legacy = std::env::var("MCP_CREDENTIAL_HMAC_KEY").unwrap_or_default();
+    let gotrue = std::env::var("SUPABASE_JWT_SECRET").unwrap_or_default();
+    OAuthSecretKey::new(key.as_bytes(), legacy.as_bytes(), gotrue.as_bytes())
+}
+
+/// Issuer must be HTTPS or loopback HTTP, and must not equal GoTrue `SUPABASE_URL`.
+pub fn validate_oauth_issuer(issuer: &str, supabase_url: &str) -> Result<(), &'static str> {
+    let issuer = issuer.trim_end_matches('/');
+    let supabase = supabase_url.trim_end_matches('/');
+    if issuer.eq_ignore_ascii_case(supabase) {
+        return Err("OAUTH_ISSUER must not equal SUPABASE_URL");
+    }
+    let url = reqwest::Url::parse(issuer).map_err(|_| "OAUTH_ISSUER is not a valid URL")?;
+    let host = url.host_str().unwrap_or("");
+    let loopback = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]";
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if loopback => Ok(()),
+        _ => Err("OAUTH_ISSUER must be HTTPS or loopback HTTP"),
     }
 }
 

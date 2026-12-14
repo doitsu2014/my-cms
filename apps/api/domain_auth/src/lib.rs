@@ -16,12 +16,14 @@ pub mod current_roles;
 pub mod domain;
 pub mod factory;
 pub mod observability;
+pub mod oauth;
 pub mod oauth_secrets;
 pub mod service;
 
 #[cfg(test)]
 mod test_lock;
 
+pub use oauth_secrets::{oauth_key_from_env, generate_secret, OAuthSecretKey, OAuthSecretPurpose};
 pub use service::DomainAuthService;
 
 use axum::{extract::Request, http::StatusCode, response::IntoResponse};
@@ -206,7 +208,7 @@ fn extract_app_roles(claims: &SupabaseClaims) -> Vec<String> {
         .unwrap_or_default()
 }
 
-async fn validate_supabase_token(
+pub async fn validate_supabase_token(
     token: &str,
     config: &SupabaseAuthConfig,
 ) -> Result<SupabaseClaims, String> {
