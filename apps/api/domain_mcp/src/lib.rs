@@ -5,6 +5,7 @@
 
 #![deny(unsafe_code)]
 #![warn(missing_debug_implementations)]
+#![deny(clippy::too_many_lines)]
 
 pub mod auth;
 pub mod config;
