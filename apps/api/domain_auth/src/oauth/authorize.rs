@@ -13,7 +13,8 @@ use crate::current_roles::{has_writer_or_admin, CurrentRoleLookup};
 use crate::oauth_secrets::{generate_secret, OAuthSecretPurpose};
 use crate::validate_supabase_token;
 
-use super::{rate_limit, store, OAuthConfig, SCOPE_MCP_READ};
+use super::rate_limit::{ClientAddr, RateLimiter};
+use super::{store, OAuthConfig, SCOPE_MCP_READ};
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct AuthorizeQuery {
@@ -155,10 +156,12 @@ fn html_escape(s: &str) -> String {
 pub async fn authorize_get(
     State(ctx): State<DomainContext>,
     Extension(cfg): Extension<Arc<OAuthConfig>>,
+    Extension(limiter): Extension<Arc<RateLimiter>>,
+    ClientAddr(peer): ClientAddr,
     headers: HeaderMap,
     Query(q): Query<AuthorizeQuery>,
 ) -> axum::response::Response {
-    if !rate_limit::allow(&headers, "authorize") {
+    if !limiter.allow(&cfg, &headers, peer, "authorize") {
         return (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response();
     }
     let original = serde_urlencoded::to_string(&q).unwrap_or_default();
@@ -203,10 +206,12 @@ pub async fn authorize_get(
 pub async fn authorize_post(
     State(ctx): State<DomainContext>,
     Extension(cfg): Extension<Arc<OAuthConfig>>,
+    Extension(limiter): Extension<Arc<RateLimiter>>,
+    ClientAddr(peer): ClientAddr,
     headers: HeaderMap,
     Form(form): Form<ConsentForm>,
 ) -> axum::response::Response {
-    if !rate_limit::allow(&headers, "authorize") {
+    if !limiter.allow(&cfg, &headers, peer, "authorize") {
         return (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response();
     }
     let cookie_csrf = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).and_then(|c| {

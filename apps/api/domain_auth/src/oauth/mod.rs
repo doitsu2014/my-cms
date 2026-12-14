@@ -52,7 +52,12 @@ fn routes() -> Router<DomainContext> {
 /// built (the gateway's `validate_config` refuses to start before this happens).
 fn with_config(router: Router<DomainContext>) -> Router<DomainContext> {
     match OAuthConfig::from_env() {
-        Ok(cfg) => router.layer(Extension(Arc::new(cfg))),
+        Ok(cfg) => {
+            let limiter = Arc::new(rate_limit::RateLimiter::new(cfg.rate_limit_per_minute));
+            router
+                .layer(Extension(limiter))
+                .layer(Extension(Arc::new(cfg)))
+        }
         Err(e) => {
             tracing::error!(error = %e, "oauth configuration invalid; OAuth routes answer 503");
             router.layer(middleware::from_fn(

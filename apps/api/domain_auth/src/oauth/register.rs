@@ -1,10 +1,13 @@
-use axum::{extract::State, http::HeaderMap, http::StatusCode, Json};
+use std::sync::Arc;
+
+use axum::{extract::State, http::HeaderMap, http::StatusCode, Extension, Json};
 use domain_interface::DomainContext;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{rate_limit, store, OAuthError};
+use super::rate_limit::{ClientAddr, RateLimiter};
+use super::{store, OAuthConfig, OAuthError};
 
 #[derive(Debug, Deserialize)]
 pub struct RegisterBody {
@@ -15,10 +18,13 @@ pub struct RegisterBody {
 
 pub async fn register_client(
     State(ctx): State<DomainContext>,
+    Extension(cfg): Extension<Arc<OAuthConfig>>,
+    Extension(limiter): Extension<Arc<RateLimiter>>,
+    ClientAddr(peer): ClientAddr,
     headers: HeaderMap,
     Json(body): Json<RegisterBody>,
 ) -> Result<(StatusCode, Json<Value>), OAuthError> {
-    if !rate_limit::allow(&headers, "register") {
+    if !limiter.allow(&cfg, &headers, peer, "register") {
         return Err(OAuthError::TooManyRequests);
     }
     let uris = body.redirect_uris.unwrap_or_default();

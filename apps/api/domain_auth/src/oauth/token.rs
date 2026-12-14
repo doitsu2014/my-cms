@@ -9,7 +9,8 @@ use sha2::{Digest, Sha256};
 
 use crate::oauth_secrets::generate_secret;
 
-use super::{rate_limit, store, OAuthConfig, OAuthError, ACCESS_TTL_SECS, SCOPE_MCP_READ};
+use super::rate_limit::{ClientAddr, RateLimiter};
+use super::{store, OAuthConfig, OAuthError, ACCESS_TTL_SECS, SCOPE_MCP_READ};
 
 #[derive(Debug, Deserialize)]
 pub struct TokenForm {
@@ -30,10 +31,12 @@ fn s256(verifier: &str) -> String {
 pub async fn token(
     State(ctx): State<DomainContext>,
     Extension(cfg): Extension<Arc<OAuthConfig>>,
+    Extension(limiter): Extension<Arc<RateLimiter>>,
+    ClientAddr(peer): ClientAddr,
     headers: HeaderMap,
     Form(form): Form<TokenForm>,
 ) -> Result<Json<Value>, OAuthError> {
-    if !rate_limit::allow(&headers, "token") {
+    if !limiter.allow(&cfg, &headers, peer, "token") {
         return Err(OAuthError::TooManyRequests);
     }
     match form.grant_type.as_deref() {
