@@ -1,4 +1,5 @@
-//! Server-side role lookup for a previously verified identity. Not wired to a route.
+//! Server-side role lookup for a previously verified identity, plus the CMS
+//! writer / administrator role names shared by the OAuth server and MCP.
 
 use std::time::Duration;
 
@@ -6,8 +7,15 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
-const WRITER: &str = "my-headless-cms-writer";
-const ADMIN: &str = "my-headless-cms-administrator";
+/// CMS writer app role.
+pub const WRITER_ROLE: &str = "my-headless-cms-writer";
+/// CMS administrator app role.
+pub const ADMIN_ROLE: &str = "my-headless-cms-administrator";
+
+/// True when `roles` holds the writer or the administrator role.
+pub fn has_writer_or_admin(roles: &[String]) -> bool {
+    roles.iter().any(|r| r == WRITER_ROLE || r == ADMIN_ROLE)
+}
 
 /// A privileged identity lookup. Its subject must come from a verified token,
 /// not from an MCP request or session. No token validation is performed here.
@@ -18,7 +26,27 @@ pub struct CurrentRoleLookup {
     client: reqwest::Client,
 }
 
+impl std::fmt::Debug for CurrentRoleLookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CurrentRoleLookup")
+            .field("endpoint", &self.endpoint.as_str())
+            .field("service_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
 impl CurrentRoleLookup {
+    /// Build the lookup from `SUPABASE_INTERNAL_URL` (or `SUPABASE_URL`) and
+    /// `SUPABASE_SERVICE_ROLE_KEY`, read per call on purpose so a role change or
+    /// key rotation is picked up without a restart. `None` when either is unset.
+    pub fn from_env() -> Option<Self> {
+        let url = std::env::var("SUPABASE_INTERNAL_URL")
+            .or_else(|_| std::env::var("SUPABASE_URL"))
+            .ok()?;
+        let key = std::env::var("SUPABASE_SERVICE_ROLE_KEY").ok()?;
+        Self::new(&url, key)
+    }
+
     /// Construct a lookup using the trusted Supabase base URL and service key.
     pub fn new(base_url: &str, service_key: String) -> Option<Self> {
         let endpoint = reqwest::Url::parse(&format!(
@@ -87,7 +115,7 @@ fn current_roles(user: &Value, id: Uuid) -> Option<Vec<String>> {
     let roles: Vec<String> = roles
         .iter()
         .filter_map(Value::as_str)
-        .filter(|role| *role == WRITER || *role == ADMIN)
+        .filter(|role| *role == WRITER_ROLE || *role == ADMIN_ROLE)
         .map(str::to_owned)
         .collect();
     if roles.is_empty() {
@@ -100,7 +128,26 @@ fn current_roles(user: &Value, id: Uuid) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::{ADMIN_ROLE as ADMIN, WRITER_ROLE as WRITER};
     use serde_json::json;
+
+    #[test]
+    fn role_lookup_debug_redacts_key() {
+        let lookup =
+            CurrentRoleLookup::new("http://127.0.0.1:1", "service-key-secret-value".into())
+                .unwrap();
+        let shown = format!("{lookup:?}");
+        assert!(!shown.contains("service-key-secret-value"));
+        assert!(shown.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn writer_or_admin_matches_only_cms_roles() {
+        assert!(has_writer_or_admin(&[WRITER.to_string()]));
+        assert!(has_writer_or_admin(&[ADMIN.to_string()]));
+        assert!(!has_writer_or_admin(&["my-headless-cms-editor".to_string()]));
+        assert!(!has_writer_or_admin(&[]));
+    }
 
     #[test]
     fn denies_removed_forged_disabled_and_malformed_roles() {

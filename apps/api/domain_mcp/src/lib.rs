@@ -19,5 +19,4 @@ pub use service::DomainMcpService;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 pub const CREDENTIAL_TTL_HOURS: i64 = 8;
-pub const WRITER: &str = "my-headless-cms-writer";
-pub const ADMIN: &str = "my-headless-cms-administrator";
+pub use domain_auth::current_roles::{ADMIN_ROLE as ADMIN, WRITER_ROLE as WRITER};

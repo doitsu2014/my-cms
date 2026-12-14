@@ -5,13 +5,13 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
-use domain_auth::current_roles::CurrentRoleLookup;
+use domain_auth::current_roles::{has_writer_or_admin, CurrentRoleLookup};
 use domain_interface::{AuthenticatedActor, DomainContext, Mount, RouteRegistration};
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
-    auth::{has_writer_or_admin, lookup_from_env, mcp_audience},
+    auth::mcp_audience,
     credentials::{hmac_key_from_env, issue, list_for_user, revoke},
     protocol::mcp_post,
 };
@@ -130,7 +130,7 @@ async fn revoke_credential(
 }
 
 async fn issue_allowed(actor: &AuthenticatedActor) -> bool {
-    if let Some(lookup) = lookup_from_env() {
+    if let Some(lookup) = CurrentRoleLookup::from_env() {
         return lookup
             .roles(&actor.user_id)
             .await

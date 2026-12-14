@@ -17,6 +17,17 @@ pub struct IssuedCredential {
     pub expires_at: chrono::DateTime<Utc>,
 }
 
+impl std::fmt::Debug for IssuedCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IssuedCredential")
+            .field("id", &self.id)
+            .field("plaintext", &"[REDACTED]")
+            .field("audience", &self.audience)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CredentialRecord {
     pub id: Uuid,
@@ -218,5 +229,19 @@ mod tests {
     #[test]
     fn malformed_token_rejected() {
         assert_eq!(parse_plaintext("not-a-token"), Err(VerifyError::Malformed));
+    }
+
+    #[test]
+    fn issued_credential_debug_redacts_plaintext() {
+        let issued = IssuedCredential {
+            id: Uuid::nil(),
+            plaintext: "mcp_00000000-0000-0000-0000-000000000000.secret-part".into(),
+            audience: "https://cms.example/mcp".into(),
+            expires_at: Utc::now(),
+        };
+        let shown = format!("{issued:?}");
+        assert!(!shown.contains("secret-part"));
+        assert!(!shown.contains("mcp_"));
+        assert!(shown.contains("[REDACTED]"));
     }
 }

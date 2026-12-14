@@ -8,11 +8,12 @@ use axum::{
     response::IntoResponse,
     Json,
 };
+use domain_auth::current_roles::CurrentRoleLookup;
 use domain_interface::DomainContext;
 use serde_json::{json, Value};
 
 use crate::{
-    auth::{actor_from_lookup, lookup_from_env, mutations_allowed},
+    auth::{actor_from_lookup, mutations_allowed},
     credentials::{hmac_key_from_env, VerifyError},
     oauth_bearer,
     tools,
@@ -90,7 +91,7 @@ pub async fn mcp_post(
         return (StatusCode::ACCEPTED, Json(json!({}))).into_response();
     }
 
-    let Some(lookup) = lookup_from_env() else {
+    let Some(lookup) = CurrentRoleLookup::from_env() else {
         return json_error(StatusCode::UNAUTHORIZED, id, "role lookup unavailable").into_response();
     };
     let Some(roles) = lookup.roles(&subject).await else {

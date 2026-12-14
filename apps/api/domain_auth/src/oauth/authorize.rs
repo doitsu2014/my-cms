@@ -7,14 +7,11 @@ use axum::{
 use domain_interface::DomainContext;
 use serde::{Deserialize, Serialize};
 
-use crate::current_roles::CurrentRoleLookup;
+use crate::current_roles::{has_writer_or_admin, CurrentRoleLookup};
 use crate::oauth_secrets::{generate_secret, oauth_key_from_env, OAuthSecretPurpose};
 use crate::{validate_supabase_token, SupabaseAuthConfig};
 
 use super::{mcp_resource_url, rate_limit, store, SCOPE_MCP_READ};
-
-const WRITER: &str = "my-headless-cms-writer";
-const ADMIN: &str = "my-headless-cms-administrator";
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct AuthorizeQuery {
@@ -104,18 +101,6 @@ async fn session_sub(headers: &HeaderMap) -> Option<String> {
         .map(|c| c.sub)
 }
 
-fn lookup() -> Option<CurrentRoleLookup> {
-    let url = std::env::var("SUPABASE_INTERNAL_URL")
-        .or_else(|_| std::env::var("SUPABASE_URL"))
-        .ok()?;
-    let key = std::env::var("SUPABASE_SERVICE_ROLE_KEY").ok()?;
-    CurrentRoleLookup::new(&url, key)
-}
-
-fn has_role(roles: &[String]) -> bool {
-    roles.iter().any(|r| r == WRITER || r == ADMIN)
-}
-
 fn validate_request(q: &AuthorizeQuery) -> Result<(), &'static str> {
     if q.response_type.as_deref() != Some("code") {
         return Err("unsupported_response_type");
@@ -199,13 +184,13 @@ pub async fn authorize_get(
     let Some(sub) = session_sub(&headers).await else {
         return login_redirect(&headers, &original);
     };
-    let Some(lookup) = lookup() else {
+    let Some(lookup) = CurrentRoleLookup::from_env() else {
         return (StatusCode::FORBIDDEN, "access_denied").into_response();
     };
     let Some(roles) = lookup.roles(&sub).await else {
         return (StatusCode::FORBIDDEN, "access_denied").into_response();
     };
-    if !has_role(&roles) {
+    if !has_writer_or_admin(&roles) {
         return (StatusCode::FORBIDDEN, "access_denied").into_response();
     }
     let Ok(csrf) = generate_secret() else {
@@ -269,13 +254,13 @@ pub async fn authorize_post(
     let Some(sub) = session_sub(&headers).await else {
         return login_redirect(&headers, "");
     };
-    let Some(lookup) = lookup() else {
+    let Some(lookup) = CurrentRoleLookup::from_env() else {
         return (StatusCode::FORBIDDEN, "access_denied").into_response();
     };
     let Some(roles) = lookup.roles(&sub).await else {
         return (StatusCode::FORBIDDEN, "access_denied").into_response();
     };
-    if !has_role(&roles) {
+    if !has_writer_or_admin(&roles) {
         return oauth_error(Some(&form.redirect_uri), "access_denied", form.state.as_deref());
     }
     if form.decision != "allow" {

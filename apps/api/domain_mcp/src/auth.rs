@@ -1,11 +1,4 @@
-use domain_auth::current_roles::CurrentRoleLookup;
 use domain_interface::AuthenticatedActor;
-
-use crate::{ADMIN, WRITER};
-
-pub fn has_writer_or_admin(roles: &[String]) -> bool {
-    roles.iter().any(|r| r == WRITER || r == ADMIN)
-}
 
 pub fn actor_from_lookup(user_id: String, roles: Vec<String>) -> AuthenticatedActor {
     AuthenticatedActor {
@@ -14,14 +7,6 @@ pub fn actor_from_lookup(user_id: String, roles: Vec<String>) -> AuthenticatedAc
         primary_role: "authenticated".to_string(),
         app_roles: roles,
     }
-}
-
-pub fn lookup_from_env() -> Option<CurrentRoleLookup> {
-    let url = std::env::var("SUPABASE_INTERNAL_URL")
-        .or_else(|_| std::env::var("SUPABASE_URL"))
-        .ok()?;
-    let key = std::env::var("SUPABASE_SERVICE_ROLE_KEY").ok()?;
-    CurrentRoleLookup::new(&url, key)
 }
 
 pub fn mcp_audience() -> String {
