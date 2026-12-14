@@ -97,6 +97,15 @@ async fn json_body(res: axum::response::Response) -> Value {
     serde_json::from_slice(&bytes).unwrap_or(json!({}))
 }
 
+fn grant() -> store::TokenGrant<'static> {
+    store::TokenGrant {
+        client_id: "test-client",
+        sub: USER,
+        resource: RESOURCE,
+        scope: "mcp:read",
+    }
+}
+
 fn init_body() -> String {
     json!({
         "jsonrpc": "2.0",
@@ -211,7 +220,7 @@ async fn oauth_and_legacy_bearers_work_and_revoke_blocks() {
     let conn = db().await;
     let key = oauth_key_from_env().unwrap();
     let access = generate_secret().unwrap();
-    store::insert_access(&conn, &key, &access, USER, RESOURCE, "mcp:read")
+    store::insert_access(&conn, &key, &access, &grant())
         .await
         .unwrap();
     let hmac = hmac_key_from_env().unwrap();
@@ -302,7 +311,7 @@ async fn http_revoke_then_mcp_is_unauthorized() {
     let conn = db().await;
     let key = oauth_key_from_env().unwrap();
     let access = generate_secret().unwrap();
-    store::insert_access(&conn, &key, &access, USER, RESOURCE, "mcp:read")
+    store::insert_access(&conn, &key, &access, &grant())
         .await
         .unwrap();
     let app = app_with_oauth(conn).await;

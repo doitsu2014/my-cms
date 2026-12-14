@@ -337,3 +337,93 @@ async fn token_and_authorize_bursts_return_429() {
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
     std::env::remove_var("OAUTH_RATE_LIMIT_PER_MINUTE");
 }
+
+/// Exactly one of two responses is 200; the other is 400 `invalid_grant`.
+async fn assert_one_success(a: axum::response::Response, b: axum::response::Response) {
+    let mut statuses = [a.status(), b.status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::BAD_REQUEST]);
+    let loser = if a.status() == StatusCode::OK { b } else { a };
+    assert_eq!(json_body(loser).await["error"], "invalid_grant");
+}
+
+#[tokio::test]
+async fn concurrent_code_exchange_succeeds_once() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let app = router(db().await).await;
+    let client_id = register_client(&app, "http://127.0.0.1/cb").await;
+    let verifier = "pkce-verifier-plain-43-chars-minimum-ok";
+    let code = authorize_and_consent(&app, &client_id, &s256(verifier), &jwt_for(USER)).await;
+    let body = code_grant_body(&code, &client_id, verifier);
+    let (a, b) = tokio::join!(exchange_code(&app, &body), exchange_code(&app, &body));
+    assert_one_success(a, b).await;
+}
+
+#[tokio::test]
+async fn concurrent_refresh_succeeds_once() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let app = router(db().await).await;
+    let (client_id, _access, refresh_token) = obtain_pair(&app).await;
+    let (a, b) = tokio::join!(
+        refresh(&app, &client_id, &refresh_token),
+        refresh(&app, &client_id, &refresh_token)
+    );
+    assert_one_success(a, b).await;
+}
+
+#[tokio::test]
+async fn refresh_requires_same_client_id() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let app = router(db().await).await;
+    let (_client_id, _access, refresh_token) = obtain_pair(&app).await;
+    let other = register_client(&app, "http://127.0.0.1/cb").await;
+    let res = refresh(&app, &other, &refresh_token).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_body(res).await["error"], "invalid_grant");
+    let res = post_form(
+        &app,
+        "/oauth/token",
+        format!("grant_type=refresh_token&refresh_token={refresh_token}"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "missing client_id is refused");
+}
+
+#[tokio::test]
+async fn refresh_denied_after_role_removed() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let app = router(db().await).await;
+    let (client_id, _access, refresh_token) = obtain_pair(&app).await;
+    let _no_roles = mock_roles(false).await;
+    let res = refresh(&app, &client_id, &refresh_token).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_body(res).await["error"], "invalid_grant");
+}
+
+#[tokio::test]
+async fn revoking_refresh_revokes_linked_access() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let conn = db().await;
+    let app = router(conn.clone()).await;
+    let (_client_id, access, refresh_token) = obtain_pair(&app).await;
+    let key = oauth_key_from_env().unwrap();
+    let live = domain_auth::oauth::store::verify_access_token(&conn, &key, &access, RESOURCE)
+        .await
+        .unwrap();
+    assert!(live.is_some(), "access token works before the revoke");
+    assert_eq!(revoke(&app, &refresh_token).await.status(), StatusCode::OK);
+    let after = domain_auth::oauth::store::verify_access_token(&conn, &key, &access, RESOURCE)
+        .await
+        .unwrap();
+    assert!(after.is_none(), "revoking the refresh token revokes its access token");
+}

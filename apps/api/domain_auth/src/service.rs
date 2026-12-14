@@ -63,6 +63,13 @@ impl DomainService for DomainAuthService {
         crate::oauth::registrations(ctx)
     }
 
+    /// Starts the hourly purge of expired OAuth codes and tokens (R10a). Never fails
+    /// startup: a purge error is logged and retried on the next tick.
+    async fn startup_health(&self, ctx: &DomainContext) -> Result<(), DomainConfigError> {
+        spawn_purge(ctx.conn.clone());
+        Ok(())
+    }
+
     async fn run_migrations(
         &self,
         conn: &sea_orm::DatabaseConnection,
@@ -72,6 +79,23 @@ impl DomainService for DomainAuthService {
             .await
             .map_err(|e| DomainConfigError::MigrationExecution(format!("domain_auth: {e}")))
     }
+}
+
+const PURGE_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
+const PURGE_GRACE_HOURS: i64 = 24;
+
+fn spawn_purge(conn: std::sync::Arc<sea_orm::DatabaseConnection>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(PURGE_EVERY);
+        loop {
+            tick.tick().await;
+            let grace = chrono::Duration::hours(PURGE_GRACE_HOURS);
+            match crate::oauth::store::purge_expired(conn.as_ref(), grace).await {
+                Ok(removed) => tracing::info!(removed, "oauth purge of expired rows"),
+                Err(e) => tracing::warn!(error = %e, "oauth purge failed"),
+            }
+        }
+    });
 }
 
 #[cfg(test)]

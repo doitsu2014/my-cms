@@ -12,6 +12,15 @@ async fn conn() -> DatabaseConnection {
     db
 }
 
+fn grant(sub: &str) -> store::TokenGrant<'_> {
+    store::TokenGrant {
+        client_id: "client-1",
+        sub,
+        resource: "http://127.0.0.1:8989/mcp",
+        scope: "mcp:read",
+    }
+}
+
 fn key() -> OAuthSecretKey {
     OAuthSecretKey::new(
         b"oauth-secret-key-32-bytes-minimum!",
@@ -26,7 +35,7 @@ async fn hashed_tokens_lookup_by_access_purpose_only() {
     let db = conn().await;
     let key = key();
     let token = generate_secret().unwrap();
-    store::insert_access(&db, &key, &token, "user-1", "http://127.0.0.1:8989/mcp", "mcp:read")
+    store::insert_access(&db, &key, &token, &grant("user-1"))
         .await
         .unwrap();
     let found = store::lookup_access(&db, &key, &token, "http://127.0.0.1:8989/mcp")
@@ -52,4 +61,68 @@ async fn hashed_tokens_lookup_by_access_purpose_only() {
         ))
         .await;
     assert!(plaintext_hit.is_err() || plaintext_hit.unwrap().is_none());
+}
+
+async fn count(db: &DatabaseConnection, table: &str) -> i64 {
+    let row = db
+        .query_one(Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!("SELECT COUNT(*) AS n FROM {table}"),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    row.try_get("", "n").unwrap()
+}
+
+#[tokio::test]
+async fn purge_expired_deletes_only_old_rows() {
+    let db = conn().await;
+    let key = key();
+    for (sub, age) in [("old", "2 days"), ("recent", "1 hour"), ("fresh", "")] {
+        let access = generate_secret().unwrap();
+        let hash = store::insert_access(&db, &key, &access, &grant(sub)).await.unwrap();
+        store::insert_refresh(&db, &key, &generate_secret().unwrap(), hash, &grant(sub))
+            .await
+            .unwrap();
+        store::insert_code(
+            &db,
+            &key,
+            &store::NewCode {
+                code: &generate_secret().unwrap(),
+                client_id: "client-1",
+                redirect_uri: "http://127.0.0.1/cb",
+                resource: "http://127.0.0.1:8989/mcp",
+                scope: "mcp:read",
+                sub,
+                code_challenge: "challenge",
+            },
+        )
+        .await
+        .unwrap();
+        if !age.is_empty() {
+            for table in ["oauth_access_tokens", "oauth_refresh_tokens", "oauth_authorization_codes"] {
+                db.execute(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    format!("UPDATE {table} SET expires_at = NOW() - $1::interval WHERE sub = $2"),
+                    [age.into(), sub.into()],
+                ))
+                .await
+                .unwrap();
+            }
+        }
+    }
+    let removed = store::purge_expired(&db, chrono::Duration::hours(24)).await.unwrap();
+    assert_eq!(removed, 3, "one old row per table is purged");
+    for table in ["oauth_access_tokens", "oauth_refresh_tokens", "oauth_authorization_codes"] {
+        assert_eq!(count(&db, table).await, 2, "{table} keeps fresh and recently expired rows");
+        let old = db
+            .query_one(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!("SELECT 1 AS x FROM {table} WHERE sub = 'old'"),
+            ))
+            .await
+            .unwrap();
+        assert!(old.is_none(), "{table} old row deleted");
+    }
 }

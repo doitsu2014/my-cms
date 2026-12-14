@@ -317,3 +317,18 @@ pub async fn refresh(
 pub async fn revoke(app: &axum::Router, token: &str) -> axum::response::Response {
     post_form(app, "/oauth/revoke", format!("token={token}")).await
 }
+
+/// Full flow to a token pair for a fresh client; returns `(client_id, access, refresh)`.
+pub async fn obtain_pair(app: &axum::Router) -> (String, String, String) {
+    let client_id = register_client(app, "http://127.0.0.1/cb").await;
+    let verifier = "pkce-verifier-plain-43-chars-minimum-ok";
+    let code = authorize_and_consent(app, &client_id, &s256(verifier), &jwt_for(USER)).await;
+    let res = exchange_code(app, &code_grant_body(&code, &client_id, verifier)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = json_body(res).await;
+    (
+        client_id,
+        body["access_token"].as_str().unwrap().to_string(),
+        body["refresh_token"].as_str().unwrap().to_string(),
+    )
+}

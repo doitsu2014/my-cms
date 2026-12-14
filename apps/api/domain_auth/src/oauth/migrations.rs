@@ -65,6 +65,45 @@ impl MigrationTrait for OauthTablesMigration {
     }
 }
 
+/// Client binding for tokens (R10c) and `expires_at` indexes for the purge (R10a).
+/// Additive and idempotent; rows written before it have no `client_id` and cannot be
+/// refreshed.
+#[derive(Debug, DeriveMigrationName)]
+pub struct OauthTokenBindingMigration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for OauthTokenBindingMigration {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let conn = manager.get_connection();
+        for sql in [
+            "ALTER TABLE oauth_access_tokens ADD COLUMN IF NOT EXISTS client_id TEXT",
+            "ALTER TABLE oauth_refresh_tokens ADD COLUMN IF NOT EXISTS client_id TEXT",
+            "CREATE INDEX IF NOT EXISTS oauth_authorization_codes_expires_at_idx ON oauth_authorization_codes (expires_at)",
+            "CREATE INDEX IF NOT EXISTS oauth_access_tokens_expires_at_idx ON oauth_access_tokens (expires_at)",
+            "CREATE INDEX IF NOT EXISTS oauth_refresh_tokens_expires_at_idx ON oauth_refresh_tokens (expires_at)",
+        ] {
+            conn.execute_unprepared(sql).await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let conn = manager.get_connection();
+        for sql in [
+            "DROP INDEX IF EXISTS oauth_refresh_tokens_expires_at_idx",
+            "DROP INDEX IF EXISTS oauth_access_tokens_expires_at_idx",
+            "DROP INDEX IF EXISTS oauth_authorization_codes_expires_at_idx",
+            "ALTER TABLE oauth_refresh_tokens DROP COLUMN IF EXISTS client_id",
+            "ALTER TABLE oauth_access_tokens DROP COLUMN IF EXISTS client_id",
+        ] {
+            conn.execute_unprepared(sql).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Descriptor for the OAuth schema. `run` applies every OAuth migration in order, each
+/// idempotent, so the schema stays one descriptor.
 pub const OAUTH_MIGRATION_ID: &str = "m20261214_000001_oauth_tables";
 
 pub fn migration_descriptors() -> Vec<domain_interface::MigrationDescriptor> {
@@ -76,5 +115,6 @@ pub fn migration_descriptors() -> Vec<domain_interface::MigrationDescriptor> {
 
 pub async fn run(conn: &sea_orm::DatabaseConnection) -> Result<(), sea_orm::DbErr> {
     let manager = SchemaManager::new(conn);
-    OauthTablesMigration.up(&manager).await
+    OauthTablesMigration.up(&manager).await?;
+    OauthTokenBindingMigration.up(&manager).await
 }

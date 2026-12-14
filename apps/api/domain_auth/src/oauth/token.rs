@@ -7,10 +7,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::current_roles::{has_writer_or_admin, CurrentRoleLookup};
 use crate::oauth_secrets::generate_secret;
 
 use super::rate_limit::{ClientAddr, RateLimiter};
-use super::{store, OAuthConfig, OAuthError, ACCESS_TTL_SECS, SCOPE_MCP_READ};
+use super::store::{self, TokenGrant};
+use super::{OAuthConfig, OAuthError, ACCESS_TTL_SECS, SCOPE_MCP_READ};
 
 #[derive(Debug, Deserialize)]
 pub struct TokenForm {
@@ -75,9 +77,17 @@ async fn issue_from_code(
     if s256(verifier) != stored.code_challenge {
         return Err(OAuthError::InvalidGrant);
     }
-    issue_pair(ctx, cfg, &stored.sub, &stored.resource, &stored.scope).await
+    let grant = TokenGrant {
+        client_id: &stored.client_id,
+        sub: &stored.sub,
+        resource: &stored.resource,
+        scope: &stored.scope,
+    };
+    issue_pair(ctx, cfg, &grant).await
 }
 
+/// Rotate a refresh token: single use (atomic), bound to the client it was issued to,
+/// and only while the subject still holds the writer or administrator role.
 async fn rotate_refresh(
     ctx: &DomainContext,
     cfg: &OAuthConfig,
@@ -90,32 +100,82 @@ async fn rotate_refresh(
     else {
         return Err(OAuthError::InvalidGrant);
     };
-    issue_pair(ctx, cfg, &stored.sub, &stored.resource, &stored.scope).await
+    let Some(client_id) = stored.client_id.as_deref() else {
+        tracing::warn!(reason = "refresh_without_client", "oauth refresh denied");
+        return Err(OAuthError::InvalidGrant);
+    };
+    if form.client_id.as_deref() != Some(client_id) {
+        tracing::warn!(reason = "client_mismatch", "oauth refresh denied");
+        return Err(OAuthError::InvalidGrant);
+    }
+    if !current_role_allows(&stored.sub).await {
+        tracing::warn!(sub = %stored.sub, reason = "role_missing", "oauth refresh denied");
+        return Err(OAuthError::InvalidGrant);
+    }
+    let grant = TokenGrant {
+        client_id,
+        sub: &stored.sub,
+        resource: &stored.resource,
+        scope: &stored.scope,
+    };
+    issue_pair(ctx, cfg, &grant).await
 }
 
-async fn issue_pair(
-    ctx: &DomainContext,
-    cfg: &OAuthConfig,
-    sub: &str,
-    resource: &str,
-    scope: &str,
-) -> Result<Json<Value>, OAuthError> {
-    let scope = if scope.is_empty() { SCOPE_MCP_READ } else { scope };
+async fn current_role_allows(sub: &str) -> bool {
+    let Some(lookup) = CurrentRoleLookup::from_env() else {
+        return false;
+    };
+    lookup
+        .roles(sub)
+        .await
+        .is_some_and(|roles| has_writer_or_admin(&roles))
+}
+
+/// Two fresh secrets: `(access, refresh)`.
+fn mint_pair() -> Result<(String, String), OAuthError> {
     let access = generate_secret().map_err(|_| OAuthError::ServerError("token: rng"))?;
     let refresh = generate_secret().map_err(|_| OAuthError::ServerError("token: rng"))?;
-    let access_hash =
-        store::insert_access(ctx.conn.as_ref(), &cfg.key, &access, sub, resource, scope)
-            .await
-            .map_err(|_| OAuthError::ServerError("token: insert access"))?;
-    store::insert_refresh(ctx.conn.as_ref(), &cfg.key, &refresh, access_hash, sub, resource, scope)
+    Ok((access, refresh))
+}
+
+async fn persist_pair(
+    ctx: &DomainContext,
+    cfg: &OAuthConfig,
+    access: &str,
+    refresh: &str,
+    grant: &TokenGrant<'_>,
+) -> Result<(), OAuthError> {
+    let access_hash = store::insert_access(ctx.conn.as_ref(), &cfg.key, access, grant)
         .await
-        .map_err(|_| OAuthError::ServerError("token: insert refresh"))?;
-    tracing::info!(sub = %sub, "oauth access token issued");
-    Ok(Json(json!({
+        .map_err(|_| OAuthError::ServerError("token: insert access"))?;
+    store::insert_refresh(ctx.conn.as_ref(), &cfg.key, refresh, access_hash, grant)
+        .await
+        .map_err(|_| OAuthError::ServerError("token: insert refresh"))
+}
+
+fn token_response(access: String, refresh: String, scope: &str) -> Json<Value> {
+    Json(json!({
         "access_token": access,
         "refresh_token": refresh,
         "token_type": "Bearer",
         "expires_in": ACCESS_TTL_SECS,
         "scope": scope,
-    })))
+    }))
+}
+
+async fn issue_pair(
+    ctx: &DomainContext,
+    cfg: &OAuthConfig,
+    grant: &TokenGrant<'_>,
+) -> Result<Json<Value>, OAuthError> {
+    let scope = if grant.scope.is_empty() {
+        SCOPE_MCP_READ
+    } else {
+        grant.scope
+    };
+    let grant = TokenGrant { scope, ..*grant };
+    let (access, refresh) = mint_pair()?;
+    persist_pair(ctx, cfg, &access, &refresh, &grant).await?;
+    tracing::info!(sub = %grant.sub, client_id = %grant.client_id, "oauth access token issued");
+    Ok(token_response(access, refresh, scope))
 }

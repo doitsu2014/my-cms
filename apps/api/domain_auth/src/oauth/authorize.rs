@@ -267,19 +267,18 @@ pub async fn authorize_post(
     let Ok(code) = generate_secret() else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "server_error").into_response();
     };
-    if store::insert_code(
-        ctx.conn.as_ref(),
-        key,
-        &code,
-        &form.client_id,
-        &form.redirect_uri,
-        &form.resource,
-        &form.scope,
-        &sub,
-        &form.code_challenge,
-    )
-    .await
-    .is_err()
+    let new_code = store::NewCode {
+        code: &code,
+        client_id: &form.client_id,
+        redirect_uri: &form.redirect_uri,
+        resource: &form.resource,
+        scope: &form.scope,
+        sub: &sub,
+        code_challenge: &form.code_challenge,
+    };
+    if store::insert_code(ctx.conn.as_ref(), key, &new_code)
+        .await
+        .is_err()
     {
         return (StatusCode::INTERNAL_SERVER_ERROR, "server_error").into_response();
     }
