@@ -7,3 +7,23 @@ data:
   {{- range $key, $value := .Values.secretData }}
     {{ $key }}={{ $value }}
   {{- end }}
+  {{- with .Values.appConfig }}
+  {{- with .SUPABASE_URL }}
+    SUPABASE_URL={{ . }}
+  {{- end }}
+  {{- with .AUTHORIZATION_AUDIENCE }}
+    AUTHORIZATION_AUDIENCE={{ . }}
+  {{- end }}
+  {{- with .OAUTH_ISSUER }}
+    OAUTH_ISSUER={{ . }}
+  {{- end }}
+  {{- with .MCP_RESOURCE_URL }}
+    MCP_RESOURCE_URL={{ . }}
+  {{- end }}
+  {{- with .OAUTH_LOGIN_URL }}
+    OAUTH_LOGIN_URL={{ . }}
+  {{- end }}
+  {{- with .OAUTH_RATE_LIMIT_PER_MINUTE }}
+    OAUTH_RATE_LIMIT_PER_MINUTE={{ . }}
+  {{- end }}
+  {{- end }}

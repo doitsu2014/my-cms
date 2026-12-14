@@ -35,6 +35,9 @@ spec:
             - name: "{{ $env.name }}"
               value: "{{ $env.value }}"
             {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Chart.Name }}-env
           {{- with .Values.container_ports }}
           ports:
             {{- toYaml . | nindent 12 }}
