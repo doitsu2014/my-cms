@@ -12,11 +12,20 @@ use domain_interface::DomainContext;
 use serde_json::{json, Value};
 
 use crate::{
-    auth::{actor_from_lookup, lookup_from_env, mcp_audience, mutations_allowed},
-    credentials::{hmac_key_from_env, verify, VerifyError},
+    auth::{actor_from_lookup, lookup_from_env, mutations_allowed},
+    credentials::{hmac_key_from_env, VerifyError},
+    oauth_bearer,
     tools,
     MCP_PROTOCOL_VERSION,
 };
+
+pub fn resource_metadata_url() -> String {
+    let issuer = std::env::var("OAUTH_ISSUER")
+        .unwrap_or_else(|_| "http://127.0.0.1:8989".to_string())
+        .trim_end_matches('/')
+        .to_string();
+    format!("{issuer}/.well-known/oauth-protected-resource/mcp")
+}
 
 pub async fn mcp_post(
     State(ctx): State<DomainContext>,
@@ -29,11 +38,37 @@ pub async fn mcp_post(
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({"jsonrpc":"2.0","error":{"code":-32700,"message":"parse error"},"id":null})),
-            );
+            )
+                .into_response();
         }
     };
     let id = value.get("id").cloned().unwrap_or(Value::Null);
     let method = value.get("method").and_then(Value::as_str).unwrap_or("");
+
+    let auth = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let Some(token) = auth else {
+        return unauthorized(id, "missing credential");
+    };
+
+    let hmac_key = match hmac_key_from_env() {
+        Ok(k) => k,
+        Err(_) => {
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, id, "server misconfigured")
+                .into_response()
+        }
+    };
+    let subject = match oauth_bearer::verify_bearer(ctx.conn.as_ref(), &hmac_key, token).await {
+        Ok(sub) => sub,
+        Err(VerifyError::GoTrueJwt) => {
+            return unauthorized(id, "gotrue jwt is not an mcp credential");
+        }
+        Err(_) => return unauthorized(id, "invalid credential"),
+    };
+
+    tracing::info!(sub = %subject, method = method, "mcp request");
 
     if method == "initialize" {
         return (
@@ -47,39 +82,19 @@ pub async fn mcp_post(
                     "serverInfo": { "name": "my-cms-mcp", "version": env!("CARGO_PKG_VERSION") }
                 }
             })),
-        );
+        )
+            .into_response();
     }
 
     if method == "notifications/initialized" {
-        return (StatusCode::ACCEPTED, Json(json!({})));
+        return (StatusCode::ACCEPTED, Json(json!({}))).into_response();
     }
 
-    let auth = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    let Some(token) = auth else {
-        return json_error(StatusCode::UNAUTHORIZED, id, "missing credential");
-    };
-
-    let hmac_key = match hmac_key_from_env() {
-        Ok(k) => k,
-        Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, id, "server misconfigured"),
-    };
-    let audience = mcp_audience();
-    let subject = match verify(ctx.conn.as_ref(), &hmac_key, token, &audience).await {
-        Ok(sub) => sub,
-        Err(VerifyError::GoTrueJwt) => {
-            return json_error(StatusCode::UNAUTHORIZED, id, "gotrue jwt is not an mcp credential")
-        }
-        Err(_) => return json_error(StatusCode::UNAUTHORIZED, id, "invalid credential"),
-    };
-
     let Some(lookup) = lookup_from_env() else {
-        return json_error(StatusCode::UNAUTHORIZED, id, "role lookup unavailable");
+        return json_error(StatusCode::UNAUTHORIZED, id, "role lookup unavailable").into_response();
     };
     let Some(roles) = lookup.roles(&subject).await else {
-        return json_error(StatusCode::FORBIDDEN, id, "current role denied");
+        return json_error(StatusCode::FORBIDDEN, id, "current role denied").into_response();
     };
     let actor = actor_from_lookup(subject, roles);
 
@@ -93,7 +108,8 @@ pub async fn mcp_post(
                 "id": id,
                 "result": { "tools": tools::catalog() }
             })),
-        ),
+        )
+            .into_response(),
         "tools/call" => {
             let name = value
                 .pointer("/params/name")
@@ -108,9 +124,25 @@ pub async fn mcp_post(
                 StatusCode::OK,
                 Json(json!({"jsonrpc":"2.0","id":id,"result": result})),
             )
+                .into_response()
         }
-        _ => json_error(StatusCode::BAD_REQUEST, id, "unknown method"),
+        _ => json_error(StatusCode::BAD_REQUEST, id, "unknown method").into_response(),
     }
+}
+
+fn unauthorized(id: Value, message: &str) -> axum::response::Response {
+    let meta = resource_metadata_url();
+    let www = format!("Bearer realm=\"mcp\", resource_metadata=\"{meta}\"");
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::WWW_AUTHENTICATE, www)],
+        Json(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32000, "message": message }
+        })),
+    )
+        .into_response()
 }
 
 fn json_error(status: StatusCode, id: Value, message: &str) -> (StatusCode, Json<Value>) {

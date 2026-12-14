@@ -9,6 +9,7 @@
 pub mod auth;
 pub mod credentials;
 pub mod migrations;
+pub mod oauth_bearer;
 pub mod protocol;
 pub mod routes;
 pub mod service;

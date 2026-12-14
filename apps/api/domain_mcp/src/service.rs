@@ -29,6 +29,8 @@ impl DomainService for DomainMcpService {
             "SUPABASE_URL",
             "SUPABASE_SERVICE_ROLE_KEY",
             "MCP_CREDENTIAL_HMAC_KEY",
+            "OAUTH_SECRET_KEY",
+            "OAUTH_ISSUER",
         ]
     }
 
@@ -48,6 +50,8 @@ impl DomainService for DomainMcpService {
             .map_err(|e| DomainConfigError::InvalidConfig(e.into()))?;
         crate::credentials::hmac_key_from_env()
             .map_err(DomainConfigError::InvalidConfig)?;
+        domain_auth::oauth_key_from_env()
+            .map_err(|e| DomainConfigError::InvalidConfig(e.into()))?;
         Ok(())
     }
 
