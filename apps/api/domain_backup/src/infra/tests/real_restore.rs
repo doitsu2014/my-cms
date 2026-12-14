@@ -298,3 +298,79 @@ async fn ac18_a_failing_database_step_changes_nothing() {
         "the other table was neither truncated nor refilled"
     );
 }
+
+/// R8 / AC8.1: a token revoked after the backup point, a token never revoked and an unused
+/// code are all refused after the restore. Needs `app_schemas` to include `public`.
+#[tokio::test]
+#[ignore = "needs a local Supabase stack, see module docs"]
+async fn restore_invalidates_oauth_codes_and_tokens() {
+    use domain_auth::oauth::{migrations as oauth_migrations, store};
+    use domain_auth::oauth_secrets::{generate_secret, OAuthSecretKey};
+    const RESOURCE: &str = "https://cms.example/mcp";
+
+    let Some(s) = stack() else { return };
+    let _stack = STACK_LOCK.lock().await;
+    let r = rig(s).await;
+    oauth_migrations::run(&r.db).await.expect("oauth migrations");
+    let key = OAuthSecretKey::new(b"oauth-secret-key-32-bytes-minimum!", b"legacy", b"gotrue")
+        .unwrap();
+    let grant = store::TokenGrant {
+        client_id: "it-client",
+        sub: "it-user",
+        resource: RESOURCE,
+        scope: "mcp:read",
+    };
+    let (a, b, code) = (
+        generate_secret().unwrap(),
+        generate_secret().unwrap(),
+        generate_secret().unwrap(),
+    );
+    store::insert_access(&r.db, &key, &a, &grant).await.unwrap();
+    store::insert_access(&r.db, &key, &b, &grant).await.unwrap();
+    let new_code = store::NewCode {
+        code: &code,
+        client_id: "it-client",
+        redirect_uri: "http://127.0.0.1/cb",
+        resource: RESOURCE,
+        scope: "mcp:read",
+        sub: "it-user",
+        code_challenge: "challenge",
+    };
+    store::insert_code(&r.db, &key, &new_code).await.unwrap();
+    let package = r.capture(0).await;
+
+    // Revoked after the backup point: the package still holds A as live.
+    assert!(store::revoke_presented(&r.db, &key, &a).await.unwrap());
+
+    let key0 = StorageKey::from_allocation_id(r.ids[0]);
+    let work = r.work();
+    let steps = async {
+        r.restore
+            .open(&work, &key0, &package.sha256)
+            .await
+            .map_err(|_| "open")?;
+        r.restore.apply_db(&work).await.map_err(|_| "apply_db")
+    }
+    .await;
+    r.restore.close(&work).await;
+
+    let a_after = store::verify_access_token(&r.db, &key, &a, RESOURCE).await.unwrap();
+    let b_after = store::verify_access_token(&r.db, &key, &b, RESOURCE).await.unwrap();
+    let code_after = store::consume_code(&r.db, &key, &code).await.unwrap();
+    let presence = r
+        .db
+        .query_one(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT to_regclass('public.oauth_access_tokens') IS NOT NULL AS present".to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let present: bool = presence.try_get("", "present").unwrap();
+
+    assert_eq!(steps, Ok(()));
+    assert!(present, "OAuth tables exist after the restore");
+    assert!(a_after.is_none(), "a token revoked after the backup stays refused");
+    assert!(b_after.is_none(), "a token never revoked is refused after the restore");
+    assert!(code_after.is_none(), "an unused code from before the backup is refused");
+}

@@ -1295,6 +1295,7 @@ dependencies = [
  "axum",
  "base64",
  "chrono",
+ "domain_auth",
  "domain_interface",
  "futures-core",
  "futures-util",
