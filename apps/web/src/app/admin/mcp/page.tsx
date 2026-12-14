@@ -100,9 +100,15 @@ export default function AdminMcpConnectPage() {
     <div className="p-4 max-w-3xl mx-auto w-full">
       <h1 className="text-2xl font-bold mb-2">MCP connect</h1>
       <p className="mb-4">
-        This value is a short-lived MCP credential for this CMS resource only. It is not a GoTrue
-        JWT. TTL is 8 hours. Paste it as the Bearer token for Streamable HTTP at this CMS{' '}
-        <code>/mcp</code> URL.
+        MCP clients should use OAuth (MCP Authorization 2025-06-18) against this CMS issuer. Discover{' '}
+        <code>/.well-known/oauth-protected-resource/mcp</code> and{' '}
+        <code>/.well-known/oauth-authorization-server</code>. Resource URL is this CMS{' '}
+        <code>/mcp</code> endpoint (<code>MCP_RESOURCE_URL</code>). Do not paste a GoTrue JWT into an
+        MCP client.
+      </p>
+      <p className="mb-4">
+        Fallback: this page can still issue a short-lived <code>mcp_</code> credential (TTL 8 hours)
+        for Streamable HTTP. It is not a GoTrue JWT. Prefer OAuth in the client.
       </p>
       <button
         type="button"

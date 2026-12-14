@@ -57,6 +57,13 @@ describe('MCP connect page', () => {
     );
   });
 
+  it('documents oauth discovery and forbids gotrue jwt paste', () => {
+    renderPage();
+    expect(screen.getByText(/MCP Authorization 2025-06-18/i)).toBeInTheDocument();
+    expect(screen.getByText(/oauth-protected-resource/i)).toBeInTheDocument();
+    expect(screen.getByText(/Do not paste a GoTrue JWT/i)).toBeInTheDocument();
+  });
+
   it('shows issue success secret once labelled', async () => {
     const user = userEvent.setup();
     renderPage();
