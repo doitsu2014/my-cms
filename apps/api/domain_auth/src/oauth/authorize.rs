@@ -16,10 +16,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::current_roles::{has_writer_or_admin, CurrentRoleLookup};
 use crate::oauth_secrets::generate_secret;
-use crate::validate_supabase_token;
 
 use super::consent_page::{consent_html, error_html};
 use super::rate_limit::{ClientAddr, RateLimiter};
+use super::session::{clear_session_cookie, cookie_value, session_sub};
 use super::store::{self, OauthClient};
 use super::{OAuthConfig, SCOPE_MCP_READ};
 
@@ -175,25 +175,6 @@ fn login_redirect(cfg: &OAuthConfig, query: &str) -> Response {
     Redirect::temporary(&format!("{}{sep}from={from}", cfg.login_url)).into_response()
 }
 
-async fn session_sub(cfg: &OAuthConfig, headers: &HeaderMap) -> Option<String> {
-    let bearer = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).and_then(|c| {
-        c.split(';').find_map(|part| {
-            let part = part.trim();
-            part.strip_prefix("sb-access-token=")
-                .or_else(|| part.strip_prefix("access_token="))
-        })
-    });
-    let token = bearer.or(cookie)?;
-    validate_supabase_token(token, &cfg.gotrue)
-        .await
-        .ok()
-        .map(|c| c.sub)
-}
-
 /// Current writer / administrator role, logged with a reason code on denial.
 async fn role_allowed(sub: &str) -> bool {
     let Some(lookup) = CurrentRoleLookup::from_env() else {
@@ -275,16 +256,6 @@ pub async fn authorize_get(
         .into_response()
 }
 
-fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    let prefix = format!("{name}=");
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .find_map(|part| part.trim().strip_prefix(prefix.as_str()))
-}
-
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
@@ -330,7 +301,11 @@ async fn issue_code(
     if let Some(state) = &req.state {
         params.push(("state", state));
     }
-    redirect_with(&req.redirect_uri, &params)
+    let mut response = redirect_with(&req.redirect_uri, &params);
+    if let Ok(clear) = clear_session_cookie(cfg).parse::<axum::http::HeaderValue>() {
+        response.headers_mut().append(header::SET_COOKIE, clear);
+    }
+    response
 }
 
 pub async fn authorize_post(

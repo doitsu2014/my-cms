@@ -698,3 +698,124 @@ async fn consent_cookies_secure_on_https_issuer() {
     let cookie = res.headers().get("set-cookie").unwrap().to_str().unwrap();
     assert!(!cookie.contains("Secure"), "{cookie}");
 }
+
+async fn post_session(
+    app: &axum::Router,
+    origin: Option<&str>,
+    token: &str,
+    return_to: &str,
+) -> axum::response::Response {
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("access_token", token)
+        .append_pair("return_to", return_to)
+        .finish();
+    let mut req = Request::builder()
+        .method("POST")
+        .uri("/oauth/session")
+        .header("content-type", "application/x-www-form-urlencoded");
+    if let Some(origin) = origin {
+        req = req.header("origin", origin);
+    }
+    app.clone()
+        .oneshot(req.body(Body::from(body)).unwrap())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn session_handoff_sets_cookie_and_redirects() {
+    let _g = ENV.lock().await;
+    set_env();
+    let conn = db().await;
+    let app = router(conn.clone()).await;
+    let return_to = "/oauth/authorize?client_id=c&state=a%26b";
+    let res = post_session(&app, Some(ISSUER), &jwt_for(USER), return_to).await;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(res.headers().get("location").unwrap(), return_to);
+    let cookie = res.headers().get("set-cookie").unwrap().to_str().unwrap();
+    for part in ["oauth_session=", "HttpOnly", "Path=/oauth", "SameSite=Lax", "Max-Age=600"] {
+        assert!(cookie.contains(part), "{part} in {cookie}");
+    }
+    assert!(!cookie.contains("Secure"), "{cookie}");
+
+    std::env::set_var("OAUTH_ISSUER", "https://cms.example");
+    let https_app = router(conn).await;
+    set_env();
+    let res = post_session(&https_app, Some("https://cms.example"), &jwt_for(USER), return_to).await;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    let cookie = res.headers().get("set-cookie").unwrap().to_str().unwrap();
+    assert!(cookie.contains("; Secure"), "{cookie}");
+}
+
+#[tokio::test]
+async fn session_handoff_rejects_bad_origin_return_to_and_token() {
+    let _g = ENV.lock().await;
+    set_env();
+    let app = router(db().await).await;
+    let ok_return = "/oauth/authorize?client_id=c";
+    let token = jwt_for(USER);
+    let cases = [
+        (None, token.as_str(), ok_return, StatusCode::FORBIDDEN),
+        (Some("https://evil.example"), token.as_str(), ok_return, StatusCode::FORBIDDEN),
+        (Some(ISSUER), token.as_str(), "https://evil.example/", StatusCode::BAD_REQUEST),
+        (Some(ISSUER), token.as_str(), "/admin", StatusCode::BAD_REQUEST),
+        (Some(ISSUER), "not.a.jwt", ok_return, StatusCode::UNAUTHORIZED),
+    ];
+    for (origin, token, return_to, expected) in cases {
+        let res = post_session(&app, origin, token, return_to).await;
+        assert_eq!(res.status(), expected, "{origin:?} {return_to}");
+        assert!(res.headers().get("set-cookie").is_none());
+        assert!(res.headers().get("location").is_none());
+    }
+}
+
+#[tokio::test]
+async fn authorize_with_session_cookie_shows_consent() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let app = router(db().await).await;
+    let client_id = register_client(&app, "http://127.0.0.1/cb").await;
+    let session = format!("oauth_session={}", jwt_for(USER));
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(authorize_uri(&client_id, "abc"))
+                .header("cookie", &session)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let csrf = csrf_cookie(&res);
+    let html = text_body(res).await;
+    assert!(html.contains(r#"<form method="post" action="/oauth/authorize">"#));
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/oauth/authorize")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("origin", ISSUER)
+                .header("cookie", format!("{session}; oauth_csrf={csrf}"))
+                .body(Body::from(format!(
+                    "{}&csrf={csrf}&decision=allow",
+                    consent_fields(&client_id, "abc")
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+    let cleared = res
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|c| c.starts_with("oauth_session=;") && c.contains("Max-Age=0"));
+    assert!(cleared, "oauth_session is cleared after the code is issued");
+}

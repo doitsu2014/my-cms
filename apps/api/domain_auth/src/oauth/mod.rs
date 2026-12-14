@@ -10,6 +10,7 @@ pub mod migrations;
 pub mod rate_limit;
 pub mod register;
 pub mod revoke;
+pub mod session;
 pub mod store;
 pub mod token;
 
@@ -47,6 +48,7 @@ fn routes() -> Router<DomainContext> {
         )
         .route("/oauth/token", post(token::token))
         .route("/oauth/revoke", post(revoke::revoke))
+        .route("/oauth/session", post(session::create_session))
 }
 
 /// Attach the configuration snapshot, or answer 503 on every route when it cannot be
