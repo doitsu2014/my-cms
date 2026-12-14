@@ -91,4 +91,53 @@ describe('MCP connect page', () => {
     renderPage();
     expect(screen.getByText(/loading mcp connect/i)).toBeInTheDocument();
   });
+
+  const activeRow = {
+    id: 'cred-1',
+    audience: '/mcp',
+    expiresAt: '2099-01-01T00:00:00Z',
+    revokedAt: null,
+    expired: false,
+  };
+
+  it('keeps the row and shows an error when revoke fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'POST' && url === '/mcp/credentials/cred-1/revoke') {
+          return { ok: false, status: 500, json: async () => ({}) };
+        }
+        return { ok: true, json: async () => [activeRow] };
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: /revoke/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not revoke/i);
+    expect(screen.getByText(/Expires 2099-01-01T00:00:00Z/)).toBeInTheDocument();
+  });
+
+  it('reports a list request that rejects', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('network down');
+      }),
+    );
+    renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not list credentials/);
+  });
+
+  it('shows the MCP server URL with a labelled copy button', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    expect(screen.getByLabelText('MCP server URL')).toHaveValue('/mcp');
+    await user.click(screen.getByRole('button', { name: /copy mcp server url/i }));
+    expect(await navigator.clipboard.readText()).toBe('/mcp');
+  });
+
+  it('shows the initialize upgrade note', () => {
+    renderPage();
+    expect(screen.getByRole('note')).toHaveTextContent(/initialize.*requires a Bearer token/i);
+  });
 });
