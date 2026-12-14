@@ -1,17 +1,19 @@
+use std::sync::Arc;
+
 use axum::{
     extract::{Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect},
-    Form,
+    Extension, Form,
 };
 use domain_interface::DomainContext;
 use serde::{Deserialize, Serialize};
 
 use crate::current_roles::{has_writer_or_admin, CurrentRoleLookup};
-use crate::oauth_secrets::{generate_secret, oauth_key_from_env, OAuthSecretPurpose};
-use crate::{validate_supabase_token, SupabaseAuthConfig};
+use crate::oauth_secrets::{generate_secret, OAuthSecretPurpose};
+use crate::validate_supabase_token;
 
-use super::{mcp_resource_url, rate_limit, store, SCOPE_MCP_READ};
+use super::{rate_limit, store, OAuthConfig, SCOPE_MCP_READ};
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct AuthorizeQuery {
@@ -73,7 +75,7 @@ fn oauth_error(redirect_uri: Option<&str>, error: &str, state: Option<&str>) -> 
     (StatusCode::BAD_REQUEST, error.to_string()).into_response()
 }
 
-async fn session_sub(headers: &HeaderMap) -> Option<String> {
+async fn session_sub(cfg: &OAuthConfig, headers: &HeaderMap) -> Option<String> {
     let bearer = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -86,22 +88,13 @@ async fn session_sub(headers: &HeaderMap) -> Option<String> {
         })
     });
     let token = bearer.or(cookie)?;
-    let jwt_secret = std::env::var("SUPABASE_JWT_SECRET").ok()?;
-    let aud = std::env::var("AUTHORIZATION_AUDIENCE").unwrap_or_else(|_| "authenticated".into());
-    let url = std::env::var("SUPABASE_URL").unwrap_or_default();
-    let config = SupabaseAuthConfig {
-        supabase_url: url,
-        jwt_secret,
-        expected_audience: aud,
-        required_roles: vec![],
-    };
-    validate_supabase_token(token, &config)
+    validate_supabase_token(token, &cfg.gotrue)
         .await
         .ok()
         .map(|c| c.sub)
 }
 
-fn validate_request(q: &AuthorizeQuery) -> Result<(), &'static str> {
+fn validate_request(cfg: &OAuthConfig, q: &AuthorizeQuery) -> Result<(), &'static str> {
     if q.response_type.as_deref() != Some("code") {
         return Err("unsupported_response_type");
     }
@@ -110,7 +103,7 @@ fn validate_request(q: &AuthorizeQuery) -> Result<(), &'static str> {
         return Err("invalid_request");
     }
     let resource = q.resource.as_deref().unwrap_or("");
-    if resource != mcp_resource_url() {
+    if resource != cfg.resource_url {
         return Err("invalid_target");
     }
     let scope = q.scope.as_deref().unwrap_or("");
@@ -161,6 +154,7 @@ fn html_escape(s: &str) -> String {
 
 pub async fn authorize_get(
     State(ctx): State<DomainContext>,
+    Extension(cfg): Extension<Arc<OAuthConfig>>,
     headers: HeaderMap,
     Query(q): Query<AuthorizeQuery>,
 ) -> axum::response::Response {
@@ -168,7 +162,7 @@ pub async fn authorize_get(
         return (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response();
     }
     let original = serde_urlencoded::to_string(&q).unwrap_or_default();
-    if let Err(e) = validate_request(&q) {
+    if let Err(e) = validate_request(&cfg, &q) {
         return oauth_error(q.redirect_uri.as_deref(), e, q.state.as_deref());
     }
     let Some(client_id) = q.client_id.clone() else {
@@ -181,7 +175,7 @@ pub async fn authorize_get(
     if !client.redirect_uris.iter().any(|u| u == &redirect) {
         return (StatusCode::BAD_REQUEST, "invalid redirect_uri").into_response();
     }
-    let Some(sub) = session_sub(&headers).await else {
+    let Some(sub) = session_sub(&cfg, &headers).await else {
         return login_redirect(&headers, &original);
     };
     let Some(lookup) = CurrentRoleLookup::from_env() else {
@@ -208,6 +202,7 @@ pub async fn authorize_get(
 
 pub async fn authorize_post(
     State(ctx): State<DomainContext>,
+    Extension(cfg): Extension<Arc<OAuthConfig>>,
     headers: HeaderMap,
     Form(form): Form<ConsentForm>,
 ) -> axum::response::Response {
@@ -219,9 +214,7 @@ pub async fn authorize_post(
             part.trim().strip_prefix("oauth_csrf=")
         })
     });
-    let Ok(key) = oauth_key_from_env() else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "server_error").into_response();
-    };
+    let key = &cfg.key;
     let valid = cookie_csrf
         .map(|c| {
             c == form.csrf
@@ -242,7 +235,7 @@ pub async fn authorize_post(
         code_challenge_method: Some(form.code_challenge_method.clone()),
         state: form.state.clone(),
     };
-    if let Err(e) = validate_request(&q) {
+    if let Err(e) = validate_request(&cfg, &q) {
         return oauth_error(Some(&form.redirect_uri), e, form.state.as_deref());
     }
     let Ok(Some(client)) = store::get_client(ctx.conn.as_ref(), &form.client_id).await else {
@@ -251,7 +244,7 @@ pub async fn authorize_post(
     if !client.redirect_uris.iter().any(|u| u == &form.redirect_uri) {
         return (StatusCode::BAD_REQUEST, "invalid redirect_uri").into_response();
     }
-    let Some(sub) = session_sub(&headers).await else {
+    let Some(sub) = session_sub(&cfg, &headers).await else {
         return login_redirect(&headers, "");
     };
     let Some(lookup) = CurrentRoleLookup::from_env() else {
@@ -271,7 +264,7 @@ pub async fn authorize_post(
     };
     if store::insert_code(
         ctx.conn.as_ref(),
-        &key,
+        key,
         &code,
         &form.client_id,
         &form.redirect_uri,

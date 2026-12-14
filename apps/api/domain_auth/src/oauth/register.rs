@@ -1,14 +1,10 @@
-use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    Json,
-};
+use axum::{extract::State, http::HeaderMap, http::StatusCode, Json};
 use domain_interface::DomainContext;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{rate_limit, store};
+use super::{rate_limit, store, OAuthError};
 
 #[derive(Debug, Deserialize)]
 pub struct RegisterBody {
@@ -21,40 +17,30 @@ pub async fn register_client(
     State(ctx): State<DomainContext>,
     headers: HeaderMap,
     Json(body): Json<RegisterBody>,
-) -> (StatusCode, Json<Value>) {
+) -> Result<(StatusCode, Json<Value>), OAuthError> {
     if !rate_limit::allow(&headers, "register") {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":"too_many_requests"})));
+        return Err(OAuthError::TooManyRequests);
     }
     let uris = body.redirect_uris.unwrap_or_default();
     if uris.is_empty() || uris.iter().any(|u| u.is_empty()) {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error":"invalid_redirect_uri"})),
-        );
+        return Err(OAuthError::InvalidRedirectUri);
     }
-    if let Some(method) = body.token_endpoint_auth_method.as_deref() {
-        if method != "none" {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({"error":"invalid_client_metadata"})),
-            );
-        }
+    if body
+        .token_endpoint_auth_method
+        .as_deref()
+        .is_some_and(|method| method != "none")
+    {
+        return Err(OAuthError::InvalidClientMetadata);
     }
     let client_id = Uuid::new_v4().to_string();
     let name = body
         .client_name
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "MCP client".to_string());
-    if store::insert_client(ctx.conn.as_ref(), &client_id, &name, &uris)
+    store::insert_client(ctx.conn.as_ref(), &client_id, &name, &uris)
         .await
-        .is_err()
-    {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error":"server_error"})),
-        );
-    }
-    (
+        .map_err(|_| OAuthError::ServerError("register: insert client"))?;
+    Ok((
         StatusCode::CREATED,
         Json(json!({
             "client_id": client_id,
@@ -64,5 +50,5 @@ pub async fn register_client(
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
         })),
-    )
+    ))
 }

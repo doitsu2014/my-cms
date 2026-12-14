@@ -1,33 +1,28 @@
-use axum::{extract::State, http::StatusCode, Form, Json};
+use std::sync::Arc;
+
+use axum::{extract::State, Extension, Form, Json};
 use domain_interface::DomainContext;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::oauth_secrets::oauth_key_from_env;
-
-use super::store;
+use super::{store, OAuthConfig, OAuthError};
 
 #[derive(Debug, Deserialize)]
 pub struct RevokeForm {
     pub token: Option<String>,
 }
 
+/// RFC 7009: 200 whether or not the token was known.
 pub async fn revoke(
     State(ctx): State<DomainContext>,
+    Extension(cfg): Extension<Arc<OAuthConfig>>,
     Form(form): Form<RevokeForm>,
-) -> (StatusCode, Json<Value>) {
+) -> Result<Json<Value>, OAuthError> {
     let Some(token) = form.token.filter(|t| !t.is_empty()) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error":"invalid_request"})),
-        );
+        return Err(OAuthError::InvalidRequest);
     };
-    let Ok(key) = oauth_key_from_env() else {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error":"server_error"})),
-        );
-    };
-    let _ = store::revoke_presented(ctx.conn.as_ref(), &key, &token).await;
-    (StatusCode::OK, Json(json!({})))
+    if let Err(e) = store::revoke_presented(ctx.conn.as_ref(), &cfg.key, &token).await {
+        tracing::error!(error = %e, "oauth revoke: store update failed");
+    }
+    Ok(Json(json!({})))
 }

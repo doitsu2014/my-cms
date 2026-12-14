@@ -11,7 +11,7 @@ use domain_interface::{
     RouteRegistration,
 };
 
-use crate::oauth_secrets::{oauth_key_from_env, validate_oauth_issuer};
+use crate::oauth::OAuthConfig;
 
 /// `DomainAuthService` — the auth-domain service registered into the gateway.
 #[derive(Debug, Clone, Default)]
@@ -40,6 +40,7 @@ impl DomainService for DomainAuthService {
             "AUTHORIZATION_AUDIENCE",
             "OAUTH_ISSUER",
             "OAUTH_SECRET_KEY",
+            "MCP_RESOURCE_URL",
         ]
     }
 
@@ -49,12 +50,9 @@ impl DomainService for DomainAuthService {
                 return Err(DomainConfigError::MissingEnv(var));
             }
         }
-        let issuer = std::env::var("OAUTH_ISSUER").expect("checked");
-        let supabase = std::env::var("SUPABASE_URL").expect("checked");
-        validate_oauth_issuer(&issuer, &supabase)
-            .map_err(|e| DomainConfigError::InvalidConfig(e.into()))?;
-        oauth_key_from_env().map_err(|e| DomainConfigError::InvalidConfig(e.into()))?;
-        Ok(())
+        OAuthConfig::from_env()
+            .map(|_| ())
+            .map_err(|e| DomainConfigError::InvalidConfig(e.to_string()))
     }
 
     fn migrations(&self) -> Vec<MigrationDescriptor> {
@@ -86,6 +84,7 @@ mod tests {
     const JWT: &str = "gotrue-jwt-secret-not-oauth-key!!";
     const ISSUER: &str = "http://127.0.0.1:8989";
     const SUPA: &str = "http://127.0.0.1:54321";
+    const RESOURCE: &str = "http://127.0.0.1:8989/mcp";
 
     fn with_base_env<F: FnOnce() -> R, R>(f: F) -> R {
         with_env_var("SUPABASE_URL", Some(SUPA), || {
@@ -93,7 +92,11 @@ mod tests {
                 with_env_var("AUTHORIZATION_AUDIENCE", Some("authenticated"), || {
                     with_env_var("OAUTH_ISSUER", Some(ISSUER), || {
                         with_env_var("OAUTH_SECRET_KEY", Some(OAUTH_KEY), || {
-                            with_env_var("MCP_CREDENTIAL_HMAC_KEY", Some(LEGACY), f)
+                            with_env_var("MCP_CREDENTIAL_HMAC_KEY", Some(LEGACY), || {
+                                with_env_var("MCP_RESOURCE_URL", Some(RESOURCE), || {
+                                    with_env_var("HOST", None, f)
+                                })
+                            })
                         })
                     })
                 })
@@ -118,12 +121,13 @@ mod tests {
     fn domain_auth_service_required_env_lists_auth_vars_only() {
         let service = DomainAuthService::new();
         let env = service.required_env();
-        assert_eq!(env.len(), 5);
+        assert_eq!(env.len(), 6);
         assert!(env.contains(&"SUPABASE_URL"));
         assert!(env.contains(&"SUPABASE_JWT_SECRET"));
         assert!(env.contains(&"AUTHORIZATION_AUDIENCE"));
         assert!(env.contains(&"OAUTH_ISSUER"));
         assert!(env.contains(&"OAUTH_SECRET_KEY"));
+        assert!(env.contains(&"MCP_RESOURCE_URL"));
     }
 
     #[test]
@@ -234,6 +238,57 @@ mod tests {
             with_env_var("OAUTH_ISSUER", Some(SUPA), || service.validate_config())
         });
         assert!(matches!(result, Err(DomainConfigError::InvalidConfig(_))));
+    }
+
+    #[test]
+    fn validate_config_requires_resource_url_and_https_when_proxied() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let service = DomainAuthService::new();
+        let missing = with_base_env(|| {
+            with_env_var("MCP_RESOURCE_URL", None, || service.validate_config())
+        });
+        match missing {
+            Err(DomainConfigError::MissingEnv(v)) => assert_eq!(v, "MCP_RESOURCE_URL"),
+            other => panic!("expected missing MCP_RESOURCE_URL, got {:?}", other),
+        }
+        let http_issuer = with_base_env(|| {
+            with_env_var("HOST", Some("0.0.0.0"), || {
+                with_env_var("OAUTH_ISSUER", Some("http://cms.example"), || {
+                    with_env_var("MCP_RESOURCE_URL", Some("https://cms.example/mcp"), || {
+                        service.validate_config()
+                    })
+                })
+            })
+        });
+        match http_issuer {
+            Err(DomainConfigError::InvalidConfig(m)) => assert!(m.contains("OAUTH_ISSUER"), "{m}"),
+            other => panic!("expected InvalidConfig(OAUTH_ISSUER), got {:?}", other),
+        }
+        let http_resource = with_base_env(|| {
+            with_env_var("HOST", Some("0.0.0.0"), || {
+                with_env_var("OAUTH_ISSUER", Some("https://cms.example"), || {
+                    with_env_var("MCP_RESOURCE_URL", Some("http://cms.example/mcp"), || {
+                        service.validate_config()
+                    })
+                })
+            })
+        });
+        match http_resource {
+            Err(DomainConfigError::InvalidConfig(m)) => {
+                assert!(m.contains("MCP_RESOURCE_URL"), "{m}")
+            }
+            other => panic!("expected InvalidConfig(MCP_RESOURCE_URL), got {:?}", other),
+        }
+        let proxied_https = with_base_env(|| {
+            with_env_var("HOST", Some("0.0.0.0"), || {
+                with_env_var("OAUTH_ISSUER", Some("https://cms.example"), || {
+                    with_env_var("MCP_RESOURCE_URL", Some("https://cms.example/mcp"), || {
+                        service.validate_config()
+                    })
+                })
+            })
+        });
+        assert!(proxied_https.is_ok(), "{:?}", proxied_https);
     }
 
     #[test]
