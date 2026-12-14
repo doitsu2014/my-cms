@@ -10,6 +10,7 @@ use domain_auth::oauth_secrets::{generate_secret, oauth_key_from_env};
 use domain_auth::DomainAuthService;
 use domain_interface::DomainService;
 use domain_interface::DomainContext;
+use domain_mcp::config::McpConfig;
 use domain_mcp::credentials::{hmac_key_from_env, issue};
 use domain_mcp::migrations;
 use domain_mcp::protocol::mcp_post;
@@ -68,16 +69,23 @@ fn ctx(conn: DatabaseConnection) -> DomainContext {
     }
 }
 
+fn mcp_config() -> axum::Extension<Arc<McpConfig>> {
+    axum::Extension(Arc::new(McpConfig::from_env().unwrap()))
+}
+
 async fn app(conn: DatabaseConnection) -> axum::Router {
     let ctx = ctx(conn);
     axum::Router::new()
         .route("/mcp", axum::routing::post(mcp_post))
+        .layer(mcp_config())
         .with_state(ctx)
 }
 
 async fn app_with_oauth(conn: DatabaseConnection) -> axum::Router {
     let ctx = ctx(conn);
-    let mut app = axum::Router::new().route("/mcp", axum::routing::post(mcp_post));
+    let mut app = axum::Router::new()
+        .route("/mcp", axum::routing::post(mcp_post))
+        .layer(mcp_config());
     for r in DomainAuthService::new().register_routes(&ctx) {
         app = app.merge(r.router);
     }

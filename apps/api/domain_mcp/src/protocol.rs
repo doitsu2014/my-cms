@@ -1,12 +1,14 @@
 //! MCP 2025-03-26 Streamable HTTP JSON-RPC (POST /mcp).
 //! Test client: this crate's `tests/protocol.rs` using axum + serde_json.
 
+use std::sync::Arc;
+
 use axum::{
     body::Bytes,
     extract::State,
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
-    Json,
+    Extension, Json,
 };
 use domain_auth::current_roles::CurrentRoleLookup;
 use domain_interface::DomainContext;
@@ -14,22 +16,16 @@ use serde_json::{json, Value};
 
 use crate::{
     auth::{actor_from_lookup, mutations_allowed},
-    credentials::{hmac_key_from_env, VerifyError},
+    config::McpConfig,
+    credentials::VerifyError,
     oauth_bearer,
     tools,
     MCP_PROTOCOL_VERSION,
 };
 
-pub fn resource_metadata_url() -> String {
-    let issuer = std::env::var("OAUTH_ISSUER")
-        .unwrap_or_else(|_| "http://127.0.0.1:8989".to_string())
-        .trim_end_matches('/')
-        .to_string();
-    format!("{issuer}/.well-known/oauth-protected-resource/mcp")
-}
-
 pub async fn mcp_post(
     State(ctx): State<DomainContext>,
+    Extension(cfg): Extension<Arc<McpConfig>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> impl IntoResponse {
@@ -51,22 +47,15 @@ pub async fn mcp_post(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
     let Some(token) = auth else {
-        return unauthorized(id, "missing credential");
+        return unauthorized(&cfg, id, "missing credential");
     };
 
-    let hmac_key = match hmac_key_from_env() {
-        Ok(k) => k,
-        Err(_) => {
-            return json_error(StatusCode::INTERNAL_SERVER_ERROR, id, "server misconfigured")
-                .into_response()
-        }
-    };
-    let subject = match oauth_bearer::verify_bearer(ctx.conn.as_ref(), &hmac_key, token).await {
+    let subject = match oauth_bearer::verify_bearer(ctx.conn.as_ref(), &cfg, token).await {
         Ok(sub) => sub,
         Err(VerifyError::GoTrueJwt) => {
-            return unauthorized(id, "gotrue jwt is not an mcp credential");
+            return unauthorized(&cfg, id, "gotrue jwt is not an mcp credential");
         }
-        Err(_) => return unauthorized(id, "invalid credential"),
+        Err(_) => return unauthorized(&cfg, id, "invalid credential"),
     };
 
     tracing::info!(sub = %subject, method = method, "mcp request");
@@ -131,8 +120,8 @@ pub async fn mcp_post(
     }
 }
 
-fn unauthorized(id: Value, message: &str) -> axum::response::Response {
-    let meta = resource_metadata_url();
+fn unauthorized(cfg: &McpConfig, id: Value, message: &str) -> axum::response::Response {
+    let meta = &cfg.oauth.resource_metadata_url;
     let www = format!("Bearer realm=\"mcp\", resource_metadata=\"{meta}\"");
     (
         StatusCode::UNAUTHORIZED,

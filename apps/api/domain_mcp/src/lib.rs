@@ -7,6 +7,7 @@
 #![warn(missing_debug_implementations)]
 
 pub mod auth;
+pub mod config;
 pub mod credentials;
 pub mod migrations;
 pub mod oauth_bearer;
