@@ -427,3 +427,274 @@ async fn revoking_refresh_revokes_linked_access() {
         .unwrap();
     assert!(after.is_none(), "revoking the refresh token revokes its access token");
 }
+
+async fn get_with_bearer(app: &axum::Router, uri: &str) -> axum::response::Response {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("authorization", format!("Bearer {}", jwt_for(USER)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+async fn register_body(app: &axum::Router, body: serde_json::Value) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/oauth/register")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+fn query_pairs(location: &str) -> Vec<(String, String)> {
+    url::Url::parse(location)
+        .unwrap()
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn authorize_never_redirects_to_unregistered_uri() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let app = router(db().await).await;
+    let client_id = register_client(&app, "http://127.0.0.1/cb").await;
+    let res = get_with_bearer(
+        &app,
+        &format!(
+            "/oauth/authorize?response_type=code&client_id={client_id}&redirect_uri=https://evil.example/cb&scope=mcp:read&resource=https://wrong.example/mcp&code_challenge=abc&code_challenge_method=S256"
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(res.headers().get("location").is_none());
+    let res = get_with_bearer(
+        &app,
+        "/oauth/authorize?response_type=code&client_id=unknown-client&redirect_uri=https://evil.example/cb&scope=mcp:read&code_challenge=abc&code_challenge_method=S256",
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(res.headers().get("location").is_none());
+}
+
+#[tokio::test]
+async fn redirects_preserve_existing_query() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let app = router(db().await).await;
+    let redirect = "http://127.0.0.1/cb?x=1";
+    let client_id = register_client(&app, redirect).await;
+    let state = "a&b c";
+    let q = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("response_type", "code")
+        .append_pair("client_id", &client_id)
+        .append_pair("redirect_uri", redirect)
+        .append_pair("scope", "mcp:read")
+        .append_pair("resource", RESOURCE)
+        .append_pair("code_challenge", "abc")
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("state", state)
+        .finish();
+    let res = get_with_bearer(&app, &format!("/oauth/authorize?{q}")).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let csrf = csrf_cookie(&res);
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("client_id", &client_id)
+        .append_pair("redirect_uri", redirect)
+        .append_pair("scope", "mcp:read")
+        .append_pair("resource", RESOURCE)
+        .append_pair("code_challenge", "abc")
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("state", state)
+        .append_pair("csrf", &csrf)
+        .append_pair("decision", "allow")
+        .finish();
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/oauth/authorize")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("authorization", format!("Bearer {}", jwt_for(USER)))
+                .header("cookie", format!("oauth_csrf={csrf}"))
+                .body(Body::from(form))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+    let loc = res.headers().get("location").unwrap().to_str().unwrap();
+    let pairs = query_pairs(loc);
+    assert!(pairs.contains(&("x".into(), "1".into())));
+    assert!(pairs.iter().any(|(k, v)| k == "code" && !v.is_empty()));
+    assert!(pairs.contains(&("state".into(), state.into())));
+}
+
+#[tokio::test]
+async fn register_rejects_unsafe_redirect_uris() {
+    let _g = ENV.lock().await;
+    set_env();
+    let app = router(db().await).await;
+    let long = format!("https://client.example/{}", "a".repeat(2049));
+    let eleven: Vec<String> = (0..11).map(|i| format!("https://c.example/{i}")).collect();
+    for uris in [
+        json!(["javascript:alert(1)"]),
+        json!(["http://evil.example/cb"]),
+        json!(["https://a.example/cb#frag"]),
+        json!(["/cb"]),
+        json!(eleven),
+        json!([long]),
+    ] {
+        let status = register_body(&app, json!({"redirect_uris": uris, "client_name": "c"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uris}");
+    }
+    let too_long_name = "n".repeat(101);
+    let status = register_body(
+        &app,
+        json!({"redirect_uris": ["https://client.example/cb"], "client_name": too_long_name}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for uri in [
+        "http://127.0.0.1:5000/cb",
+        "http://localhost/cb",
+        "https://client.example/cb",
+        "com.example.app:/cb",
+    ] {
+        let status = register_body(&app, json!({"redirect_uris": [uri], "client_name": "c"})).await;
+        assert_eq!(status, StatusCode::CREATED, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn consent_page_escapes_and_shows_redirect_host() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let app = router(db().await).await;
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/oauth/register")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"redirect_uris":["http://127.0.0.1/cb"],"client_name":"<script>x</script>'"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let client_id = json_body(res).await["client_id"].as_str().unwrap().to_string();
+    let res = get_with_bearer(&app, &authorize_uri(&client_id, "abc")).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let html = text_body(res).await;
+    assert!(html.contains("&lt;script&gt;"));
+    assert!(html.contains("&#39;"));
+    assert!(!html.contains("<script>"));
+    assert!(html.contains("127.0.0.1"));
+    assert!(html.contains("not verified"));
+}
+
+#[tokio::test]
+async fn consent_post_rejects_foreign_origin() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let app = router(db().await).await;
+    let client_id = register_client(&app, "http://127.0.0.1/cb").await;
+    let res = get_with_bearer(&app, &authorize_uri(&client_id, "abc")).await;
+    let csrf = csrf_cookie(&res);
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/oauth/authorize")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("origin", "https://evil.example")
+                .header("authorization", format!("Bearer {}", jwt_for(USER)))
+                .header("cookie", format!("oauth_csrf={csrf}"))
+                .body(Body::from(format!(
+                    "{}&csrf={csrf}&decision=allow",
+                    consent_fields(&client_id, "abc")
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert!(res.headers().get("location").is_none());
+}
+
+#[tokio::test]
+async fn consent_post_without_session_redirects_with_query() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let app = router(db().await).await;
+    let client_id = register_client(&app, "http://127.0.0.1/cb").await;
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/oauth/authorize")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", "oauth_csrf=nonce")
+                .body(Body::from(format!(
+                    "{}&csrf=nonce&decision=allow",
+                    consent_fields(&client_id, "abc")
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+    let loc = res.headers().get("location").unwrap().to_str().unwrap();
+    assert!(loc.starts_with("/admin/login?"));
+    let pairs = query_pairs(&format!("http://web.example{loc}"));
+    let from = &pairs.iter().find(|(k, _)| k == "from").unwrap().1;
+    assert!(from.starts_with("/oauth/authorize?"), "{from}");
+    let inner = query_pairs(&format!("http://web.example{from}"));
+    assert!(inner.contains(&("client_id".into(), client_id.clone())));
+    assert!(inner.contains(&("redirect_uri".into(), "http://127.0.0.1/cb".into())));
+    assert!(inner.contains(&("code_challenge".into(), "abc".into())));
+}
+
+#[tokio::test]
+async fn consent_cookies_secure_on_https_issuer() {
+    let _g = ENV.lock().await;
+    set_env();
+    let _roles = mock_roles(true).await;
+    let conn = db().await;
+    std::env::set_var("OAUTH_ISSUER", "https://cms.example");
+    let https_app = router(conn.clone()).await;
+    set_env();
+    let http_app = router(conn).await;
+    let client_id = register_client(&http_app, "http://127.0.0.1/cb").await;
+    let res = get_with_bearer(&https_app, &authorize_uri(&client_id, "abc")).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let cookie = res.headers().get("set-cookie").unwrap().to_str().unwrap();
+    assert!(cookie.starts_with("oauth_csrf="));
+    assert!(cookie.contains("; Secure"), "{cookie}");
+    let res = get_with_bearer(&http_app, &authorize_uri(&client_id, "abc")).await;
+    let cookie = res.headers().get("set-cookie").unwrap().to_str().unwrap();
+    assert!(!cookie.contains("Secure"), "{cookie}");
+}

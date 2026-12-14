@@ -1,20 +1,27 @@
+//! `GET` / `POST /oauth/authorize`: consent page and code issue.
+//!
+//! Nothing is ever redirected to a `redirect_uri` until the client exists and the URI
+//! exactly matches one it registered (R11a); until then errors are a 400 page.
+
 use std::sync::Arc;
 
 use axum::{
     extract::{Query, State},
     http::{header, HeaderMap, StatusCode},
-    response::{Html, IntoResponse, Redirect},
+    response::{Html, IntoResponse, Redirect, Response},
     Extension, Form,
 };
 use domain_interface::DomainContext;
 use serde::{Deserialize, Serialize};
 
 use crate::current_roles::{has_writer_or_admin, CurrentRoleLookup};
-use crate::oauth_secrets::{generate_secret, OAuthSecretPurpose};
+use crate::oauth_secrets::generate_secret;
 use crate::validate_supabase_token;
 
+use super::consent_page::{consent_html, error_html};
 use super::rate_limit::{ClientAddr, RateLimiter};
-use super::{store, OAuthConfig, SCOPE_MCP_READ};
+use super::store::{self, OauthClient};
+use super::{OAuthConfig, SCOPE_MCP_READ};
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct AuthorizeQuery {
@@ -41,39 +48,131 @@ pub struct ConsentForm {
     pub decision: String,
 }
 
-fn pct(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
+/// An authorization request from the query (GET) or the consent form (POST).
+#[derive(Debug, Clone, Default)]
+pub struct AuthorizationRequest {
+    pub response_type: String,
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub scope: String,
+    pub resource: String,
+    pub code_challenge: String,
+    pub code_challenge_method: String,
+    pub state: Option<String>,
 }
 
-fn login_redirect(headers: &HeaderMap, original_query: &str) -> axum::response::Response {
-    let path = format!("/oauth/authorize?{original_query}");
-    let from = pct(&path);
-    let location = format!("/admin/login?from={from}");
-    let _ = headers;
-    Redirect::temporary(&location).into_response()
-}
-
-fn oauth_error(redirect_uri: Option<&str>, error: &str, state: Option<&str>) -> axum::response::Response {
-    if let Some(uri) = redirect_uri {
-        if !uri.is_empty() {
-            let mut loc = format!("{uri}?error={error}");
-            if let Some(s) = state {
-                loc.push_str("&state=");
-                loc.push_str(&pct(s));
-            }
-            return Redirect::temporary(&loc).into_response();
+impl From<AuthorizeQuery> for AuthorizationRequest {
+    fn from(q: AuthorizeQuery) -> Self {
+        Self {
+            response_type: q.response_type.unwrap_or_default(),
+            client_id: q.client_id.unwrap_or_default(),
+            redirect_uri: q.redirect_uri.unwrap_or_default(),
+            scope: q.scope.unwrap_or_default(),
+            resource: q.resource.unwrap_or_default(),
+            code_challenge: q.code_challenge.unwrap_or_default(),
+            code_challenge_method: q.code_challenge_method.unwrap_or_default(),
+            state: q.state,
         }
     }
-    (StatusCode::BAD_REQUEST, error.to_string()).into_response()
+}
+
+impl From<&ConsentForm> for AuthorizationRequest {
+    fn from(f: &ConsentForm) -> Self {
+        Self {
+            response_type: "code".into(),
+            client_id: f.client_id.clone(),
+            redirect_uri: f.redirect_uri.clone(),
+            scope: f.scope.clone(),
+            resource: f.resource.clone(),
+            code_challenge: f.code_challenge.clone(),
+            code_challenge_method: f.code_challenge_method.clone(),
+            state: f.state.clone().filter(|s| !s.is_empty()),
+        }
+    }
+}
+
+impl AuthorizationRequest {
+    /// The `/oauth/authorize?` query that reproduces this request.
+    pub fn to_query(&self) -> String {
+        let mut q = url::form_urlencoded::Serializer::new(String::new());
+        q.append_pair("response_type", &self.response_type)
+            .append_pair("client_id", &self.client_id)
+            .append_pair("redirect_uri", &self.redirect_uri)
+            .append_pair("scope", &self.scope)
+            .append_pair("resource", &self.resource)
+            .append_pair("code_challenge", &self.code_challenge)
+            .append_pair("code_challenge_method", &self.code_challenge_method);
+        if let Some(state) = &self.state {
+            q.append_pair("state", state);
+        }
+        q.finish()
+    }
+
+    fn validate(&self, cfg: &OAuthConfig) -> Result<(), &'static str> {
+        if self.response_type != "code" {
+            return Err("unsupported_response_type");
+        }
+        if self.code_challenge_method != "S256" || self.code_challenge.is_empty() {
+            return Err("invalid_request");
+        }
+        if self.resource != cfg.resource_url {
+            return Err("invalid_target");
+        }
+        if self.scope != SCOPE_MCP_READ {
+            return Err("invalid_scope");
+        }
+        Ok(())
+    }
+}
+
+/// What a request that passed every check carries forward.
+#[derive(Debug)]
+pub struct Preflight {
+    pub client: OauthClient,
+    pub sub: String,
+}
+
+fn page(status: StatusCode, title: &str, detail: &str) -> Response {
+    (status, Html(error_html(title, detail))).into_response()
+}
+
+fn too_many() -> Response {
+    (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response()
+}
+
+fn server_error(context: &'static str) -> Response {
+    tracing::error!(context, "oauth authorize server error");
+    page(StatusCode::INTERNAL_SERVER_ERROR, "Server error", "Try again later.")
+}
+
+/// Append `params` to `uri`, keeping any query it already has.
+pub fn redirect_with(uri: &str, params: &[(&str, &str)]) -> Response {
+    let Ok(mut url) = url::Url::parse(uri) else {
+        return page(StatusCode::BAD_REQUEST, "Invalid request", "invalid redirect_uri");
+    };
+    {
+        let mut pairs = url.query_pairs_mut();
+        for (k, v) in params {
+            pairs.append_pair(k, v);
+        }
+    }
+    Redirect::temporary(url.as_str()).into_response()
+}
+
+fn redirect_error(req: &AuthorizationRequest, error: &str) -> Response {
+    let mut params = vec![("error", error)];
+    if let Some(state) = &req.state {
+        params.push(("state", state));
+    }
+    redirect_with(&req.redirect_uri, &params)
+}
+
+fn login_redirect(cfg: &OAuthConfig, query: &str) -> Response {
+    let from: String =
+        url::form_urlencoded::byte_serialize(format!("/oauth/authorize?{query}").as_bytes())
+            .collect();
+    let sep = if cfg.login_url.contains('?') { '&' } else { '?' };
+    Redirect::temporary(&format!("{}{sep}from={from}", cfg.login_url)).into_response()
 }
 
 async fn session_sub(cfg: &OAuthConfig, headers: &HeaderMap) -> Option<String> {
@@ -95,62 +194,57 @@ async fn session_sub(cfg: &OAuthConfig, headers: &HeaderMap) -> Option<String> {
         .map(|c| c.sub)
 }
 
-fn validate_request(cfg: &OAuthConfig, q: &AuthorizeQuery) -> Result<(), &'static str> {
-    if q.response_type.as_deref() != Some("code") {
-        return Err("unsupported_response_type");
+/// Current writer / administrator role, logged with a reason code on denial.
+async fn role_allowed(sub: &str) -> bool {
+    let Some(lookup) = CurrentRoleLookup::from_env() else {
+        tracing::warn!(reason = "role_lookup_unconfigured", "oauth authorize denied");
+        return false;
+    };
+    let Some(roles) = lookup.roles(sub).await else {
+        tracing::warn!(sub = %sub, reason = "role_lookup_denied", "oauth authorize denied");
+        return false;
+    };
+    if !has_writer_or_admin(&roles) {
+        tracing::warn!(sub = %sub, reason = "role_missing", "oauth authorize denied");
+        return false;
     }
-    if q.code_challenge_method.as_deref() != Some("S256") || q.code_challenge.as_deref().unwrap_or("").is_empty()
-    {
-        return Err("invalid_request");
-    }
-    let resource = q.resource.as_deref().unwrap_or("");
-    if resource != cfg.resource_url {
-        return Err("invalid_target");
-    }
-    let scope = q.scope.as_deref().unwrap_or("");
-    if scope != SCOPE_MCP_READ {
-        return Err("invalid_scope");
-    }
-    Ok(())
+    true
 }
 
-fn consent_html(q: &AuthorizeQuery, client_name: &str, csrf: &str) -> String {
-    let state = q.state.clone().unwrap_or_default();
-    format!(
-        r#"<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Allow MCP access</title></head>
-<body>
-<h1>Allow MCP access</h1>
-<p>Client <strong>{name}</strong> wants <code>mcp:read</code> on <code>{resource}</code>.</p>
-<form method="post" action="/oauth/authorize">
-<input type="hidden" name="client_id" value="{client_id}">
-<input type="hidden" name="redirect_uri" value="{redirect}">
-<input type="hidden" name="scope" value="{scope}">
-<input type="hidden" name="resource" value="{resource}">
-<input type="hidden" name="code_challenge" value="{challenge}">
-<input type="hidden" name="code_challenge_method" value="S256">
-<input type="hidden" name="state" value="{state}">
-<input type="hidden" name="csrf" value="{csrf}">
-<button type="submit" name="decision" value="allow">Allow</button>
-<button type="submit" name="decision" value="deny">Deny</button>
-</form>
-</body></html>"#,
-        name = html_escape(client_name),
-        resource = html_escape(&q.resource.clone().unwrap_or_default()),
-        client_id = html_escape(&q.client_id.clone().unwrap_or_default()),
-        redirect = html_escape(&q.redirect_uri.clone().unwrap_or_default()),
-        scope = html_escape(&q.scope.clone().unwrap_or_default()),
-        challenge = html_escape(&q.code_challenge.clone().unwrap_or_default()),
-        state = html_escape(&state),
-        csrf = html_escape(csrf),
-    )
+/// Client, exact redirect match, protocol checks, session and role, in that order.
+pub async fn preflight(
+    ctx: &DomainContext,
+    cfg: &OAuthConfig,
+    headers: &HeaderMap,
+    req: &AuthorizationRequest,
+) -> Result<Preflight, Response> {
+    let client = match store::get_client(ctx.conn.as_ref(), &req.client_id).await {
+        Ok(Some(client)) => client,
+        Ok(None) => {
+            tracing::warn!(reason = "unknown_client", "oauth authorize refused");
+            return Err(page(StatusCode::BAD_REQUEST, "Invalid request", "unknown client"));
+        }
+        Err(_) => return Err(server_error("authorize: client lookup")),
+    };
+    if !client.redirect_uris.iter().any(|u| u == &req.redirect_uri) {
+        tracing::warn!(reason = "redirect_mismatch", "oauth authorize refused");
+        return Err(page(StatusCode::BAD_REQUEST, "Invalid request", "invalid redirect_uri"));
+    }
+    if let Err(error) = req.validate(cfg) {
+        return Err(redirect_error(req, error));
+    }
+    let Some(sub) = session_sub(cfg, headers).await else {
+        return Err(login_redirect(cfg, &req.to_query()));
+    };
+    if !role_allowed(&sub).await {
+        return Err(page(StatusCode::FORBIDDEN, "Access denied", "access_denied"));
+    }
+    Ok(Preflight { client, sub })
 }
 
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+fn csrf_cookie(cfg: &OAuthConfig, csrf: &str) -> String {
+    let secure = if cfg.secure_cookies { "; Secure" } else { "" };
+    format!("oauth_csrf={csrf}; Path=/oauth; HttpOnly; SameSite=Lax{secure}")
 }
 
 pub async fn authorize_get(
@@ -160,47 +254,83 @@ pub async fn authorize_get(
     ClientAddr(peer): ClientAddr,
     headers: HeaderMap,
     Query(q): Query<AuthorizeQuery>,
-) -> axum::response::Response {
+) -> Response {
     if !limiter.allow(&cfg, &headers, peer, "authorize") {
-        return (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response();
+        return too_many();
     }
-    let original = serde_urlencoded::to_string(&q).unwrap_or_default();
-    if let Err(e) = validate_request(&cfg, &q) {
-        return oauth_error(q.redirect_uri.as_deref(), e, q.state.as_deref());
-    }
-    let Some(client_id) = q.client_id.clone() else {
-        return oauth_error(None, "invalid_request", q.state.as_deref());
+    let req = AuthorizationRequest::from(q);
+    let pre = match preflight(&ctx, &cfg, &headers, &req).await {
+        Ok(pre) => pre,
+        Err(response) => return response,
     };
-    let redirect = q.redirect_uri.clone().unwrap_or_default();
-    let Ok(Some(client)) = store::get_client(ctx.conn.as_ref(), &client_id).await else {
-        return oauth_error(None, "invalid_client", q.state.as_deref());
-    };
-    if !client.redirect_uris.iter().any(|u| u == &redirect) {
-        return (StatusCode::BAD_REQUEST, "invalid redirect_uri").into_response();
-    }
-    let Some(sub) = session_sub(&cfg, &headers).await else {
-        return login_redirect(&headers, &original);
-    };
-    let Some(lookup) = CurrentRoleLookup::from_env() else {
-        return (StatusCode::FORBIDDEN, "access_denied").into_response();
-    };
-    let Some(roles) = lookup.roles(&sub).await else {
-        return (StatusCode::FORBIDDEN, "access_denied").into_response();
-    };
-    if !has_writer_or_admin(&roles) {
-        return (StatusCode::FORBIDDEN, "access_denied").into_response();
-    }
     let Ok(csrf) = generate_secret() else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "server_error").into_response();
+        return server_error("authorize: rng");
     };
-    let html = consent_html(&q, &client.name, &csrf);
-    let cookie = format!("oauth_csrf={csrf}; Path=/oauth; HttpOnly; SameSite=Lax");
+    let html = consent_html(&req, &pre.client, &csrf);
     (
         StatusCode::OK,
-        [(header::SET_COOKIE, cookie)],
+        [(header::SET_COOKIE, csrf_cookie(&cfg, &csrf))],
         Html(html),
     )
         .into_response()
+}
+
+fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let prefix = format!("{name}=");
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|part| part.trim().strip_prefix(prefix.as_str()))
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// The double-submit CSRF value: cookie and form must match and be non-empty.
+fn csrf_valid(headers: &HeaderMap, form_csrf: &str) -> bool {
+    cookie_value(headers, "oauth_csrf")
+        .is_some_and(|c| !c.is_empty() && constant_time_eq(c.as_bytes(), form_csrf.as_bytes()))
+}
+
+/// A cross-site POST carries a foreign `Origin`; no `Origin` is allowed (older clients).
+fn origin_allowed(cfg: &OAuthConfig, headers: &HeaderMap) -> bool {
+    match headers.get(header::ORIGIN).map(|v| v.to_str()) {
+        None => true,
+        Some(Ok(origin)) => origin.eq_ignore_ascii_case(&cfg.issuer_origin),
+        Some(Err(_)) => false,
+    }
+}
+
+async fn issue_code(
+    ctx: &DomainContext,
+    cfg: &OAuthConfig,
+    req: &AuthorizationRequest,
+    sub: &str,
+) -> Response {
+    let Ok(code) = generate_secret() else {
+        return server_error("authorize: rng");
+    };
+    let new_code = store::NewCode {
+        code: &code,
+        client_id: &req.client_id,
+        redirect_uri: &req.redirect_uri,
+        resource: &req.resource,
+        scope: &req.scope,
+        sub,
+        code_challenge: &req.code_challenge,
+    };
+    if store::insert_code(ctx.conn.as_ref(), &cfg.key, &new_code).await.is_err() {
+        return server_error("authorize: insert code");
+    }
+    tracing::info!(sub = %sub, client_id = %req.client_id, "oauth authorization code issued");
+    let mut params = vec![("code", code.as_str())];
+    if let Some(state) = &req.state {
+        params.push(("state", state));
+    }
+    redirect_with(&req.redirect_uri, &params)
 }
 
 pub async fn authorize_post(
@@ -210,87 +340,24 @@ pub async fn authorize_post(
     ClientAddr(peer): ClientAddr,
     headers: HeaderMap,
     Form(form): Form<ConsentForm>,
-) -> axum::response::Response {
+) -> Response {
     if !limiter.allow(&cfg, &headers, peer, "authorize") {
-        return (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response();
+        return too_many();
     }
-    let cookie_csrf = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).and_then(|c| {
-        c.split(';').find_map(|part| {
-            part.trim().strip_prefix("oauth_csrf=")
-        })
-    });
-    let key = &cfg.key;
-    let valid = cookie_csrf
-        .map(|c| {
-            c == form.csrf
-                && key.hash(OAuthSecretPurpose::CsrfNonce, c)
-                    == key.hash(OAuthSecretPurpose::CsrfNonce, &form.csrf)
-        })
-        .unwrap_or(false);
-    if !valid || form.csrf.is_empty() {
-        return (StatusCode::FORBIDDEN, "invalid csrf").into_response();
+    if !origin_allowed(&cfg, &headers) {
+        tracing::warn!(reason = "foreign_origin", "oauth consent refused");
+        return page(StatusCode::FORBIDDEN, "Forbidden", "origin not allowed");
     }
-    let q = AuthorizeQuery {
-        response_type: Some("code".into()),
-        client_id: Some(form.client_id.clone()),
-        redirect_uri: Some(form.redirect_uri.clone()),
-        scope: Some(form.scope.clone()),
-        resource: Some(form.resource.clone()),
-        code_challenge: Some(form.code_challenge.clone()),
-        code_challenge_method: Some(form.code_challenge_method.clone()),
-        state: form.state.clone(),
-    };
-    if let Err(e) = validate_request(&cfg, &q) {
-        return oauth_error(Some(&form.redirect_uri), e, form.state.as_deref());
+    if !csrf_valid(&headers, &form.csrf) {
+        return page(StatusCode::FORBIDDEN, "Forbidden", "invalid csrf");
     }
-    let Ok(Some(client)) = store::get_client(ctx.conn.as_ref(), &form.client_id).await else {
-        return oauth_error(None, "invalid_client", form.state.as_deref());
+    let req = AuthorizationRequest::from(&form);
+    let pre = match preflight(&ctx, &cfg, &headers, &req).await {
+        Ok(pre) => pre,
+        Err(response) => return response,
     };
-    if !client.redirect_uris.iter().any(|u| u == &form.redirect_uri) {
-        return (StatusCode::BAD_REQUEST, "invalid redirect_uri").into_response();
-    }
-    let Some(sub) = session_sub(&cfg, &headers).await else {
-        return login_redirect(&headers, "");
-    };
-    let Some(lookup) = CurrentRoleLookup::from_env() else {
-        return (StatusCode::FORBIDDEN, "access_denied").into_response();
-    };
-    let Some(roles) = lookup.roles(&sub).await else {
-        return (StatusCode::FORBIDDEN, "access_denied").into_response();
-    };
-    if !has_writer_or_admin(&roles) {
-        return oauth_error(Some(&form.redirect_uri), "access_denied", form.state.as_deref());
-    }
     if form.decision != "allow" {
-        return oauth_error(Some(&form.redirect_uri), "access_denied", form.state.as_deref());
+        return redirect_error(&req, "access_denied");
     }
-    let Ok(code) = generate_secret() else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "server_error").into_response();
-    };
-    let new_code = store::NewCode {
-        code: &code,
-        client_id: &form.client_id,
-        redirect_uri: &form.redirect_uri,
-        resource: &form.resource,
-        scope: &form.scope,
-        sub: &sub,
-        code_challenge: &form.code_challenge,
-    };
-    if store::insert_code(ctx.conn.as_ref(), key, &new_code)
-        .await
-        .is_err()
-    {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "server_error").into_response();
-    }
-    tracing::info!(sub = %sub, client_id = %form.client_id, "oauth authorization code issued");
-    let mut loc = format!(
-        "{}?code={}",
-        form.redirect_uri,
-        pct(&code)
-    );
-    if let Some(s) = form.state {
-        loc.push_str("&state=");
-        loc.push_str(&pct(&s));
-    }
-    Redirect::temporary(&loc).into_response()
+    issue_code(&ctx, &cfg, &req, &pre.sub).await
 }

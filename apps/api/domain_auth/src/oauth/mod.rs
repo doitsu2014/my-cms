@@ -3,6 +3,7 @@
 
 pub mod authorize;
 pub mod config;
+pub mod consent_page;
 pub mod error;
 pub mod metadata;
 pub mod migrations;
