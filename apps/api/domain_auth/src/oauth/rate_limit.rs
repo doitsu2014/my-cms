@@ -121,8 +121,7 @@ pub fn client_key(cfg: &OAuthConfig, headers: &HeaderMap, peer: Option<SocketAdd
             .filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(','))
             .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .last();
+            .rfind(|v| !v.is_empty());
         if let Some(ip) = forwarded {
             return ip.to_string();
         }
@@ -154,16 +153,7 @@ mod tests {
     use axum::http::HeaderValue;
 
     fn cfg(proxied: bool) -> OAuthConfig {
-        let host = if proxied { "0.0.0.0" } else { "127.0.0.1" };
-        OAuthConfig::from_lookup(|k| match k {
-            "OAUTH_ISSUER" => Some("https://cms.example".into()),
-            "MCP_RESOURCE_URL" => Some("https://cms.example/mcp".into()),
-            "SUPABASE_JWT_SECRET" => Some("gotrue-jwt-secret-not-oauth-key!!".into()),
-            "OAUTH_SECRET_KEY" => Some("oauth-secret-key-32-bytes-minimum!".into()),
-            "HOST" => Some(host.into()),
-            _ => None,
-        })
-        .unwrap()
+        super::super::config::test_config(proxied)
     }
 
     fn xff(value: &str) -> HeaderMap {

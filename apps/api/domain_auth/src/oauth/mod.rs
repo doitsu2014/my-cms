@@ -16,11 +16,9 @@ pub mod token;
 
 use std::sync::Arc;
 
-use axum::{
-    middleware,
-    routing::{get, post},
-    Extension, Router,
-};
+use axum::routing::get;
+use axum::routing::post;
+use axum::{middleware, Extension, Router};
 use domain_interface::{DomainContext, Mount, RouteRegistration};
 
 pub use config::{OAuthConfig, OAuthConfigError};

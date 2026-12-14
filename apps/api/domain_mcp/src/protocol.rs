@@ -54,6 +54,7 @@ pub async fn mcp_post(
     }
 }
 
+#[allow(clippy::result_large_err)] // the error is the finished response
 fn parse_rpc(body: &[u8]) -> Result<RpcRequest, Response> {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return Err((
@@ -74,6 +75,7 @@ fn parse_rpc(body: &[u8]) -> Result<RpcRequest, Response> {
 }
 
 /// Bearer → verified subject (GoTrue JWTs are refused).
+#[allow(clippy::result_large_err)] // the error is the finished response
 async fn authenticate(
     cfg: &McpConfig,
     ctx: &DomainContext,
@@ -99,6 +101,7 @@ async fn authenticate(
 }
 
 /// Current CMS role for the subject (R5 exception 1: role lookup reads env per call).
+#[allow(clippy::result_large_err)] // the error is the finished response
 async fn authorize_actor(subject: String, id: &Value) -> Result<AuthenticatedActor, Response> {
     let Some(lookup) = CurrentRoleLookup::from_env() else {
         return Err(json_error(StatusCode::UNAUTHORIZED, id.clone(), "role lookup unavailable"));

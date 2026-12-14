@@ -193,6 +193,8 @@ async fn role_allowed(sub: &str) -> bool {
 }
 
 /// Client, exact redirect match, protocol checks, session and role, in that order.
+/// The error is the finished response (axum early-return idiom).
+#[allow(clippy::result_large_err)]
 pub async fn preflight(
     ctx: &DomainContext,
     cfg: &OAuthConfig,

@@ -93,7 +93,7 @@ fn current_roles(user: &Value, id: Uuid) -> Option<Vec<String>> {
     if Uuid::parse_str(user.get("id")?.as_str()?).ok()? != id {
         return None;
     }
-    if !user.get("deleted_at").map_or(true, Value::is_null) {
+    if !user.get("deleted_at").is_none_or(Value::is_null) {
         return None;
     }
     {

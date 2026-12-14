@@ -148,6 +148,21 @@ impl OAuthConfig {
     }
 }
 
+/// An https configuration for unit tests; `proxied` picks a non-loopback bind.
+#[cfg(test)]
+pub(crate) fn test_config(proxied: bool) -> OAuthConfig {
+    let host = if proxied { "0.0.0.0" } else { "127.0.0.1" };
+    OAuthConfig::from_lookup(|k| match k {
+        "OAUTH_ISSUER" => Some("https://cms.example".into()),
+        "MCP_RESOURCE_URL" => Some("https://cms.example/mcp".into()),
+        "SUPABASE_JWT_SECRET" => Some("gotrue-jwt-secret-not-oauth-key!!".into()),
+        "OAUTH_SECRET_KEY" => Some("oauth-secret-key-32-bytes-minimum!".into()),
+        "HOST" => Some(host.into()),
+        _ => None,
+    })
+    .unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
