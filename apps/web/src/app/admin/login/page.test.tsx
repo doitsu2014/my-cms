@@ -5,13 +5,22 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { toast } from 'sonner';
 
 const signInWithPassword = vi.fn();
+const getSession = vi.fn();
+const submitOAuthHandoff = vi.fn();
 
 vi.mock('@/auth/supabase', () => ({
   getSupabaseClient: () => ({
     auth: {
       signInWithPassword,
+      getSession,
     },
   }),
+}));
+
+vi.mock('@/auth/oauth-handoff', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/auth/oauth-handoff')>()),
+  oauthHandoffBase: () => 'https://cms.example',
+  submitOAuthHandoff: (...args: unknown[]) => submitOAuthHandoff(...args),
 }));
 
 vi.mock('sonner', () => ({
@@ -36,6 +45,10 @@ function renderAt(initialEntry: string) {
           path="/admin/posts"
           element={<div data-testid="admin-posts">Admin Posts</div>}
         />
+        <Route
+          path="/oauth/authorize"
+          element={<div data-testid="spa-authorize">SPA authorize route</div>}
+        />
       </Routes>
     </MemoryRouter>,
   );
@@ -44,6 +57,9 @@ function renderAt(initialEntry: string) {
 describe('AdminLoginPage', () => {
   beforeEach(() => {
     signInWithPassword.mockReset();
+    getSession.mockReset();
+    getSession.mockResolvedValue({ data: { session: null } });
+    submitOAuthHandoff.mockReset();
     vi.mocked(toast.error).mockReset();
   });
 
@@ -140,5 +156,61 @@ describe('AdminLoginPage', () => {
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
     expect(await screen.findByTestId('admin-landing')).toBeInTheDocument();
+  });
+
+  describe('MCP OAuth return', () => {
+    const authorize = '/oauth/authorize?client_id=c&state=s';
+    const loginUrl = `/admin/login?from=${encodeURIComponent(authorize)}`;
+
+    async function signIn() {
+      const user = userEvent.setup();
+      renderAt(loginUrl);
+      await user.type(screen.getByLabelText(/email/i), 'admin@example.com');
+      await user.type(screen.getByLabelText(/password/i), 'password123');
+      await user.click(screen.getByRole('button', { name: /^sign in$/i }));
+    }
+
+    it('shows that an MCP client asked to connect', () => {
+      renderAt(loginUrl);
+      expect(screen.getByRole('note')).toHaveTextContent(/an mcp client asked to connect/i);
+    });
+
+    it('hands off to the OAuth server after sign-in instead of navigating', async () => {
+      signInWithPassword.mockResolvedValue({
+        data: { session: { access_token: 'gotrue-jwt' } },
+        error: null,
+      });
+      await signIn();
+
+      await waitFor(() => {
+        expect(submitOAuthHandoff).toHaveBeenCalledWith('https://cms.example', 'gotrue-jwt', authorize);
+      });
+      expect(screen.queryByTestId('spa-authorize')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('admin-landing')).not.toBeInTheDocument();
+    });
+
+    it('still navigates to a non-OAuth from without a handoff', async () => {
+      signInWithPassword.mockResolvedValue({ data: {}, error: null });
+      const user = userEvent.setup();
+      renderAt('/admin/login?from=/admin/posts');
+      await user.type(screen.getByLabelText(/email/i), 'admin@example.com');
+      await user.type(screen.getByLabelText(/password/i), 'password123');
+      await user.click(screen.getByRole('button', { name: /sign in/i }));
+
+      expect(await screen.findByTestId('admin-posts')).toBeInTheDocument();
+      expect(submitOAuthHandoff).not.toHaveBeenCalled();
+      expect(getSession).not.toHaveBeenCalled();
+    });
+
+    it('offers a continue button to an already signed-in visitor without auto-submitting', async () => {
+      getSession.mockResolvedValue({ data: { session: { access_token: 'existing-jwt' } } });
+      const user = userEvent.setup();
+      renderAt(loginUrl);
+
+      const button = await screen.findByRole('button', { name: /continue to authorization/i });
+      expect(submitOAuthHandoff).not.toHaveBeenCalled();
+      await user.click(button);
+      expect(submitOAuthHandoff).toHaveBeenCalledWith('https://cms.example', 'existing-jwt', authorize);
+    });
   });
 });

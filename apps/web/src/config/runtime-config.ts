@@ -17,6 +17,8 @@ export interface AppConfig {
   graphqlCacheApiUrl?: string;
   restApiUrl: string;
   mediaUploadApiUrl?: string;
+  /** CMS OAuth server origin for the MCP sign-in handoff; defaults to `restApiUrl`. */
+  oauthIssuerUrl?: string;
 }
 
 declare global {
@@ -43,6 +45,7 @@ export const getConfig = (): AppConfig => {
     graphqlCacheApiUrl: import.meta.env.PUBLIC_GRAPHQL_CACHE_API_URL,
     restApiUrl: import.meta.env.PUBLIC_REST_API_URL || '',
     mediaUploadApiUrl: import.meta.env.PUBLIC_MEDIA_UPLOAD_API_URL,
+    oauthIssuerUrl: import.meta.env.PUBLIC_OAUTH_ISSUER_URL,
   };
 };
 
