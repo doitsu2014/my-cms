@@ -1,0 +1,56 @@
+{
+  "id": "improve-oauth-solution",
+  "title": "improve-oauth-solution",
+  "parent": null,
+  "created": "2026-12-14T08:28:08.338Z",
+  "stage": "design",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "Admin",
+      "origin": "claude-session",
+      "at": "2026-12-14T08:47:42.299Z"
+    },
+    "design": {
+      "status": "pending"
+    },
+    "build": {
+      "status": "pending"
+    },
+    "test": {
+      "status": "pending"
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-14T08:28:08.338Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-14T08:36:13.935Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-14T08:47:42.299Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "Admin",
+      "via": "ask",
+      "origin": "claude-session"
+    }
+  ]
+}
