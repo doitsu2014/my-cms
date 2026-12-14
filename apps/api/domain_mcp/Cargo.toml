@@ -39,3 +39,4 @@ jsonwebtoken = "9.3.1"
 test_helpers = { path = "../test_helpers" }
 tower = { version = "0.5", features = ["util"] }
 wiremock = "0.6"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std", "fmt"] }

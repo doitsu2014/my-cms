@@ -7,6 +7,8 @@ use axum::http::{Request, StatusCode};
 use domain_auth::oauth::migrations as oauth_migrations;
 use domain_auth::oauth::store;
 use domain_auth::oauth_secrets::{generate_secret, oauth_key_from_env};
+use domain_auth::DomainAuthService;
+use domain_interface::DomainService;
 use domain_interface::DomainContext;
 use domain_mcp::credentials::{hmac_key_from_env, issue};
 use domain_mcp::migrations;
@@ -71,6 +73,15 @@ async fn app(conn: DatabaseConnection) -> axum::Router {
     axum::Router::new()
         .route("/mcp", axum::routing::post(mcp_post))
         .with_state(ctx)
+}
+
+async fn app_with_oauth(conn: DatabaseConnection) -> axum::Router {
+    let ctx = ctx(conn);
+    let mut app = axum::Router::new().route("/mcp", axum::routing::post(mcp_post));
+    for r in DomainAuthService::new().register_routes(&ctx) {
+        app = app.merge(r.router);
+    }
+    app.with_state(ctx)
 }
 
 async fn json_body(res: axum::response::Response) -> Value {
@@ -199,6 +210,30 @@ async fn oauth_and_legacy_bearers_work_and_revoke_blocks() {
     let issued = issue(&conn, &hmac, USER, RESOURCE).await.unwrap();
     let app = app(conn.clone()).await;
 
+    let log_buf = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    #[derive(Clone)]
+    struct Capture(std::sync::Arc<std::sync::Mutex<String>>);
+    impl std::io::Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().push_str(&String::from_utf8_lossy(buf));
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+        type Writer = Capture;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(Capture(log_buf.clone()))
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let _log = tracing::subscriber::set_default(subscriber);
+
     let tools = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}).to_string();
     let res = app
         .clone()
@@ -216,6 +251,10 @@ async fn oauth_and_legacy_bearers_work_and_revoke_blocks() {
     assert_eq!(res.status(), StatusCode::OK);
     let body = json_body(res).await;
     assert!(body["result"]["tools"].is_array());
+    let logs = log_buf.lock().unwrap().clone();
+    assert!(logs.contains("mcp request"));
+    assert!(logs.contains(USER));
+    assert!(!logs.contains(&access));
 
     let res = app
         .clone()
@@ -233,6 +272,60 @@ async fn oauth_and_legacy_bearers_work_and_revoke_blocks() {
     assert_eq!(res.status(), StatusCode::OK);
 
     store::revoke_presented(&conn, &key, &access).await.unwrap();
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {access}"))
+                .body(Body::from(tools))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn http_revoke_then_mcp_is_unauthorized() {
+    set_env();
+    let _roles = mock_writer().await;
+    let conn = db().await;
+    let key = oauth_key_from_env().unwrap();
+    let access = generate_secret().unwrap();
+    store::insert_access(&conn, &key, &access, USER, RESOURCE, "mcp:read")
+        .await
+        .unwrap();
+    let app = app_with_oauth(conn).await;
+    let tools = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}).to_string();
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {access}"))
+                .body(Body::from(tools.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/oauth/revoke")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(format!("token={access}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
     let res = app
         .oneshot(
             Request::builder()

@@ -357,6 +357,29 @@ async fn consent_csrf_and_role_denial() {
 async fn code_exchange_refresh_rotate_and_logs_omit_secrets() {
     let _g = ENV.lock().await;
     set_env();
+    let log_buf = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    #[derive(Clone)]
+    struct Capture(std::sync::Arc<std::sync::Mutex<String>>);
+    impl std::io::Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().push_str(&String::from_utf8_lossy(buf));
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+        type Writer = Capture;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(Capture(log_buf.clone()))
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let _log = tracing::subscriber::set_default(subscriber);
     let _roles = mock_roles(true).await;
     let conn = db().await;
     let app = router(conn).await;
@@ -512,6 +535,13 @@ async fn code_exchange_refresh_rotate_and_logs_omit_secrets() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let _ = new_refresh;
+    let logs = log_buf.lock().unwrap().clone();
+    assert!(logs.contains("oauth access token issued"));
+    assert!(logs.contains(USER));
+    assert!(!logs.contains(&access));
+    assert!(!logs.contains(&refresh));
+    assert!(!logs.contains(&code));
+    assert!(!logs.contains(verifier));
 }
 
 #[tokio::test]
@@ -535,4 +565,54 @@ async fn token_rejects_wrong_resource() {
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     let body = json_body(res).await;
     assert_eq!(body["error"], "invalid_target");
+}
+
+#[tokio::test]
+async fn token_and_authorize_bursts_return_429() {
+    let _g = ENV.lock().await;
+    set_env();
+    std::env::set_var("OAUTH_RATE_LIMIT_PER_MINUTE", "5");
+    let app = router(db().await).await;
+    let mut last = StatusCode::OK;
+    for _ in 0..20 {
+        last = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/oauth/token")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .header("x-forwarded-for", "198.51.100.88")
+                    .body(Body::from("grant_type=authorization_code&code=x&redirect_uri=http://127.0.0.1/cb&client_id=c&code_verifier=v&resource=http://127.0.0.1:8989/mcp"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status();
+        if last == StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+
+    let mut last = StatusCode::OK;
+    for _ in 0..20 {
+        last = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/oauth/authorize?response_type=code")
+                    .header("x-forwarded-for", "198.51.100.89")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status();
+        if last == StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    std::env::remove_var("OAUTH_RATE_LIMIT_PER_MINUTE");
 }
