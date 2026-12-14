@@ -16,6 +16,7 @@ pub mod current_roles;
 pub mod domain;
 pub mod factory;
 pub mod observability;
+pub mod oauth_secrets;
 pub mod service;
 
 #[cfg(test)]

@@ -1,0 +1,62 @@
+//! Secret generation and keyed hashing for the authorization server.
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use hmac::{Hmac, Mac};
+use rand::{rngs::OsRng, RngCore};
+use sha2::Sha256;
+
+/// Distinguishes OAuth secret classes under the shared keyed hash.
+#[derive(Clone, Copy)]
+pub enum OAuthSecretPurpose {
+    AuthorizationCode,
+    AccessToken,
+    RefreshToken,
+    Transaction,
+    CsrfNonce,
+}
+
+impl OAuthSecretPurpose {
+    fn as_bytes(self) -> &'static [u8] {
+        match self {
+            Self::AuthorizationCode => b"authorization-code",
+            Self::AccessToken => b"access-token",
+            Self::RefreshToken => b"refresh-token",
+            Self::Transaction => b"transaction",
+            Self::CsrfNonce => b"csrf-nonce",
+        }
+    }
+}
+
+/// An AS-only HMAC key, kept separate from existing credential keys.
+#[derive(Clone)]
+pub struct OAuthSecretKey(Vec<u8>);
+
+impl std::fmt::Debug for OAuthSecretKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OAuthSecretKey([REDACTED])")
+    }
+}
+
+impl OAuthSecretKey {
+    pub fn new(key: &[u8], legacy_key: &[u8], gotrue_key: &[u8]) -> Result<Self, &'static str> {
+        if key.len() < 32 || key == legacy_key || key == gotrue_key {
+            return Err("invalid or reused OAuth secret key");
+        }
+        Ok(Self(key.to_vec()))
+    }
+
+    pub fn hash(&self, purpose: OAuthSecretPurpose, secret: &str) -> [u8; 32] {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.0).expect("HMAC accepts any key size");
+        mac.update(purpose.as_bytes());
+        mac.update(&[0]);
+        mac.update(secret.as_bytes());
+        mac.finalize().into_bytes().into()
+    }
+}
+
+/// Generate 256 bits of OS-provided randomness, encoded without padding.
+pub fn generate_secret() -> Result<String, rand::Error> {
+    let mut bytes = [0u8; 32];
+    OsRng.try_fill_bytes(&mut bytes)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
