@@ -14,11 +14,11 @@ data:
   {{- with .AUTHORIZATION_AUDIENCE }}
     AUTHORIZATION_AUDIENCE={{ . }}
   {{- end }}
-  {{- with .OAUTH_ISSUER }}
-    OAUTH_ISSUER={{ . }}
+  {{- if not (hasKey $.Values.secretData "OAUTH_ISSUER") }}
+    OAUTH_ISSUER={{ .OAUTH_ISSUER | default "" }}
   {{- end }}
-  {{- with .MCP_RESOURCE_URL }}
-    MCP_RESOURCE_URL={{ . }}
+  {{- if not (hasKey $.Values.secretData "MCP_RESOURCE_URL") }}
+    MCP_RESOURCE_URL={{ .MCP_RESOURCE_URL | default "" }}
   {{- end }}
   {{- with .OAUTH_LOGIN_URL }}
     OAUTH_LOGIN_URL={{ . }}

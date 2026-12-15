@@ -110,7 +110,8 @@ secretData: {}
 # "Field": "Field"
 
 # Non-secret API settings, appended to the configmap .env after secretData. Empty values are
-# not rendered, so a key already set through secretData keeps working (the first one wins).
+# not rendered, except OAUTH_ISSUER and MCP_RESOURCE_URL, which always render (empty placeholder
+# until set) unless secretData already supplies the same key.
 # Behind an ingress (non-loopback HOST) OAUTH_ISSUER and MCP_RESOURCE_URL must be https.
 appConfig:
   SUPABASE_URL: ""
@@ -121,8 +122,9 @@ appConfig:
   OAUTH_RATE_LIMIT_PER_MINUTE: ""
 
 # Secret API settings, rendered into the <chart>-env Secret and loaded with envFrom.
-# Empty values are not rendered. OAUTH_SECRET_KEY and MCP_CREDENTIAL_HMAC_KEY: two different
-# random keys of at least 32 bytes, both different from SUPABASE_JWT_SECRET.
+# Empty values are not rendered, except OAUTH_SECRET_KEY and MCP_CREDENTIAL_HMAC_KEY, which always
+# render (empty placeholder until set) unless secretData already supplies the same key. Those two must be
+# two different random keys of at least 32 bytes, both different from SUPABASE_JWT_SECRET.
 appSecrets:
   DATABASE_URL: ""
   SUPABASE_SERVICE_ROLE_KEY: ""
