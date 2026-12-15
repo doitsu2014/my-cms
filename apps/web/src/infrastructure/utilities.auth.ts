@@ -1,28 +1,24 @@
-import { getSupabaseClient } from "../auth/supabase";
+import { getCmsAccessToken, refresh } from "../auth/admin-oauth";
 
+/** Headers carry the in-memory CMS access token (D7), never a GoTrue token. */
 export async function getAuthorizationHeader(): Promise<{
   Authorization: string;
 } | null> {
-  const { data } = await getSupabaseClient().auth.getSession();
-  const token = data.session?.access_token;
+  const token = getCmsAccessToken();
   if (!token) return null;
   return { Authorization: `Bearer ${token}` };
 }
 
-export const getAuthHeaders = () => {
-  const supabase = getSupabaseClient();
-
-  return supabase.auth.getSession().then(({ data }) => {
-    const token = data.session?.access_token;
-    if (!token) {
-      console.warn("No authentication token available");
-      return { "Content-Type": "application/json" };
-    }
-    return {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    };
-  });
+export const getAuthHeaders = async () => {
+  const token = getCmsAccessToken();
+  if (!token) {
+    console.warn("No authentication token available");
+    return { "Content-Type": "application/json" };
+  }
+  return {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  };
 };
 
 export const buildHeader = async (
@@ -32,8 +28,7 @@ export const buildHeader = async (
   const header: Record<string, string> = {};
 
   if (includeAuthorizedToken) {
-    const { data } = await getSupabaseClient().auth.getSession();
-    const token = data.session?.access_token;
+    const token = getCmsAccessToken();
     if (token) {
       header["Authorization"] = `Bearer ${token}`;
     }
@@ -46,22 +41,8 @@ export const buildHeader = async (
   return header;
 };
 
-export const isAuthenticated = async (): Promise<boolean> => {
-  const { data } = await getSupabaseClient().auth.getSession();
-  return !!data.session;
-};
+export const isAuthenticated = async (): Promise<boolean> => !!getCmsAccessToken();
 
-export const getToken = async (): Promise<string | undefined> => {
-  const { data } = await getSupabaseClient().auth.getSession();
-  return data.session?.access_token;
-};
+export const getToken = async (): Promise<string | undefined> => getCmsAccessToken() ?? undefined;
 
-export const refreshToken = async (): Promise<boolean> => {
-  try {
-    const { data } = await getSupabaseClient().auth.refreshSession();
-    return !!data.session;
-  } catch (error) {
-    console.error("Failed to refresh token:", error);
-    return false;
-  }
-};
+export const refreshToken = async (): Promise<boolean> => refresh();

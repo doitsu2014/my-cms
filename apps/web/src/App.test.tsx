@@ -7,9 +7,11 @@ const auth = {
   authenticated: true,
   loading: false,
   token: 'tok',
-  userInfo: { name: 'User', email: 'user@example.com' },
-  user: { app_metadata: { roles: [] as string[] } },
+  userInfo: { name: 'User', email: 'user@example.com', roles: [] as string[] },
 };
+
+const beginSignIn = vi.fn();
+vi.mock('@/auth/admin-oauth', () => ({ beginSignIn: (...args: unknown[]) => beginSignIn(...args) }));
 
 vi.mock('@/auth/AuthContext', () => ({
   AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -24,29 +26,30 @@ vi.mock('./app/admin/login/page', () => ({ default: () => <div>login page conten
 describe('App backup route', () => {
   beforeEach(() => {
     auth.authenticated = true;
-    auth.user.app_metadata.roles = [];
+    auth.userInfo.roles = [];
+    beginSignIn.mockReset();
     window.history.pushState({}, '', '/admin/backup');
   });
 
   // TS-35 (UX only; not evidence for server-side authorization)
   it('ts35_backup_route_renders_for_administrators_inside_the_admin_layout', () => {
-    auth.user.app_metadata.roles = [UserRoleEnum.Administrator];
+    auth.userInfo.roles = [UserRoleEnum.Administrator];
     render(<App />);
     expect(screen.getByText('backup page content')).toBeInTheDocument();
     expect(screen.getByTestId('admin-layout')).toContainElement(screen.getByText('backup page content'));
   });
 
   it('ts35_backup_route_shows_access_denied_to_non_administrators', () => {
-    auth.user.app_metadata.roles = [UserRoleEnum.Writer];
+    auth.userInfo.roles = [UserRoleEnum.Writer];
     render(<App />);
     expect(screen.queryByText('backup page content')).not.toBeInTheDocument();
     expect(screen.getByText(/do not have permission/i)).toBeInTheDocument();
   });
 
-  it('ts35_backup_route_redirects_unauthenticated_visitors_to_login', () => {
+  it('ts35_backup_route_sends_unauthenticated_visitors_to_sign_in', () => {
     auth.authenticated = false;
     render(<App />);
     expect(screen.queryByText('backup page content')).not.toBeInTheDocument();
-    expect(screen.getByText('login page content')).toBeInTheDocument();
+    expect(beginSignIn).toHaveBeenCalledWith('/admin/backup');
   });
 });

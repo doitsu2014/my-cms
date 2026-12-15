@@ -24,6 +24,7 @@ import AdminCreateSeoHeadAssetPage from './app/admin/seo/head-assets/create/page
 import AdminEditSeoHeadAssetPage from './app/admin/seo/head-assets/edit/page';
 import AdminBackupPage from './app/admin/backup/page';
 import AdminMcpConnectPage from './app/admin/mcp/page';
+import AdminAuthCallbackPage from './app/admin/auth/callback/page';
 
 const App = () => {
   return (
@@ -51,6 +52,7 @@ const App = () => {
             <Route path="/admin/backup" element={<ProtectedRoute><AdminLayout><AdminOnlyRoute><AdminBackupPage /></AdminOnlyRoute></AdminLayout></ProtectedRoute>} />
             <Route path="/admin/mcp" element={<ProtectedRoute><AdminLayout><AdminMcpConnectPage /></AdminLayout></ProtectedRoute>} />
             <Route path="/admin/login" element={<AdminLoginPage />} />
+            <Route path="/admin/auth/callback" element={<AdminAuthCallbackPage />} />
             <Route path="/" element={<Navigate to="/admin" replace />} />
           </Routes>
         </AuthProvider>

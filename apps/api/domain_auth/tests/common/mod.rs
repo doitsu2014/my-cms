@@ -66,6 +66,10 @@ pub async fn db() -> DatabaseConnection {
 
 /// Router built from the current env (the OAuth config is snapshotted here).
 pub async fn router(conn: DatabaseConnection) -> axum::Router {
+    let cfg = domain_auth::oauth::OAuthConfig::from_env().unwrap();
+    domain_auth::testing::ensure_first_party_client(&conn, &cfg)
+        .await
+        .unwrap();
     let ctx = ctx(conn);
     let regs = DomainAuthService::new().register_routes(&ctx);
     let mut app = axum::Router::new();
@@ -258,8 +262,8 @@ pub async fn authorize_and_consent(
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
-    let loc = res.headers().get("location").unwrap().to_str().unwrap().to_string();
+    assert_eq!(res.status(), StatusCode::OK);
+    let loc = forward_url_from_granted(&text_body(res).await);
     let code = loc
         .split("code=")
         .nth(1)
@@ -270,6 +274,18 @@ pub async fn authorize_and_consent(
         .to_string();
     assert!(!code.contains('.'));
     code
+}
+
+/// The forward URL of the S4 "Access granted" page (its meta refresh target).
+pub fn forward_url_from_granted(body: &str) -> String {
+    let start = body.find("content=\"1;url=").expect("meta refresh") + "content=\"1;url=".len();
+    let end = start + body[start..].find('"').expect("end of meta refresh");
+    body[start..end]
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }
 
 /// POST a form body to `uri`.

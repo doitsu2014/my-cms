@@ -8,8 +8,8 @@ interface AdminOnlyRouteProps {
 }
 
 export function AdminOnlyRoute({ children }: AdminOnlyRouteProps) {
-  const { user } = useAuth();
-  const roles = (user?.app_metadata?.roles ?? []) as string[];
+  const { userInfo } = useAuth();
+  const roles = userInfo?.roles ?? [];
   const isAdmin = roles.includes(UserRoleEnum.Administrator);
 
   if (!isAdmin) {

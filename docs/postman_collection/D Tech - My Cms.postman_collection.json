@@ -756,6 +756,69 @@
 			]
 		},
 		{
+			"name": "OAuth",
+			"item": [
+				{
+					"name": "GET /oauth/grants",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{hostname-my-headless-cms-api}}/oauth/grants",
+							"host": [
+								"{{hostname-my-headless-cms-api}}"
+							],
+							"path": [
+								"oauth",
+								"grants"
+							]
+						},
+						"description": "Connected apps of the signed-in user: client_id, name, connected_at, last_used_at, status. Bearer: a CMS API token (cms:api)."
+					},
+					"response": []
+				},
+				{
+					"name": "DELETE /oauth/grants/{client_id}",
+					"request": {
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{hostname-my-headless-cms-api}}/oauth/grants/{{oauth-client-id}}",
+							"host": [
+								"{{hostname-my-headless-cms-api}}"
+							],
+							"path": [
+								"oauth",
+								"grants",
+								"{{oauth-client-id}}"
+							]
+						},
+						"description": "Disconnect an app: revokes its codes and tokens for the signed-in user. 204, or 404 when the user has no grant for that client (cms-admin is never listed)."
+					},
+					"response": []
+				},
+				{
+					"name": "GET /oauth/me",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{hostname-my-headless-cms-api}}/oauth/me",
+							"host": [
+								"{{hostname-my-headless-cms-api}}"
+							],
+							"path": [
+								"oauth",
+								"me"
+							]
+						},
+						"description": "The signed-in user of a CMS API token: sub, email, current roles."
+					},
+					"response": []
+				}
+			]
+		},
+		{
 			"name": "Load Test",
 			"item": [
 				{

@@ -6,6 +6,7 @@
  */
 
 import { config } from './runtime-config';
+import { cmsFetch } from '@/auth/admin-oauth';
 
 /**
  * Get the REST API base URL from runtime config
@@ -120,7 +121,7 @@ export const authenticatedFetch = async (
 ): Promise<Response> => {
   const headers = createAuthHeaders(token, options?.headers);
 
-  return fetch(url, {
+  return cmsFetch(url, {
     ...options,
     headers,
   });

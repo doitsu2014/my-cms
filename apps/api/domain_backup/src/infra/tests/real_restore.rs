@@ -304,7 +304,7 @@ async fn ac18_a_failing_database_step_changes_nothing() {
 #[tokio::test]
 #[ignore = "needs a local Supabase stack, see module docs"]
 async fn restore_invalidates_oauth_codes_and_tokens() {
-    use domain_auth::oauth::{migrations as oauth_migrations, store};
+    use domain_auth::{oauth::migrations as oauth_migrations, testing as store};
     use domain_auth::oauth_secrets::{generate_secret, OAuthSecretKey};
     const RESOURCE: &str = "https://cms.example/mcp";
 

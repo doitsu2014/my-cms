@@ -11,10 +11,11 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { useAuth } from '@/auth/AuthContext';
+import { hasRefreshToken } from '@/auth/admin-oauth';
 import { getSupabaseClient } from '@/auth/supabase';
 
 export default function SupabaseDebugMenu() {
-  const { userInfo, authenticated, token, session } = useAuth();
+  const { userInfo, authenticated, token, session, user } = useAuth();
   const detailsRef = useRef<HTMLDetailsElement>(null);
 
   const userName = userInfo?.name || userInfo?.username || 'Admin User';
@@ -41,10 +42,7 @@ export default function SupabaseDebugMenu() {
     console.log('=== Token Information ===');
     console.log('Token:', token);
     if (session) {
-      console.log('Token expires at:', session.expires_at
-        ? new Date(session.expires_at * 1000).toISOString()
-        : 'N/A');
-      console.log('Refresh token available:', session.refresh_token ? 'YES' : 'NO');
+      console.log('Refresh token available:', hasRefreshToken() ? 'YES' : 'NO');
     }
     toast.info(
       token
@@ -74,7 +72,7 @@ export default function SupabaseDebugMenu() {
   const handleShowUserInfo = () => {
     console.log('=== User Information ===');
     console.log('User Info:', userInfo);
-    console.log('Session user:', session?.user);
+    console.log('Session user:', user);
     toast.info(`User: ${userName} | Email: ${userEmail}`, { duration: 5000 });
     closeDropdown();
   };

@@ -1,0 +1,180 @@
+{
+  "id": "implement-docs-plans-auth-mcp-ux-plan-md",
+  "title": "implement @docs/plans/auth-mcp-ux-plan.md  and @docs/plans/auth-mcp-structure-report.md",
+  "parent": null,
+  "created": "2026-12-15T10:44:11.229Z",
+  "stage": "build",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:1b7afbd8a811f5b7:14829",
+      "note": "Independent agent review: approve. Non-blocking for Design: add UX 6.3 CORS signal; S-21 include clippy + unchanged oauth_http.rs/protocol.rs expectations for STR phases; S-20 gateway tests pass in both and oauth modes; S-7 only security assertions unchanged in UX P1; Q2 resolvable from sources (GoTrue JWT validation stays for /oauth/session, F6 still applies). Q1 (S8 modal vs 6.3 full redirect) is a genuine user decision and blocks Design.",
+      "at": "2026-12-15T10:48:07.082Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "design": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:65fe828cfbdccc9f:100676",
+      "note": "Independent agent review (3rd revision): approve. Re-auth user-switch behaviour judged a security-driven design choice within 6.6 decision 8, not a new user decision. Non-blocking for Build: (1) re-auth exchangeCode must not store tokens until /oauth/me confirms same sub; read cms_admin_reauth.sub before clearing; (2) specify how switch=1 reaches /admin/login (open /admin/login?from=<authorize>&switch=1); treat 403 from /oauth/me like 401; (3) AC8 grep hits doc comment domain_auth/src/oauth/config.rs:4 - reword on move; (4) AC2 list omits service.rs:54 OAuthConfig::from_env removal (covered by clause); keep MissingEnv(MCP_RESOURCE_URL) error variant.",
+      "at": "2026-12-15T11:26:56.979Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "build": {
+      "status": "pending",
+      "note": "rejected: Independent agent implementation review: reject. Blocking: domain_mcp/tests/protocol.rs:274 oauth_and_legacy_bearers_work_and_revoke_blocks assert logs.contains(\"mcp request\") fails 4/7 runs at --test-threads=2 (1/4 at 1 thread) on staged tree vs 10/10 pass at HEAD - regression, likely tracing callsite interest cache with new test order (suspect credentials_list_carries_created_at); fix deterministically (e.g. tracing::callsite::rebuild_interest_cache() after set_default) and show >=10 consecutive green runs. Non-blocking: docs/features/mcp.md:29 Disconnect revokes tokens (not codes); admin-oauth.ts:346 refuse when expectedSub is null; admin-oauth.ts:214-222 5xx refresh should not clear tokens/show expired. All security checks, deviations 1-13, structure and AC greps otherwise verified correct.",
+      "review_revision": "build:fnv1a64:e8d8f90b3ec482e5:534174:plan:fnv1a64:f5d422111482f769:66893"
+    },
+    "test": {
+      "status": "pending"
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-15T10:44:11.229Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-15T10:46:45.927Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-15T10:48:07.082Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:1b7afbd8a811f5b7:14829",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: approve. Non-blocking for Design: add UX 6.3 CORS signal; S-21 include clippy + unchanged oauth_http.rs/protocol.rs expectations for STR phases; S-20 gateway tests pass in both and oauth modes; S-7 only security assertions unchanged in UX P1; Q2 resolvable from sources (GoTrue JWT validation stays for /oauth/session, F6 still applies). Q1 (S8 modal vs 6.3 full redirect) is a genuine user decision and blocks Design."
+    },
+    {
+      "at": "2026-12-15T11:05:07.711Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-15T11:08:50.661Z",
+      "action": "reject",
+      "stage": "design",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:e66b5ce90a9d5c2c:73407",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: reject. Fixes: (1) popup-blocked fallback contradicts 6.6 decision 8/Q1 -> replace same-tab sign-in with user-initiated new tab + BroadcastChannel {code,state} handoff checked against PKCE state; update D7, S8 sequence/state diagrams, AC32, S8 screen row, mockup, design call 7. (2) oauth::store pub(crate) breaks domain_auth/tests/oauth_store.rs, domain_mcp/tests/protocol.rs, domain_backup real_restore.rs (consume_code), gateway tests -> specify test-only surface; reconcile R9, S-25, AC6. (3) state per moved path (oauth::migrations, OAuthConfig, SCOPE_MCP_READ, current_roles, oauth_secrets) pub use vs caller update; keep AC2 consistent. (4) single JWT shape check must live in domain_auth and be used by domain_mcp; fix AC5 grep for split('.').collect() in credentials.rs:70. (5) add CSP/frame-ancestors clickjacking risk with explicit choice; explain no CSRF for cms-admin. (6) redirects are 307 (Redirect::temporary) not 302; fix Mermaid ';' at line ~568 and validate diagrams."
+    },
+    {
+      "at": "2026-12-15T11:17:32.393Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-15T11:21:20.651Z",
+      "action": "reject",
+      "stage": "design",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:1fc1b8b51594f1db:91362",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent re-review: reject (all 6 prior items verified fixed). New fixes: (1) AC2 exception list too narrow - add domain_mcp unit1 edits (looks_like_jwt call, auth.rs->domain/policy.rs, credentials split, migrations move), domain_mcp unit3 api/handlers/domain/infra split, domain_posts unit2 commands.rs; or reword AC2 to forbid only edits caused by domain_auth path changes; allow domain_mcp test import changes (tests/protocol.rs:14,364, tests/credentials.rs:2). (2) F4 hmac_key into McpConfig silently dropped - add to R7 that MCP_CREDENTIAL_HMAC_KEY/SUPABASE_JWT_SECRET are read+validated in domain_mcp/src/domain/config.rs into McpConfig; name new import path for tests. Non-blocking: R6 signature block vs text (Result<Vec<String>,RoleDenied>); AC4 grep vs rustfmt wrapping; reauth user-switch - refetch /oauth/me or compare sub; Deny-after-POST 307 re-POST is pre-existing, follow-up intent."
+    },
+    {
+      "at": "2026-12-15T11:24:49.611Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-15T11:26:56.979Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:65fe828cfbdccc9f:100676",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review (3rd revision): approve. Re-auth user-switch behaviour judged a security-driven design choice within 6.6 decision 8, not a new user decision. Non-blocking for Build: (1) re-auth exchangeCode must not store tokens until /oauth/me confirms same sub; read cms_admin_reauth.sub before clearing; (2) specify how switch=1 reaches /admin/login (open /admin/login?from=<authorize>&switch=1); treat 403 from /oauth/me like 401; (3) AC8 grep hits doc comment domain_auth/src/oauth/config.rs:4 - reword on move; (4) AC2 list omits service.rs:54 OAuthConfig::from_env removal (covered by clause); keep MissingEnv(MCP_RESOURCE_URL) error variant."
+    },
+    {
+      "at": "2026-12-15T11:35:11.287Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-15T11:36:49.126Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-15T11:38:21.513Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:e8023bb2eaed54c2:62710",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    {
+      "at": "2026-12-15T13:14:53.559Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-15T13:30:46.967Z",
+      "action": "reject",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "build:fnv1a64:e8d8f90b3ec482e5:534174:plan:fnv1a64:f5d422111482f769:66893",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent implementation review: reject. Blocking: domain_mcp/tests/protocol.rs:274 oauth_and_legacy_bearers_work_and_revoke_blocks assert logs.contains(\"mcp request\") fails 4/7 runs at --test-threads=2 (1/4 at 1 thread) on staged tree vs 10/10 pass at HEAD - regression, likely tracing callsite interest cache with new test order (suspect credentials_list_carries_created_at); fix deterministically (e.g. tracing::callsite::rebuild_interest_cache() after set_default) and show >=10 consecutive green runs. Non-blocking: docs/features/mcp.md:29 Disconnect revokes tokens (not codes); admin-oauth.ts:346 refuse when expectedSub is null; admin-oauth.ts:214-222 5xx refresh should not clear tokens/show expired. All security checks, deviations 1-13, structure and AC greps otherwise verified correct."
+    }
+  ]
+}

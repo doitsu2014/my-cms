@@ -5,15 +5,16 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use domain_auth::oauth::migrations as oauth_migrations;
-use domain_auth::oauth::store;
+use domain_auth::testing as store;
 use domain_auth::oauth_secrets::{generate_secret, oauth_key_from_env};
 use domain_auth::DomainAuthService;
 use domain_interface::DomainService;
 use domain_interface::DomainContext;
-use domain_mcp::config::McpConfig;
-use domain_mcp::credentials::{hmac_key_from_env, issue};
+use domain_mcp::domain::config::McpConfig;
+use domain_mcp::domain::config::hmac_key_from_env;
+use domain_mcp::infra::credential_store::issue;
 use domain_mcp::migrations;
-use domain_mcp::protocol::mcp_post;
+use domain_mcp::api::mcp::mcp_post;
 use http_body_util::BodyExt;
 use jsonwebtoken::{encode, EncodingKey, Header};
 use sea_orm::{DatabaseConnection, EntityTrait, PaginatorTrait};
@@ -361,7 +362,7 @@ async fn http_revoke_then_mcp_is_unauthorized() {
 
 #[test]
 fn mutation_gate_defaults_closed_and_rejects_unapproved_configuration() {
-    use domain_mcp::auth::mutation_policy;
+    use domain_mcp::domain::policy::mutation_policy;
     assert_eq!(mutation_policy(None), Ok(false));
     assert_eq!(mutation_policy(Some("false")), Ok(false));
     assert_eq!(mutation_policy(Some("true")), Ok(true));
@@ -371,7 +372,7 @@ fn mutation_gate_defaults_closed_and_rejects_unapproved_configuration() {
 
 #[test]
 fn tools_catalog_omits_image_generation() {
-    let tools = domain_mcp::tools::catalog();
+    let tools = domain_mcp::handlers::tools::catalog();
     let names: Vec<&str> = tools
         .iter()
         .filter_map(|t| t.get("name").and_then(Value::as_str))
@@ -764,4 +765,40 @@ async fn invalid_mutating_args_are_validation_or_domain_without_write() {
     assert_eq!(count_tags(&conn).await, tags_before);
     assert_eq!(count_categories(&conn).await, cats_before);
     restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn credentials_list_carries_created_at() {
+    set_env();
+    let conn = db().await;
+    let issued = issue(&conn, &hmac_key_from_env().unwrap(), USER, "http://127.0.0.1:8989/mcp")
+        .await
+        .unwrap();
+    let ctx = ctx(conn);
+    let actor = domain_interface::AuthenticatedActor {
+        user_id: USER.to_string(),
+        email: None,
+        primary_role: "authenticated".to_string(),
+        app_roles: vec![],
+    };
+    let mut app = axum::Router::new();
+    for r in domain_mcp::DomainMcpService::new().register_routes(&ctx) {
+        if r.mount == domain_interface::Mount::Protected {
+            app = app.merge(r.router);
+        }
+    }
+    let app = app.layer(axum::Extension(actor)).with_state(ctx);
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/mcp/credentials")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let rows = json_body(res).await;
+    assert_eq!(rows[0]["id"], issued.id.to_string());
+    assert!(rows[0]["createdAt"].is_string(), "{rows}");
 }

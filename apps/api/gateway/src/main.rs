@@ -37,7 +37,6 @@ use axum::{
     routing::get,
     Router,
 };
-use domain_auth::factory::auth_layer_from_env;
 use domain_auth::service::DomainAuthService;
 use domain_backup::domain::config::{BackupConfig, BackupConfigState};
 use domain_backup::service::DomainBackupService;
@@ -383,22 +382,52 @@ fn compose_routers_with_limits(
         }
     }
 
-    let audience =
-        env::var("AUTHORIZATION_AUDIENCE").unwrap_or_else(|_| "authenticated".to_string());
+    let (protected, administrator, backup_admin) =
+        mount_admin_auth(ctx, limits, protected, administrator, backup_admin)?;
 
-    let protected_layer = auth_layer_from_env(
-        audience.clone(),
-        vec![
-            "my-headless-cms-writer".to_string(),
-            "my-headless-cms-administrator".to_string(),
-        ],
-    )?;
-    let administrator_layer =
-        auth_layer_from_env(audience, vec!["my-headless-cms-administrator".to_string()])?;
+    // R3: Host / TLS policy on the OAuth and MCP routes, from env read once here.
+    let ingress = oauth_ingress::OAuthIngress::load(&effective_bind_host(env_lookup), env_lookup);
+    let guard = middleware::from_fn_with_state(Arc::new(ingress), oauth_ingress::oauth_ingress_guard);
+    let (otel_in_response, otel_axum) = domain_posts::domain::layers::otel_layers();
+    Ok(with_cookie_manager(
+        public
+            .merge(protected)
+            .merge(administrator)
+            .merge(backup_admin),
+    )
+    .layer(guard)
+    .layer(otel_in_response)
+    .layer(otel_axum))
+}
 
+const WRITER_ROLE: &str = "my-headless-cms-writer";
+const ADMINISTRATOR_ROLE: &str = "my-headless-cms-administrator";
+
+/// The protected, administrator and backup (administrator ingress) routers.
+type AdminRouters = (
+    Router<DomainContext>,
+    Router<DomainContext>,
+    Router<DomainContext>,
+);
+
+/// Put the admin auth layer on the protected (writer + administrator), administrator and
+/// backup (administrator) routers. The backup ingress order stays: request timeout, header
+/// limit, auth, routes (each `.layer` wraps the previous ones; the last is outermost).
+fn layer_admin_routers<L>(
+    limits: IngressLimits,
+    (protected, administrator, backup_admin): AdminRouters,
+    protected_layer: L,
+    administrator_layer: L,
+) -> AdminRouters
+where
+    L: tower::Layer<axum::routing::Route> + Clone + Send + Sync + 'static,
+    L::Service: tower::Service<Request> + Clone + Send + Sync + 'static,
+    <L::Service as tower::Service<Request>>::Response: IntoResponse + 'static,
+    <L::Service as tower::Service<Request>>::Error: Into<std::convert::Infallible> + 'static,
+    <L::Service as tower::Service<Request>>::Future: Send + 'static,
+{
     // F-38: the backup routes get their own administrator router. Outermost to innermost:
-    // request timeout (CFG-17), header-size limit (CFG-18), administrator auth, routes. Each
-    // `.layer` wraps the previous ones, so the last call is the outermost.
+    // request timeout (CFG-17), header-size limit (CFG-18), administrator auth, routes.
     let backup_admin = backup_admin
         .layer(administrator_layer.clone())
         .layer(middleware::from_fn_with_state(
@@ -409,20 +438,43 @@ fn compose_routers_with_limits(
             limits,
             backup_request_timeout,
         ));
-
-    // R3: Host / TLS policy on the OAuth and MCP routes, from env read once here.
-    let ingress = oauth_ingress::OAuthIngress::load(&effective_bind_host(env_lookup), env_lookup);
-    let guard = middleware::from_fn_with_state(Arc::new(ingress), oauth_ingress::oauth_ingress_guard);
-    let (otel_in_response, otel_axum) = domain_posts::domain::layers::otel_layers();
-    Ok(with_cookie_manager(
-        public
-            .merge(protected.layer(protected_layer))
-            .merge(administrator.layer(administrator_layer))
-            .merge(backup_admin),
+    (
+        protected.layer(protected_layer),
+        administrator.layer(administrator_layer),
+        backup_admin,
     )
-    .layer(guard)
-    .layer(otel_in_response)
-    .layer(otel_axum))
+}
+
+/// `CmsTokenLayer` on every admin mount (R27), with one shared role cache and the role
+/// lists as before (writer + administrator for protected, administrator otherwise).
+/// GoTrue JWTs get 401. A missing or invalid OAuth configuration refuses to start.
+fn mount_admin_auth(
+    ctx: &DomainContext,
+    limits: IngressLimits,
+    protected: Router<DomainContext>,
+    administrator: Router<DomainContext>,
+    backup_admin: Router<DomainContext>,
+) -> Result<AdminRouters, domain_interface::DomainConfigError> {
+    use domain_auth::oauth::OAuthConfig;
+    use domain_auth::{CmsTokenLayer, RoleCache};
+    let cfg = Arc::new(OAuthConfig::from_env().map_err(|e| {
+        domain_interface::DomainConfigError::InvalidConfig(e.to_string())
+    })?);
+    let cache = Arc::new(RoleCache::production());
+    let layer = |roles: &[&str]| {
+        CmsTokenLayer::new(
+            ctx.conn.clone(),
+            cfg.clone(),
+            cache.clone(),
+            roles.iter().map(|r| r.to_string()).collect(),
+        )
+    };
+    Ok(layer_admin_routers(
+        limits,
+        (protected, administrator, backup_admin),
+        layer(&[WRITER_ROLE, ADMINISTRATOR_ROLE]),
+        layer(&[ADMINISTRATOR_ROLE]),
+    ))
 }
 
 /// Supply the request extension required by handlers that extract `Cookies`.
@@ -825,10 +877,12 @@ mod tests {
         let _env_lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let supabase_url = ScopedEnvVar::set("SUPABASE_URL", "http://localhost:8000");
         let jwt_secret = ScopedEnvVar::set("SUPABASE_JWT_SECRET", "test-secret");
+        let oauth = oauth_env_guards();
 
         let ctx = stub_domain_context();
         let services: Vec<Box<dyn DomainService>> = vec![Box::new(CookieProbeService)];
         let app = compose_routers(&services, &ctx).unwrap().with_state(ctx);
+        drop(oauth);
         drop(jwt_secret);
         drop(supabase_url);
         drop(_env_lock);
@@ -851,6 +905,7 @@ mod tests {
         let _env_lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let supabase_url = ScopedEnvVar::set("SUPABASE_URL", "http://localhost:8000");
         let jwt_secret = ScopedEnvVar::set("SUPABASE_JWT_SECRET", "test-secret");
+        let oauth = oauth_env_guards();
         let captured = CapturedHttpSpans::default();
         let subscriber = tracing_subscriber::registry()
             .with(tracing::level_filters::LevelFilter::TRACE)
@@ -858,6 +913,7 @@ mod tests {
 
         let ctx = stub_domain_context();
         let app = compose_routers(&[], &ctx).unwrap().with_state(ctx);
+        drop(oauth);
         drop(jwt_secret);
         drop(supabase_url);
         drop(_env_lock);
@@ -886,6 +942,7 @@ mod tests {
         let _env_lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let supabase_url = ScopedEnvVar::set("SUPABASE_URL", "http://localhost:8000");
         let jwt_secret = ScopedEnvVar::set("SUPABASE_JWT_SECRET", "test-secret");
+        let oauth = oauth_env_guards();
         let captured = CapturedHttpSpans::default();
         let subscriber = tracing_subscriber::registry()
             .with(tracing::level_filters::LevelFilter::TRACE)
@@ -897,6 +954,7 @@ mod tests {
             handler_calls: handler_calls.clone(),
         })];
         let app = compose_routers(&services, &ctx).unwrap().with_state(ctx);
+        drop(oauth);
         drop(jwt_secret);
         drop(supabase_url);
         drop(_env_lock);
@@ -1129,18 +1187,19 @@ mod tests {
         }
     }
 
-    fn mint_token(secret: &str, roles: &[&str], exp_offset_secs: i64) -> String {
+    /// GoTrue admin JWT: refused by every admin mount since the flip (R27).
+    fn gotrue_jwt(roles: &[&str]) -> String {
         use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64;
         let claims = serde_json::json!({
-            "sub": "wu10-user",
+            "sub": ADMIN_SUB,
             "email": "wu10@example.com",
             "aud": "authenticated",
             "role": "authenticated",
-            "exp": now + exp_offset_secs,
+            "exp": now + 3600,
             "iat": now,
             "app_metadata": { "roles": roles },
             "user_metadata": {},
@@ -1148,13 +1207,135 @@ mod tests {
         encode(
             &Header::new(Algorithm::HS256),
             &claims,
-            &EncodingKey::from_secret(secret.as_bytes()),
+            &EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()),
         )
         .expect("encode test token")
     }
 
-    fn admin_token() -> String {
-        mint_token(TEST_JWT_SECRET, &[ADMIN_ROLE], 3600)
+    // ---- CMS API tokens (R27) -------------------------------------------------
+
+    /// Users of the shared role stub (UUIDs, as the role lookup requires).
+    const ADMIN_SUB: &str = "0d6f6a7c-0000-4000-8000-000000000001";
+    const WRITER_SUB: &str = "0d6f6a7c-0000-4000-8000-000000000002";
+    const NOBODY_SUB: &str = "0d6f6a7c-0000-4000-8000-000000000003";
+    /// An administrator for the first role lookup only, then no CMS role (AC26).
+    const DEMOTED_SUB: &str = "0d6f6a7c-0000-4000-8000-000000000004";
+    const OAUTH_KEY: &str = "oauth-secret-key-32-bytes-minimum!";
+    const MCP_HMAC_KEY: &str = "mcp-credential-hmac-key-32b-min!!";
+    const API_AUDIENCE: &str = "http://127.0.0.1:8989";
+    const MCP_AUDIENCE: &str = "http://127.0.0.1:8989/mcp";
+
+    /// The OAuth env every composition needs, since the admin mounts use `CmsTokenLayer`.
+    const OAUTH_ENV: [(&str, Option<&str>); 6] = [
+        ("OAUTH_ISSUER", Some(API_AUDIENCE)),
+        ("OAUTH_SECRET_KEY", Some(OAUTH_KEY)),
+        ("MCP_RESOURCE_URL", Some(MCP_AUDIENCE)),
+        ("MCP_CREDENTIAL_HMAC_KEY", Some(MCP_HMAC_KEY)),
+        ("CMS_API_RESOURCE_URL", None),
+        ("HOST", None),
+    ];
+
+    /// Set `OAUTH_ENV`; hold the guards (and `ENV_LOCK`) while composing.
+    fn oauth_env_guards() -> Vec<ScopedEnvVar> {
+        OAUTH_ENV
+            .iter()
+            .map(|(name, value)| match value {
+                Some(value) => ScopedEnvVar::set(name, value),
+                None => ScopedEnvVar::unset(name),
+            })
+            .collect()
+    }
+
+    /// One GoTrue admin-API stub for the whole test binary, on its own thread so it
+    /// outlives each test's runtime, with roles keyed by user id. The role lookup reads
+    /// `SUPABASE_INTERNAL_URL` per request, so the env is set once, process-wide.
+    fn use_role_stub() {
+        static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        URL.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                runtime.block_on(async move {
+                    use wiremock::matchers::{method, path};
+                    use wiremock::{Mock, MockServer, ResponseTemplate};
+                    let server = MockServer::start().await;
+                    let user = |sub: &str, roles: &[&str]| {
+                        Mock::given(method("GET"))
+                            .and(path(format!("/auth/v1/admin/users/{sub}")))
+                            .respond_with(ResponseTemplate::new(200).set_body_json(
+                                serde_json::json!({
+                                    "id": sub,
+                                    "email": format!("{sub}@example.com"),
+                                    "app_metadata": { "roles": roles },
+                                }),
+                            ))
+                    };
+                    user(DEMOTED_SUB, &[ADMIN_ROLE])
+                        .up_to_n_times(1)
+                        .with_priority(1)
+                        .mount(&server)
+                        .await;
+                    for (sub, roles) in [
+                        (ADMIN_SUB, &[ADMIN_ROLE][..]),
+                        (WRITER_SUB, &[WRITER_ROLE][..]),
+                        (NOBODY_SUB, &[][..]),
+                        (DEMOTED_SUB, &[][..]),
+                    ] {
+                        user(sub, roles).mount(&server).await;
+                    }
+                    tx.send(server.uri()).unwrap();
+                    std::future::pending::<()>().await;
+                });
+            });
+            let url = rx.recv().unwrap();
+            let _env_lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+            std::env::set_var("SUPABASE_INTERNAL_URL", &url);
+            std::env::set_var("SUPABASE_SERVICE_ROLE_KEY", "service");
+            url
+        });
+    }
+
+    /// A test Postgres with the OAuth tables. Keep the space alive for the test.
+    async fn cms_db() -> (test_helpers::TestSpace, Arc<sea_orm::DatabaseConnection>) {
+        use test_helpers::{setup_test_space, ContainerAsyncPostgresEx};
+        let space = setup_test_space().await;
+        let conn = space.postgres.get_database_connection().await;
+        (space, Arc::new(conn))
+    }
+
+    /// A CMS access token for `sub` and `resource`/`scope`, on the stub role lookup.
+    async fn cms_token_for(
+        conn: &sea_orm::DatabaseConnection,
+        sub: &str,
+        resource: &str,
+        scope: &str,
+    ) -> String {
+        use domain_auth::testing::{insert_access, TokenGrant};
+        use_role_stub();
+        domain_auth::oauth::migrations::run(conn).await.unwrap();
+        let key = domain_auth::OAuthSecretKey::new(
+            OAUTH_KEY.as_bytes(),
+            MCP_HMAC_KEY.as_bytes(),
+            TEST_JWT_SECRET.as_bytes(),
+        )
+        .unwrap();
+        let token = domain_auth::generate_secret().unwrap();
+        let grant = TokenGrant {
+            client_id: "cms-admin",
+            sub,
+            resource,
+            scope,
+        };
+        insert_access(conn, &key, &token, &grant).await.unwrap();
+        token
+    }
+
+    /// A CMS API token (API audience, `cms:api`) for `sub`.
+    async fn cms_token(conn: &sea_orm::DatabaseConnection, sub: &str) -> String {
+        cms_token_for(conn, sub, API_AUDIENCE, "cms:api").await
     }
 
     /// Compose with the auth env the layers read at construction, then release the env.
@@ -1177,6 +1358,7 @@ mod tests {
         let _url = ScopedEnvVar::set("SUPABASE_URL", "http://localhost:8000");
         let _secret = ScopedEnvVar::set("SUPABASE_JWT_SECRET", TEST_JWT_SECRET);
         let _port = ScopedEnvVar::set("PORT", "8989");
+        let _oauth = oauth_env_guards();
         let _extra: Vec<ScopedEnvVar> = env
             .iter()
             .map(|(name, value)| match value {
@@ -1310,26 +1492,34 @@ mod tests {
 
     // ---- TS-03 ----------------------------------------------------------
 
-    /// TS-03 (AC-001 S2, AC-005 S1, T-01): missing, expired, forged, writer and non-admin
-    /// tokens are denied before any handler runs, on the instance list and the job endpoints.
+    /// TS-03 (AC-001 S2, AC-005 S1, T-01): missing, expired, forged, GoTrue, MCP-audience,
+    /// writer and non-admin tokens are denied before any handler runs, on the instance list and the job endpoints.
     #[tokio::test]
     async fn ts03_backup_routes_deny_unauthorized_tokens_before_handler() {
         let (services, calls) = backup_probe(Duration::ZERO);
-        let ctx = stub_domain_context();
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
         let app = compose_for_test(&services, &ctx, IngressLimits::OWNER_APPROVED);
 
-        let expired = mint_token(TEST_JWT_SECRET, &[ADMIN_ROLE], -3600);
-        let forged = mint_token(
-            "a-different-secret-that-is-long-enough!!",
-            &[ADMIN_ROLE],
-            3600,
-        );
-        let writer = mint_token(TEST_JWT_SECRET, &[WRITER_ROLE], 3600);
-        let no_roles = mint_token(TEST_JWT_SECRET, &[], 3600);
+        let expired = cms_token(&conn, ADMIN_SUB).await;
+        sea_orm::ConnectionTrait::execute_unprepared(
+            conn.as_ref(),
+            "UPDATE oauth_access_tokens SET expires_at = now() - interval '1 hour'",
+        )
+        .await
+        .unwrap();
+        let admin = cms_token(&conn, ADMIN_SUB).await;
+        let forged = domain_auth::generate_secret().unwrap();
+        let gotrue = gotrue_jwt(&[ADMIN_ROLE]);
+        let mcp_audience = cms_token_for(&conn, ADMIN_SUB, MCP_AUDIENCE, "mcp:read").await;
+        let writer = cms_token(&conn, WRITER_SUB).await;
+        let no_roles = cms_token(&conn, NOBODY_SUB).await;
         let cases: Vec<TokenCase> = vec![
             ("missing", vec![], StatusCode::UNAUTHORIZED),
             ("expired", vec![bearer(&expired)], StatusCode::UNAUTHORIZED),
             ("forged", vec![bearer(&forged)], StatusCode::UNAUTHORIZED),
+            ("GoTrue JWT", vec![bearer(&gotrue)], StatusCode::UNAUTHORIZED),
+            ("MCP audience", vec![bearer(&mcp_audience)], StatusCode::UNAUTHORIZED),
             ("writer", vec![bearer(&writer)], StatusCode::FORBIDDEN),
             ("non-admin", vec![bearer(&no_roles)], StatusCode::FORBIDDEN),
         ];
@@ -1370,7 +1560,7 @@ mod tests {
             .oneshot(request(
                 "GET",
                 "/backup/instances",
-                &[bearer(&admin_token())],
+                &[bearer(&admin)],
             ))
             .await
             .unwrap();
@@ -1385,7 +1575,9 @@ mod tests {
     #[tokio::test]
     async fn ts07_backup_routes_carry_no_cors_headers() {
         let (services, _calls) = backup_probe(Duration::ZERO);
-        let ctx = stub_domain_context();
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let admin = cms_token(&conn, ADMIN_SUB).await;
         let app = compose_for_test(&services, &ctx, IngressLimits::OWNER_APPROVED);
         let origin = ("origin", "http://localhost:3002".to_string());
 
@@ -1410,7 +1602,7 @@ mod tests {
             .oneshot(request(
                 "GET",
                 "/backup/instances",
-                &[origin, bearer(&admin_token())],
+                &[origin, bearer(&admin)],
             ))
             .await
             .unwrap();
@@ -1429,9 +1621,11 @@ mod tests {
     #[tokio::test]
     async fn ts07_cookie_only_mutation_is_not_authorized() {
         let (services, calls) = backup_probe(Duration::ZERO);
-        let ctx = stub_domain_context();
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let admin = cms_token(&conn, ADMIN_SUB).await;
         let app = compose_for_test(&services, &ctx, IngressLimits::OWNER_APPROVED);
-        let token = admin_token();
+        let token = admin.clone();
 
         for cookie_name in ["sb-access-token", "access_token", "token", "jwt"] {
             let response = app
@@ -1543,7 +1737,9 @@ mod tests {
     #[tokio::test]
     async fn ts55_oversized_headers_get_431_before_auth_and_never_reach_handler() {
         let (services, calls) = backup_probe(Duration::ZERO);
-        let ctx = stub_domain_context();
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let admin = cms_token(&conn, ADMIN_SUB).await;
         let app = compose_for_test(&services, &ctx, short_limits(5_000, 1024));
         let padding = ("x-padding", "a".repeat(2000));
 
@@ -1573,7 +1769,7 @@ mod tests {
             .oneshot(request(
                 "GET",
                 "/backup/instances",
-                &[bearer(&admin_token()), padding],
+                &[bearer(&admin), padding],
             ))
             .await
             .unwrap();
@@ -1644,7 +1840,9 @@ mod tests {
     #[tokio::test]
     async fn ts55_slow_authenticated_request_gets_408_with_crate_error_body() {
         let (services, calls) = backup_probe(Duration::from_millis(1500));
-        let ctx = stub_domain_context();
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let admin = cms_token(&conn, ADMIN_SUB).await;
         let app = compose_for_test(&services, &ctx, short_limits(150, 16384));
         let started = std::time::Instant::now();
 
@@ -1652,7 +1850,7 @@ mod tests {
             .oneshot(request(
                 "GET",
                 "/backup/instances",
-                &[bearer(&admin_token())],
+                &[bearer(&admin)],
             ))
             .await
             .unwrap();
@@ -1682,21 +1880,23 @@ mod tests {
     #[tokio::test]
     async fn upload_route_is_exempt_from_the_ingress_request_timeout() {
         let (services, calls) = backup_probe(Duration::from_millis(400));
-        let ctx = stub_domain_context();
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let admin = cms_token(&conn, ADMIN_SUB).await;
         let app = compose_for_test(&services, &ctx, short_limits(100, 16384));
         let upload = app
             .clone()
             .oneshot(request(
                 "POST",
                 "/backup/packages",
-                &[bearer(&admin_token())],
+                &[bearer(&admin)],
             ))
             .await
             .unwrap();
         assert_ne!(upload.status(), StatusCode::REQUEST_TIMEOUT);
         assert_eq!(calls_of(&calls), 1);
         let other = app
-            .oneshot(request("POST", "/backup/jobs", &[bearer(&admin_token())]))
+            .oneshot(request("POST", "/backup/jobs", &[bearer(&admin)]))
             .await
             .unwrap();
         assert_eq!(other.status(), StatusCode::REQUEST_TIMEOUT);
@@ -1706,13 +1906,15 @@ mod tests {
     #[tokio::test]
     async fn ts55_authenticated_request_within_limits_reaches_handler() {
         let (services, calls) = backup_probe(Duration::from_millis(20));
-        let ctx = stub_domain_context();
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let admin = cms_token(&conn, ADMIN_SUB).await;
         let app = compose_for_test(&services, &ctx, short_limits(2_000, 16384));
         let response = app
             .oneshot(request(
                 "GET",
                 "/backup/instances",
-                &[bearer(&admin_token())],
+                &[bearer(&admin)],
             ))
             .await
             .unwrap();
@@ -1733,7 +1935,9 @@ mod tests {
             Duration::from_millis(400),
         );
         let services = vec![service];
-        let ctx = stub_domain_context();
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let admin = cms_token(&conn, ADMIN_SUB).await;
         let app = compose_for_test(&services, &ctx, short_limits(100, 512));
         let padding = ("x-padding", "a".repeat(2000));
 
@@ -1752,7 +1956,7 @@ mod tests {
             "public: no header limit, no timeout"
         );
 
-        let writer = mint_token(TEST_JWT_SECRET, &[WRITER_ROLE], 3600);
+        let writer = cms_token(&conn, WRITER_SUB).await;
         let protected = app
             .clone()
             .oneshot(request(
@@ -1783,7 +1987,7 @@ mod tests {
             .oneshot(request(
                 "GET",
                 "/wu10/admin",
-                &[bearer(&admin_token()), padding],
+                &[bearer(&admin), padding],
             ))
             .await
             .unwrap();
@@ -1851,7 +2055,9 @@ mod tests {
 
         let backup = DomainBackupService::new(state);
         let services: Vec<Box<dyn DomainService>> = vec![Box::new(backup.clone())];
-        let ctx = stub_domain_context();
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let admin = cms_token(&conn, ADMIN_SUB).await;
         for service in &services {
             service
                 .startup_health(&ctx)
@@ -1863,7 +2069,7 @@ mod tests {
             .oneshot(request(
                 "GET",
                 "/backup/instances",
-                &[bearer(&admin_token())],
+                &[bearer(&admin)],
             ))
             .await
             .unwrap();
@@ -1916,6 +2122,7 @@ mod tests {
         );
 
         let ctx = stub_domain_context_with_conn(Arc::new(conn.clone()));
+        let admin = cms_token(&conn, ADMIN_SUB).await;
         for service in &services {
             service.startup_health(&ctx).await.expect("startup_health");
         }
@@ -1927,7 +2134,7 @@ mod tests {
 
         let status = app
             .clone()
-            .oneshot(request("GET", "/backup/status", &[bearer(&admin_token())]))
+            .oneshot(request("GET", "/backup/status", &[bearer(&admin)]))
             .await
             .unwrap();
         assert_eq!(status.status(), StatusCode::OK);
@@ -1940,7 +2147,7 @@ mod tests {
             .oneshot(request(
                 "GET",
                 "/backup/instances",
-                &[bearer(&admin_token())],
+                &[bearer(&admin)],
             ))
             .await
             .unwrap();
@@ -1957,7 +2164,7 @@ mod tests {
                 "POST",
                 "/backup/jobs",
                 &[
-                    bearer(&admin_token()),
+                    bearer(&admin),
                     ("content-type", "text/plain".to_string()),
                     (
                         "idempotency-key",
@@ -1977,7 +2184,7 @@ mod tests {
                 "POST",
                 "/backup/jobs",
                 &[
-                    bearer(&admin_token()),
+                    bearer(&admin),
                     (
                         "idempotency-key",
                         "33333333-3333-4333-8333-333333333333".to_string(),
@@ -2204,4 +2411,110 @@ mod tests {
             assert!(body.contains("HOST_NOT_ALLOWED"), "{path:?}: {body}");
         }
     }
+
+    // ---- R22, R27: CmsTokenLayer on the admin mounts -----------------------------
+
+    fn admin_probe() -> (Vec<Box<dyn DomainService>>, CallCounter) {
+        let (service, calls) = ProbeService::boxed(
+            vec![
+                (Mount::Protected, "/wu10/protected"),
+                (Mount::Administrator, "/wu10/admin"),
+                (Mount::AdministratorIngress, "/backup/instances"),
+            ],
+            Duration::ZERO,
+        );
+        (vec![service], calls)
+    }
+
+    async fn status_of(app: &Router, uri: &str, token: &str) -> (StatusCode, String) {
+        let response = app
+            .clone()
+            .oneshot(request("GET", uri, &[bearer(token)]))
+            .await
+            .unwrap();
+        let status = response.status();
+        (status, body_text(response).await)
+    }
+
+    /// Without a valid OAuth configuration the gateway refuses to compose (fail closed).
+    #[test]
+    fn missing_oauth_config_refuses_to_compose() {
+        let _env_lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let _url = ScopedEnvVar::set("SUPABASE_URL", "http://localhost:8000");
+        let _secret = ScopedEnvVar::set("SUPABASE_JWT_SECRET", TEST_JWT_SECRET);
+        let _oauth = oauth_env_guards();
+        let _no_key = ScopedEnvVar::unset("OAUTH_SECRET_KEY");
+        let ctx = stub_domain_context();
+        assert!(matches!(
+            compose_routers(&[], &ctx),
+            Err(domain_interface::DomainConfigError::InvalidConfig(_))
+        ));
+    }
+
+    /// AC37 bullet 1: a valid GoTrue administrator JWT gets 401 on protected, administrator
+    /// and backup routes; no handler runs.
+    #[tokio::test]
+    async fn gotrue_jwt_gets_401_on_protected_and_admin() {
+        let (services, calls) = admin_probe();
+        let ctx = stub_domain_context();
+        let app = compose_for_test(&services, &ctx, IngressLimits::OWNER_APPROVED);
+        let jwt = gotrue_jwt(&[ADMIN_ROLE, WRITER_ROLE]);
+        for uri in ["/wu10/protected", "/wu10/admin", "/backup/instances"] {
+            assert_eq!(
+                status_of(&app, uri, &jwt).await,
+                (
+                    StatusCode::UNAUTHORIZED,
+                    r#"{"error":"invalid token"}"#.to_string()
+                ),
+                "{uri}"
+            );
+        }
+        assert_eq!(calls_of(&calls), 0);
+    }
+
+    /// AC24 bullet 1, AC25 and AC26 (gateway half) with Postgres and the role stub.
+    #[tokio::test]
+    async fn cms_api_tokens_on_the_admin_mounts() {
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let (services, _calls) = admin_probe();
+        let app = compose_for_test(&services, &ctx, IngressLimits::OWNER_APPROVED);
+        let writer = cms_token(&conn, WRITER_SUB).await;
+        let mcp = cms_token_for(&conn, WRITER_SUB, MCP_AUDIENCE, "mcp:read").await;
+
+        // AC25: writer roles.
+        assert_eq!(status_of(&app, "/wu10/protected", &writer).await.0, StatusCode::OK);
+        assert_eq!(
+            status_of(&app, "/wu10/admin", &writer).await,
+            (
+                StatusCode::FORBIDDEN,
+                r#"{"error":"Insufficient permissions"}"#.to_string()
+            )
+        );
+        assert_eq!(
+            status_of(&app, "/backup/instances", &writer).await.0,
+            StatusCode::FORBIDDEN
+        );
+        // AC24 bullet 1: an MCP-audience token on a protected route.
+        assert_eq!(
+            status_of(&app, "/wu10/protected", &mcp).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+
+        // AC26: roles are cached for 30 s and re-checked after.
+        let demoted = cms_token(&conn, DEMOTED_SUB).await;
+        assert_eq!(status_of(&app, "/wu10/admin", &demoted).await.0, StatusCode::OK);
+        assert_eq!(
+            status_of(&app, "/wu10/admin", &demoted).await.0,
+            StatusCode::OK,
+            "served from the cache within the TTL"
+        );
+        tokio::time::sleep(Duration::from_secs(31)).await;
+        assert_eq!(
+            status_of(&app, "/wu10/admin", &demoted).await.0,
+            StatusCode::FORBIDDEN,
+            "re-checked after the 30 s TTL"
+        );
+    }
+
 }

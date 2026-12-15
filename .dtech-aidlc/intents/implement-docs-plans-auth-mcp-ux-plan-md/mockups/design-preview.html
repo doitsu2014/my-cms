@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auth + MCP: design preview (supplement to docs/plans/auth-mcp-ux-mockups.html)</title>
+<style>
+  :root {
+    --bg: #f2f3f5; --card: #fff; --ink: #1f2328; --muted: #59606a; --line: #d8dde3;
+    --primary: #4f46e5; --primary-ink: #fff; --ok: #15803d; --warn: #b45309; --err: #b91c1c;
+    --chip: #eef2ff; --radius: 12px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e7e9ee; color: var(--ink); line-height: 1.45; }
+  header.doc, main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  header.doc h1 { margin: 0 0 4px; font-size: 24px; }
+  header.doc p { margin: 4px 0; color: var(--muted); }
+  .sample { display: inline-block; font: 600 11px ui-monospace, monospace; background: #fef3c7; color: #78350f; padding: 1px 6px; border-radius: 4px; }
+  [role=tablist] { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
+  [role=tab] { font: inherit; font-size: 14px; border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+  [role=tab][aria-selected=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  :focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
+  .grid { display: grid; grid-template-columns: 1fr 300px; gap: 20px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .notes { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; font-size: 14px; }
+  .notes h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .notes ul { margin: 0 0 10px; padding-left: 18px; }
+  .browser { background: var(--card); border-radius: var(--radius); box-shadow: 0 6px 24px rgba(0,0,0,.08); overflow: hidden; border: 1px solid var(--line); position: relative; }
+  .bar { padding: 8px 12px; background: #f6f7f9; border-bottom: 1px solid var(--line); font: 12px ui-monospace, monospace; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .viewport { background: var(--bg); padding: 32px 16px; min-height: 380px; display: flex; justify-content: center; align-items: flex-start; position: relative; }
+  .viewport.admin { padding: 0; display: grid; grid-template-columns: 160px 1fr; align-items: stretch; }
+  @media (max-width: 600px) { .viewport.admin { grid-template-columns: 1fr; } .side { display: none; } }
+  .side { background: #1f2937; color: #cbd5e1; padding: 16px 12px; font-size: 14px; }
+  .side div { padding: 6px 8px; border-radius: 6px; } .side .on { background: #374151; color: #fff; }
+  .content { padding: 20px; }
+  .card { background: var(--card); border-radius: var(--radius); box-shadow: 0 2px 10px rgba(0,0,0,.06); width: 100%; max-width: 420px; padding: 24px; }
+  .brand { font-weight: 700; color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+  .stepper { display: flex; gap: 6px; font-size: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .stepper span { padding: 2px 8px; border-radius: 999px; background: #eceef1; color: var(--muted); }
+  .stepper .on { background: var(--chip); color: var(--primary); font-weight: 600; } .stepper .done { background: #dcfce7; color: var(--ok); }
+  h2.t { margin: 0 0 6px; font-size: 20px; }
+  p.m { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 4px; }
+  input { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+  .btn { font: inherit; font-size: 14px; border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 8px 14px; border-radius: 8px; cursor: pointer; }
+  .btn.primary { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+  .btn.danger { color: var(--err); border-color: #fecaca; }
+  .btn.sm { padding: 4px 10px; font-size: 13px; }
+  .btn.block { width: 100%; margin-top: 14px; }
+  .link { background: none; border: 0; color: var(--primary); font: inherit; font-size: 14px; cursor: pointer; padding: 0; text-decoration: underline; }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #fef3c7; color: var(--warn); font-weight: 600; }
+  .badge.ok { background: #dcfce7; color: var(--ok); } .badge.err { background: #fee2e2; color: var(--err); } .badge.gray { background: #eceef1; color: var(--muted); }
+  .spinner { width: 28px; height: 28px; border: 3px solid #c7d2fe; border-top-color: var(--primary); border-radius: 50%; animation: spin 1s linear infinite; margin: 8px 0 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; background: #fff; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
+  .panel h3 { margin: 0 0 8px; font-size: 16px; }
+  .scrim { position: absolute; inset: 0; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .modal { background: #fff; border-radius: var(--radius); padding: 22px; max-width: 380px; width: 100%; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+  .modal h2 { margin: 0 0 6px; font-size: 18px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .note { font-size: 13px; padding: 8px 10px; border-radius: 8px; background: #fff7ed; color: #7c2d12; margin-top: 12px; }
+  .ctl { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 10px; font-size: 13px; }
+  .ctl b { margin-right: 4px; align-self: center; }
+  [hidden] { display: none !important; }
+  .editor { border: 1px dashed var(--line); border-radius: 8px; padding: 10px; background: #fff; font-size: 14px; }
+</style>
+</head>
+<body>
+<header class="doc">
+  <h1>Auth + MCP: design preview</h1>
+  <p>Supplement to <code>docs/plans/auth-mcp-ux-mockups.html</code> (the primary mockup for S1-S8). This file shows only what that mockup leaves open or what the 2026-12-15 decisions changed: the admin variant of the login page, S7 states, the <b>S8 modal re-authorization in a pop-up, or a new tab when the pop-up is blocked</b> (decision Q1), and S6 Connected-apps states (decision Q6).</p>
+  <p><span class="sample">SAMPLE DATA</span> Illustrative wireframe. Nothing here calls a service; buttons only switch the shown state.</p>
+</header>
+<main>
+  <div role="tablist" aria-label="Screens">
+    <button role="tab" id="t-login" aria-controls="p-login" aria-selected="true">Admin sign-in (S1a/S1b admin)</button>
+    <button role="tab" id="t-s7" aria-controls="p-s7" aria-selected="false" tabindex="-1">S7 callback</button>
+    <button role="tab" id="t-s8" aria-controls="p-s8" aria-selected="false" tabindex="-1">S8 session expired (pop-up)</button>
+    <button role="tab" id="t-s8b" aria-controls="p-s8b" aria-selected="false" tabindex="-1">S8 access changed / signed out</button>
+    <button role="tab" id="t-s6" aria-controls="p-s6" aria-selected="false" tabindex="-1">S6 Connected apps</button>
+  </div>
+
+  <!-- Admin login variant -->
+  <section role="tabpanel" id="p-login" aria-labelledby="t-login">
+    <div class="grid">
+      <div class="browser">
+        <div class="bar">cms.example.com/admin/login?from=/oauth/authorize?client_id=cms-admin&amp;…</div>
+        <div class="viewport">
+          <div class="card" aria-live="polite">
+            <div class="brand">My CMS</div>
+            <div class="stepper"><span class="on">1 · Sign in</span><span>2 · Verify access</span><span>3 · Open admin</span></div>
+            <div id="login-s1b">
+              <h2 class="t">Sign in to My CMS</h2>
+              <p class="m">You're already signed in on this browser.</p>
+              <button class="btn primary block" data-go="login-s2">Continue as duc@example.com</button>
+              <p class="m" style="text-align:center;margin-top:10px">or <button class="link" data-go="login-s1a">Use another account</button></p>
+            </div>
+            <form id="login-s1a" hidden onsubmit="return false">
+              <h2 class="t">Sign in to My CMS</h2>
+              <p class="m">Use your CMS account.</p>
+              <label for="em">Email</label><input id="em" type="email" value="you@example.com">
+              <label for="pw">Password</label><input id="pw" type="password" value="password">
+              <button class="btn primary block" data-go="login-s2">Sign in</button>
+            </form>
+            <div id="login-s2" hidden>
+              <div class="stepper"><span class="done">✓ Sign in</span><span class="on">2 · Verify access</span><span>3 · Open admin</span></div>
+              <div class="spinner" role="img" aria-label="Loading"></div>
+              <h2 class="t">Signed in</h2>
+              <p class="m">Checking your access…</p>
+              <button class="link" data-go="login-s1b">Stuck here? Try again</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What differs from the MCP variant</h3>
+        <ul>
+          <li>Chosen when <code>from</code> carries <code>client_id=cms-admin</code>: title "Sign in to My CMS", stepper "Verify access / Open admin" (same wording as S7), no app card and no "not verified" badge.</li>
+          <li>S1b still needs one click: nothing auto-submits.</li>
+          <li>The S2 "continuing" state is the same one as the MCP variant (form disabled).</li>
+        </ul>
+        <h3>Evidence</h3>
+        <ul><li>Wording here is a proposal. The source mockup shows only the MCP variant (S1a/S1b) and S7.</li></ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- S7 -->
+  <section role="tabpanel" id="p-s7" aria-labelledby="t-s7" hidden>
+    <div class="ctl" role="group" aria-label="S7 state"><b>State:</b>
+      <button class="btn sm" data-s7="ok">Signing in</button>
+      <button class="btn sm" data-s7="state">State mismatch / code reused</button>
+      <button class="btn sm" data-s7="net">Network / 5xx</button>
+    </div>
+    <div class="grid">
+      <div class="browser">
+        <div class="bar">cms.example.com/admin/auth/callback?code=…&amp;state=…</div>
+        <div class="viewport">
+          <div class="card" aria-live="polite">
+            <div class="brand">My CMS</div>
+            <div class="stepper"><span class="done">✓ Sign in</span><span class="done">✓ Verify access</span><span class="on">3 · Open admin</span></div>
+            <div id="s7-ok"><div class="spinner" role="img" aria-label="Loading"></div><h2 class="t">Signing you in…</h2><p class="m">Opening <b>Posts</b>.</p></div>
+            <div id="s7-state" hidden><h2 class="t">Sign-in link expired</h2><p class="m">This sign-in was already used or took too long. Start again.</p><button class="btn primary">Start again</button><p class="m" style="margin-top:10px;font-size:12px">Reference: invalid_grant · no token stored</p></div>
+            <div id="s7-net" hidden><h2 class="t">Can't reach the server</h2><p class="m">Check your connection and try again.</p><button class="btn primary">Retry</button></div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes"><h3>Behavior</h3><ul>
+        <li>Checks <code>state</code> against sessionStorage before calling <code>/oauth/token</code>; on any error nothing is stored.</li>
+        <li>"Start again" begins a fresh PKCE request for the saved return path.</li>
+        <li>For an S8 re-auth (<code>state</code> starts with <code>r.</code>), in a pop-up or a new tab, this route never redeems the code. It broadcasts <code>code</code> and <code>state</code> to the editor tab on a same-origin <code>BroadcastChannel</code>, then closes (pop-up) or shows "You're signed in again" (tab).</li>
+      </ul></aside>
+    </div>
+  </section>
+
+  <!-- S8 expiry -->
+  <section role="tabpanel" id="p-s8" aria-labelledby="t-s8" hidden>
+    <div class="ctl" role="group" aria-label="S8 state"><b>State:</b>
+      <button class="btn sm" data-s8="idle">Refresh failed</button>
+      <button class="btn sm" data-s8="wait">Waiting for pop-up</button>
+      <button class="btn sm" data-s8="blocked">Pop-up blocked</button>
+      <button class="btn sm" data-s8="newtab">New tab after sign-in</button>
+      <button class="btn sm" data-s8="wrong">Different account</button>
+      <button class="btn sm" data-s8="back">Back (edits kept)</button>
+    </div>
+    <div class="browser" id="s8-newtab-view" hidden style="margin-bottom:16px">
+      <div class="bar">cms.example.com/admin/auth/callback?code=…&amp;state=r.… (new tab, no opener)</div>
+      <div class="viewport">
+        <div class="card" aria-live="polite">
+          <div class="brand">My CMS</div>
+          <div id="nt-ok"><h2 class="t">You're signed in again</h2><p class="m">Return to the tab where you were working. Your changes are still there.</p><button class="btn">Close this tab</button>
+            <p class="m" style="margin-top:10px"><button class="link" data-nt="timeout">Show the "tab not found" state</button></p></div>
+          <div id="nt-timeout" hidden><h2 class="t">We couldn't find the tab that asked to sign in</h2><p class="m">It may have been closed.</p><button class="btn primary">Open the admin here</button>
+            <p class="m" style="margin-top:10px"><button class="link" data-nt="ok">Back to the success state</button></p></div>
+        </div>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="browser">
+        <div class="bar">cms.example.com/admin/blogs/edit/42</div>
+        <div class="viewport admin">
+          <nav class="side" aria-label="Admin menu (sample)"><div>Posts</div><div>Categories</div><div>Media</div><div>MCP connect</div></nav>
+          <div class="content">
+            <h2 class="t">Edit post</h2>
+            <label for="ti">Title</label><input id="ti" value="Release notes, draft 3">
+            <label for="bd">Body</label><div id="bd" class="editor">Unsaved paragraph the writer typed before the session expired…</div>
+            <p class="m" id="s8-saved" hidden style="margin-top:12px;color:var(--ok)">Signed in again. Your changes are still here. Save when ready.</p>
+          </div>
+          <div class="scrim" id="s8-scrim">
+            <div class="modal" role="dialog" aria-modal="true" aria-labelledby="s8-h">
+              <div id="s8-idle">
+                <h2 id="s8-h">Your session expired</h2>
+                <p class="m">Sign in again to continue. Unsaved changes on this page are kept until you're back.</p>
+                <div class="row"><button class="btn primary" data-s8="wait">Sign in again</button></div>
+              </div>
+              <div id="s8-wait" hidden>
+                <h2>Finish signing in</h2>
+                <div class="spinner" role="img" aria-label="Waiting"></div>
+                <p class="m">Finish signing in in the other window or tab. This page stays as it is.</p>
+                <div class="row"><button class="btn" data-s8="wait">Open the window again</button></div>
+              </div>
+              <div id="s8-wrong" hidden>
+                <h2>That's a different account</h2>
+                <p class="m">You signed in as <b>other@example.com</b>, but this page belongs to <b>duc@example.com</b>. Sign in again as duc@example.com to keep your changes.</p>
+                <div class="row">
+                  <button class="btn primary" data-s8="wait">Sign in again</button>
+                  <button class="btn" aria-describedby="wrong-so">Sign out</button>
+                </div>
+                <p class="m" id="wrong-so" style="margin-top:8px;font-size:12px">Signing out discards the unsaved changes on this page.</p>
+              </div>
+              <div id="s8-blocked" hidden>
+                <h2>Pop-up was blocked</h2>
+                <p class="m">Allow pop-ups for this site and try again, or sign in in a new tab. This page stays open with your changes.</p>
+                <div class="row">
+                  <button class="btn primary" data-s8="wait">Try again</button>
+                  <a class="btn" href="#newtab-preview" target="_blank" rel="noopener" data-s8="newtab">Open sign-in in a new tab</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes"><h3>Behavior (decision Q1)</h3><ul>
+        <li>Shown after one retry when the silent refresh fails (refresh token expired, revoked, or the role re-check fails).</li>
+        <li>"Sign in again" opens a pop-up that runs the §6.2 flow (S1b "Continue as" if the GoTrue session is still alive). The request's <code>state</code> starts with <code>r.</code>.</li>
+        <li>Pop-up blocked: "Try again" or the link "Open sign-in in a new tab" (<code>target=_blank rel=noopener</code>). The editor tab is never navigated. There is no same-tab option (§6.6-8).</li>
+        <li>In the pop-up or new tab, the callback sees the <code>r.</code> state and <b>does not redeem</b> the code. It broadcasts <code>{code, state}</code> on a same-origin <code>BroadcastChannel</code>. Only the editor tab holding the matching state and PKCE verifier redeems it, then replies "done".</li>
+        <li>Focus is trapped in the dialog and Esc does nothing, because the page cannot be used without a session.</li>
+        <li>The request that failed is not replayed. The user saves again.</li>
+        <li>Different account: if the re-auth returns another user (<code>sub</code> from <code>/oauth/me</code> differs), the new tokens are revoked and nothing is stored. The modal asks the user to sign in as the original account. Signing out is an explicit choice that warns about losing changes.</li>
+      </ul></aside>
+    </div>
+  </section>
+
+  <!-- S8 access changed / signed out -->
+  <section role="tabpanel" id="p-s8b" aria-labelledby="t-s8b" hidden>
+    <div class="grid">
+      <div class="browser">
+        <div class="bar">cms.example.com/admin/users</div>
+        <div class="viewport admin">
+          <nav class="side" aria-label="Admin menu (sample)"><div>Posts</div><div class="on">Users</div></nav>
+          <div class="content"><h2 class="t">Users</h2><p class="m">…</p></div>
+          <div class="scrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="ac-h">
+            <h2 id="ac-h">Your access changed</h2>
+            <p class="m">Your role no longer allows this page.</p>
+            <div class="row"><button class="btn primary">Go to dashboard</button><button class="btn">Sign out</button></div>
+          </div></div>
+        </div>
+      </div>
+      <div class="browser">
+        <div class="bar">cms.example.com/admin/login?signed_out=1</div>
+        <div class="viewport"><div class="card"><div class="brand">My CMS</div><h2 class="t">Signed out</h2><p class="m">You've been signed out of My CMS. Connected apps keep their own access.</p><button class="btn primary">Sign in</button></div></div>
+      </div>
+    </div>
+    <p class="m" style="margin-top:10px">"Your access changed" appears when the gateway answers 403 <code>Insufficient permissions</code> (role removed, with up to 30 s of cache). "Signed out" follows <code>/oauth/revoke</code> and GoTrue <code>signOut</code>, so the login page no longer offers "Continue as".</p>
+  </section>
+
+  <!-- S6 -->
+  <section role="tabpanel" id="p-s6" aria-labelledby="t-s6" hidden>
+    <div class="ctl" role="group" aria-label="Connected apps state"><b>State:</b>
+      <button class="btn sm" data-s6="list">List</button>
+      <button class="btn sm" data-s6="loading">Loading</button>
+      <button class="btn sm" data-s6="empty">Empty</button>
+      <button class="btn sm" data-s6="error">Load error</button>
+    </div>
+    <div class="grid">
+      <div class="browser">
+        <div class="bar">cms.example.com/admin/mcp</div>
+        <div class="viewport admin">
+          <nav class="side" aria-label="Admin menu (sample)"><div>Posts</div><div class="on">MCP connect</div></nav>
+          <div class="content">
+            <div class="panel"><h3>2 · Connected apps</h3>
+              <div id="s6-list" aria-live="polite">
+                <table><thead><tr><th scope="col">App</th><th scope="col">Connected</th><th scope="col">Last used</th><th scope="col"><span class="sr">Action</span></th></tr></thead>
+                <tbody>
+                  <tr id="row-claude"><td><b>Claude Desktop</b> <span class="badge">not verified</span></td><td>Dec 14, 09:12</td><td>2 min ago</td><td><button class="btn sm danger" data-confirm="Claude Desktop">Revoke</button></td></tr>
+                  <tr id="row-cursor"><td><b>Cursor</b> <span class="badge">not verified</span></td><td>Dec 10, 16:40</td><td><span class="badge err">expired</span></td><td><button class="btn sm danger" data-confirm="Cursor">Remove</button></td></tr>
+                  <tr><td><b>Old client</b> <span class="badge">not verified</span></td><td>—</td><td>Never</td><td><button class="btn sm danger" data-confirm="Old client">Revoke</button></td></tr>
+                </tbody></table>
+              </div>
+              <p id="s6-loading" class="m" hidden aria-busy="true">Loading connected apps…</p>
+              <p id="s6-empty" class="m" hidden>No apps connected yet. Follow the steps above to connect one.</p>
+              <div id="s6-error" hidden class="note" role="alert">Couldn't load connected apps. <button class="link">Retry</button></div>
+            </div>
+            <div class="panel"><h3>Technical details <span class="badge gray">collapsed</span></h3><p class="m" style="margin:0">Also holds the former "Upgrade note" text: the MCP <code>initialize</code> call requires a Bearer token.</p></div>
+          </div>
+          <div class="scrim" id="s6-dialog" hidden>
+            <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="cf-h" aria-describedby="cf-d">
+              <h2 id="cf-h">Revoke <span id="cf-name">app</span>?</h2>
+              <p class="m" id="cf-d">The app loses access right away and has to be connected again. Other apps are not affected.</p>
+              <div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" style="background:var(--err);border-color:var(--err)" data-close>Revoke</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes"><h3>Decisions shown (Q6)</h3><ul>
+        <li><b>Remove</b> on an expired grant uses the same <code>DELETE /oauth/grants/{client_id}</code>. Expired rows show until the hourly purge drops their tokens (24 h grace).</li>
+        <li>"Connected" shows "—" for grants issued before the <code>granted_at</code> column existed. "Last used" shows "Never" when the app has not called <code>/mcp</code> yet.</li>
+        <li>The "Upgrade note" alert is removed in UX P2 and its text moves into Technical details. The "all clients reconnected" condition cannot be checked.</li>
+        <li>Revoke asks for confirmation. Cancel is focused first.</li>
+        <li><code>cms-admin</code> is never listed.</li>
+      </ul></aside>
+    </div>
+  </section>
+</main>
+<script>
+  const tabs = [...document.querySelectorAll('[role=tab]')];
+  function select(tab) {
+    tabs.forEach(t => { const on = t === tab; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on; });
+    tab.focus();
+  }
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => select(t));
+    t.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight') select(tabs[(i + 1) % tabs.length]);
+      if (e.key === 'ArrowLeft') select(tabs[(i - 1 + tabs.length) % tabs.length]);
+    });
+  });
+  function only(prefix, ids, show) { ids.forEach(id => document.getElementById(prefix + id).hidden = id !== show); }
+  document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => only('login-', ['s1a', 's1b', 's2'], b.dataset.go.replace('login-', ''))));
+  document.querySelectorAll('[data-s7]').forEach(b => b.addEventListener('click', () => only('s7-', ['ok', 'state', 'net'], b.dataset.s7)));
+  document.querySelectorAll('[data-s8]').forEach(b => b.addEventListener('click', e => {
+    const s = b.dataset.s8; const back = s === 'back';
+    if (b.tagName === 'A') e.preventDefault(); // illustrative: never opens a real tab
+    document.getElementById('s8-newtab-view').hidden = s !== 'newtab';
+    if (s === 'newtab') { only('s8-', ['idle', 'wait', 'blocked', 'wrong'], 'wait'); return; }
+    document.getElementById('s8-scrim').hidden = back;
+    document.getElementById('s8-saved').hidden = !back;
+    if (!back) only('s8-', ['idle', 'wait', 'blocked', 'wrong'], s);
+  }));
+  document.querySelectorAll('[data-nt]').forEach(b => b.addEventListener('click', () => only('nt-', ['ok', 'timeout'], b.dataset.nt)));
+  document.querySelectorAll('[data-s6]').forEach(b => b.addEventListener('click', () => only('s6-', ['list', 'loading', 'empty', 'error'], b.dataset.s6)));
+  const dlg = document.getElementById('s6-dialog');
+  let opener = null;
+  document.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => {
+    opener = b; document.getElementById('cf-name').textContent = b.dataset.confirm;
+    dlg.hidden = false; dlg.querySelector('[data-close]').focus();
+  }));
+  dlg.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { dlg.hidden = true; opener && opener.focus(); }));
+  dlg.addEventListener('keydown', e => { if (e.key === 'Escape') { dlg.hidden = true; opener && opener.focus(); } });
+</script>
+<style>.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }</style>
+</body>
+</html>

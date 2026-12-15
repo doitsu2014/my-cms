@@ -3,7 +3,7 @@
 //!
 //! The gateway composition root constructs this service once and queries it
 //! through the `DomainService` trait for routing, migrations, and health.
-//! The crate's stub binary is not a deployment surface.
+//! The crate ships no binary of its own.
 
 use async_trait::async_trait;
 use domain_interface::{
@@ -45,11 +45,8 @@ impl DomainService for DomainAuthService {
     }
 
     fn validate_config(&self) -> Result<(), DomainConfigError> {
-        for var in self.required_env() {
-            if std::env::var(var).is_err() {
-                return Err(DomainConfigError::MissingEnv(var));
-            }
-        }
+        crate::domain::config::check_required_env(self.required_env())
+            .map_err(DomainConfigError::MissingEnv)?;
         OAuthConfig::from_env()
             .map(|_| ())
             .map_err(|e| DomainConfigError::InvalidConfig(e.to_string()))
@@ -60,13 +57,24 @@ impl DomainService for DomainAuthService {
     }
 
     fn register_routes(&self, ctx: &DomainContext) -> Vec<RouteRegistration> {
-        crate::oauth::registrations(ctx)
+        crate::api::oauth::registrations(ctx)
     }
 
-    /// Starts the hourly purge of expired OAuth codes and tokens (R10a). Never fails
-    /// startup: a purge error is logged and retried on the next tick.
+    /// Starts the hourly purge of expired OAuth codes and tokens (R10a) and upserts the
+    /// first-party `cms-admin` client (R20). Never fails startup: errors are logged.
     async fn startup_health(&self, ctx: &DomainContext) -> Result<(), DomainConfigError> {
         spawn_purge(ctx.conn.clone());
+        match OAuthConfig::from_env() {
+            Ok(cfg) => {
+                if let Err(e) =
+                    crate::infra::oauth_store::ensure_first_party_client(ctx.conn.as_ref(), &cfg)
+                        .await
+                {
+                    tracing::error!(error = %e, "cms-admin client upsert failed");
+                }
+            }
+            Err(e) => tracing::error!(error = %e, "cms-admin client not upserted: invalid config"),
+        }
         Ok(())
     }
 
@@ -90,7 +98,7 @@ fn spawn_purge(conn: std::sync::Arc<sea_orm::DatabaseConnection>) {
         loop {
             tick.tick().await;
             let grace = chrono::Duration::hours(PURGE_GRACE_HOURS);
-            match crate::oauth::store::purge_expired(conn.as_ref(), grace).await {
+            match crate::infra::oauth_store::purge_expired(conn.as_ref(), grace).await {
                 Ok(removed) => tracing::info!(removed, "oauth purge of expired rows"),
                 Err(e) => tracing::warn!(error = %e, "oauth purge failed"),
             }

@@ -1,11 +1,24 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { Session, User } from "@supabase/supabase-js";
-import { getSupabaseClient } from "./supabase";
+import {
+  beginSignIn,
+  fetchMe,
+  getCmsAccessToken,
+  on,
+  refresh,
+  setCurrentUser,
+  signOut as signOutOfCms,
+  startReauth,
+  type Me,
+} from "./admin-oauth";
+import SessionModal, { type SessionState } from "./SessionModal";
+
+/** `/oauth/me` adapted to the fields the admin pages already read. */
+type CmsUser = { id: string; email: string | null; roles: string[] };
 
 interface AuthContextType {
-  user: User | null;
-  session: Session | null;
+  user: CmsUser | null;
+  session: { access_token: string } | null;
   isLoading: boolean;
   getAccessToken: () => Promise<string | null>;
   signOut: () => Promise<void>;
@@ -19,6 +32,7 @@ interface AuthContextType {
     email?: string;
     username?: string;
     picture?: string;
+    roles: string[];
   } | null;
   login: () => void;
   logout: () => Promise<void>;
@@ -26,62 +40,73 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+/** The only token source of the admin site (D7): the CMS access token in memory, else a
+ * refresh from `sessionStorage`, else signed out. Session problems open `SessionModal`
+ * over the current page, which keeps its state. */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [token, setToken] = useState<string | null>(getCmsAccessToken());
+  const [me, setMe] = useState<Me | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [token, setToken] = useState<string | null>(null);
+  const [modal, setModal] = useState<SessionState | null>(null);
+  const [meLoading, setMeLoading] = useState(false);
+  const meRef = useRef<Me | null>(null);
+  const initializing = useRef(true);
 
-  useEffect(() => {
-    const supabase = getSupabaseClient();
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      setToken(session?.access_token ?? null);
-      setIsLoading(false);
-    });
-
-    const { data: authListener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        setSession(session);
-        setUser(session?.user ?? null);
-        setToken(session?.access_token ?? null);
-      }
-    );
-
-    return () => authListener.subscription.unsubscribe();
+  const loadMe = useCallback(async () => {
+    setMeLoading(true);
+    try {
+      const next = await fetchMe();
+      meRef.current = next;
+      setCurrentUser(next);
+      setMe(next);
+    } catch {
+      // the session events report what went wrong
+    } finally {
+      setMeLoading(false);
+    }
   }, []);
 
-  const getAccessToken = async () => {
-    const { data } = await getSupabaseClient().auth.getSession();
-    return data.session?.access_token ?? null;
+  useEffect(() => {
+    const offs = [
+      on("token", (next) => {
+        setToken(next);
+        if (next && !meRef.current) void loadMe();
+      }),
+      on("expired", () => {
+        if (!initializing.current && meRef.current) setModal({ kind: "expired" });
+      }),
+      on("access-changed", () => setModal({ kind: "access-changed" })),
+      on("popup-blocked", (url) => setModal({ kind: "popup-blocked", url })),
+      on("wrong-account", (accounts) => setModal({ kind: "wrong-account", ...accounts })),
+      on("reauth-done", (next) => {
+        meRef.current = next;
+        setMe(next);
+        setModal(null);
+      }),
+    ];
+    void (async () => {
+      if (getCmsAccessToken() || (await refresh())) await loadMe();
+      initializing.current = false;
+      setIsLoading(false);
+    })();
+    return () => offs.forEach((off) => off());
+  }, [loadMe]);
+
+  const signOut = useCallback(() => signOutOfCms(), []);
+
+  const signInAgain = (options?: { switchAccount?: boolean }) => {
+    setModal({ kind: "waiting" });
+    void startReauth(options);
   };
 
-  const signOut = async () => {
-    await getSupabaseClient().auth.signOut();
-  };
-
-  const authenticated = !!user;
-
-  const userInfo: AuthContextType["userInfo"] = user
-    ? {
-        id: user.id,
-        name: user.user_metadata?.name ?? user.user_metadata?.full_name ?? undefined,
-        email: user.email,
-        username: user.user_metadata?.preferred_username ?? user.user_metadata?.username ?? undefined,
-        picture: user.user_metadata?.avatar_url ?? user.user_metadata?.picture ?? undefined,
-      }
+  const user: CmsUser | null = me
+    ? { id: me.sub, email: me.email, roles: me.roles }
     : null;
 
-  const login = () => {
-    navigate("/admin/login");
-  };
-
-  const logout = async () => {
-    await signOut();
-  };
+  const userInfo: AuthContextType["userInfo"] = me
+    ? { id: me.sub, email: me.email ?? undefined, roles: me.roles }
+    : null;
 
   if (isLoading) {
     return (
@@ -98,19 +123,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
-        session,
+        session: token ? { access_token: token } : null,
         isLoading,
-        getAccessToken,
+        getAccessToken: async () => getCmsAccessToken(),
         signOut,
-        authenticated,
-        loading: isLoading,
+        authenticated: !!me,
+        loading: isLoading || meLoading,
         token,
         userInfo,
-        login,
-        logout,
+        login: () => void beginSignIn("/admin"),
+        logout: signOut,
       }}
     >
       {children}
+      {modal && (
+        <SessionModal
+          state={modal}
+          onSignInAgain={signInAgain}
+          onSignOut={() => void signOut()}
+          onDashboard={() => {
+            setModal(null);
+            navigate("/admin");
+          }}
+        />
+      )}
     </AuthContext.Provider>
   );
 }

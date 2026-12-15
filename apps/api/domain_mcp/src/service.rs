@@ -36,24 +36,11 @@ impl DomainService for DomainMcpService {
     }
 
     fn validate_config(&self) -> Result<(), DomainConfigError> {
-        for var in self.required_env() {
-            if std::env::var(var).is_err() {
-                return Err(DomainConfigError::MissingEnv(var));
-            }
-        }
-        let flag = std::env::var("MCP_MUTATIONS_ENABLED");
-        let flag = match &flag {
-            Ok(value) => Some(value.as_str()),
-            Err(std::env::VarError::NotPresent) => None,
-            Err(_) => return Err(DomainConfigError::InvalidConfig("invalid MCP_MUTATIONS_ENABLED".into())),
-        };
-        crate::auth::mutation_policy(flag)
-            .map_err(|e| DomainConfigError::InvalidConfig(e.into()))?;
-        crate::credentials::hmac_key_from_env()
-            .map_err(DomainConfigError::InvalidConfig)?;
-        domain_auth::oauth::OAuthConfig::from_env()
-            .map_err(|e| DomainConfigError::InvalidConfig(e.to_string()))?;
-        Ok(())
+        crate::domain::config::check_required_env(self.required_env())
+            .map_err(DomainConfigError::MissingEnv)?;
+        crate::domain::config::McpConfig::from_env()
+            .map(drop)
+            .map_err(DomainConfigError::InvalidConfig)
     }
 
     fn migrations(&self) -> Vec<MigrationDescriptor> {
@@ -61,7 +48,7 @@ impl DomainService for DomainMcpService {
     }
 
     fn register_routes(&self, ctx: &DomainContext) -> Vec<RouteRegistration> {
-        crate::routes::registrations(ctx)
+        crate::api::credentials::registrations(ctx)
     }
 
     async fn startup_health(&self, ctx: &DomainContext) -> Result<(), DomainConfigError> {
