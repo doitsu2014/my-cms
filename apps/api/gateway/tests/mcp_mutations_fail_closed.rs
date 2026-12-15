@@ -77,31 +77,8 @@ fn healthz_ok(port: u16) -> bool {
     response.starts_with("HTTP/1.1 200")
 }
 
-#[tokio::test]
-async fn gateway_process_exits_nonzero_when_mcp_mutations_enabled() {
-    let (_space, database_url) = database_url().await;
-    let mut env = gateway_env(&database_url, free_port());
-    env.push(("MCP_MUTATIONS_ENABLED", "true".into()));
-    let output = gateway(&env).output().expect("spawn gateway");
-    let combined = combined(&output);
-    assert!(
-        !output.status.success(),
-        "expected non-zero exit, got {:?}; output: {combined}",
-        output.status.code()
-    );
-    assert!(
-        combined.contains("MCP mutations cannot be enabled before security review"),
-        "expected mutations fail-closed message, got: {combined}"
-    );
-}
-
-/// Control run: the same environment without the flag starts, so the failure above is
-/// the mutation gate and not an incomplete environment.
-#[tokio::test]
-async fn gateway_process_starts_without_mutations_flag() {
-    let (_space, database_url) = database_url().await;
-    let port = free_port();
-    let mut child = gateway(&gateway_env(&database_url, port))
+async fn assert_gateway_healthz(env: Vec<(&'static str, String)>, port: u16) {
+    let mut child = gateway(&env)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -123,6 +100,52 @@ async fn gateway_process_starts_without_mutations_flag() {
     let _ = child.kill();
     let _ = child.wait();
     assert!(ready, "gateway did not answer GET /healthz 200 within 60 s");
+}
+
+#[tokio::test]
+async fn gateway_process_starts_when_mcp_mutations_enabled() {
+    let (_space, database_url) = database_url().await;
+    let port = free_port();
+    let mut env = gateway_env(&database_url, port);
+    env.push(("MCP_MUTATIONS_ENABLED", "true".into()));
+    assert_gateway_healthz(env, port).await;
+}
+
+/// Control run: the same environment without the flag starts.
+#[tokio::test]
+async fn gateway_process_starts_without_mutations_flag() {
+    let (_space, database_url) = database_url().await;
+    let port = free_port();
+    assert_gateway_healthz(gateway_env(&database_url, port), port).await;
+}
+
+#[tokio::test]
+async fn gateway_process_starts_when_mcp_mutations_false() {
+    let (_space, database_url) = database_url().await;
+    let port = free_port();
+    let mut env = gateway_env(&database_url, port);
+    env.push(("MCP_MUTATIONS_ENABLED", "false".into()));
+    assert_gateway_healthz(env, port).await;
+}
+
+#[tokio::test]
+async fn gateway_process_exits_nonzero_when_mcp_mutations_malformed() {
+    let (_space, database_url) = database_url().await;
+    for value in ["", "yes", "TRUE"] {
+        let mut env = gateway_env(&database_url, free_port());
+        env.push(("MCP_MUTATIONS_ENABLED", value.into()));
+        let output = gateway(&env).output().expect("spawn gateway");
+        let combined = combined(&output);
+        assert!(
+            !output.status.success(),
+            "expected non-zero exit for {value:?}, got {:?}; output: {combined}",
+            output.status.code()
+        );
+        assert!(
+            combined.contains("MCP_MUTATIONS_ENABLED must be false or true"),
+            "expected malformed mutations message for {value:?}, got: {combined}"
+        );
+    }
 }
 
 #[tokio::test]
