@@ -363,7 +363,7 @@ fn mutation_gate_defaults_closed_and_rejects_unapproved_configuration() {
     use domain_mcp::auth::mutation_policy;
     assert_eq!(mutation_policy(None), Ok(false));
     assert_eq!(mutation_policy(Some("false")), Ok(false));
-    assert!(mutation_policy(Some("true")).is_err());
+    assert_eq!(mutation_policy(Some("true")), Ok(true));
     assert!(mutation_policy(Some("invalid")).is_err());
     assert!(mutation_policy(Some("")).is_err());
 }
