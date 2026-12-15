@@ -25,5 +25,6 @@ pub async fn protected_resource(Extension(cfg): Extension<Arc<OAuthConfig>>) -> 
     Json(json!({
         "resource": cfg.resource_url,
         "authorization_servers": [cfg.issuer],
+        "scopes_supported": [super::SCOPE_MCP_READ],
     }))
 }

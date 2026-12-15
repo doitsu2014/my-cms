@@ -168,7 +168,8 @@ async fn tools_call_result(
 
 fn unauthorized(cfg: &McpConfig, id: Value, message: &str) -> Response {
     let meta = &cfg.oauth.resource_metadata_url;
-    let www = format!("Bearer realm=\"mcp\", resource_metadata=\"{meta}\"");
+    let scope = domain_auth::oauth::SCOPE_MCP_READ;
+    let www = format!("Bearer realm=\"mcp\", resource_metadata=\"{meta}\", scope=\"{scope}\"");
     (
         StatusCode::UNAUTHORIZED,
         [(header::WWW_AUTHENTICATE, www)],

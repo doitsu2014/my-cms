@@ -159,6 +159,7 @@ async fn initialize_requires_bearer_and_sends_www_authenticate() {
         .unwrap();
     assert!(www.contains("resource_metadata="));
     assert!(www.contains("oauth-protected-resource/mcp"));
+    assert!(www.contains("scope=\"mcp:read\""));
     let body = json_body(res).await;
     assert!(body.get("result").is_none());
 

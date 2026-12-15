@@ -52,6 +52,7 @@ async fn as_and_rs_metadata_match_env() {
     let body = json_body(res).await;
     assert_eq!(body["resource"], RESOURCE);
     assert_eq!(body["authorization_servers"][0], ISSUER);
+    assert_eq!(body["scopes_supported"][0], "mcp:read");
 }
 
 #[tokio::test]
