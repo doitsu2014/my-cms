@@ -97,7 +97,8 @@ fn current_roles(user: &Value, id: Uuid) -> Option<Vec<String>> {
         return None;
     }
     {
-        match user.get("banned_until")? {
+        // GoTrue omits banned_until (omitempty) for users who were never banned.
+        match user.get("banned_until").unwrap_or(&Value::Null) {
             Value::Null => {}
             Value::String(value) => {
                 if DateTime::parse_from_rfc3339(value)
@@ -156,7 +157,7 @@ mod tests {
             "app_metadata": {"roles": [WRITER]}});
         assert_eq!(current_roles(&user, id), Some(vec![WRITER.to_string()]));
         user.as_object_mut().unwrap().remove("banned_until");
-        assert_eq!(current_roles(&user, id), None);
+        assert_eq!(current_roles(&user, id), Some(vec![WRITER.to_string()]));
         user["banned_until"] = Value::Null;
         user["app_metadata"]["roles"] = json!([]);
         user["user_metadata"] = json!({"roles": [ADMIN]});
