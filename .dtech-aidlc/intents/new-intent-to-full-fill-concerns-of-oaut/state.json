@@ -3,7 +3,7 @@
   "title": "new intent to full fill concerns of oauth, and then make it ready to production, and to be honest i want you take around to review and refactor / clean code",
   "parent": null,
   "created": "2026-12-14T12:49:46.004Z",
-  "stage": "deploy",
+  "stage": "closed",
   "stages": {
     "plan": {
       "status": "approved",
@@ -171,6 +171,22 @@
       "identity_authenticated": false,
       "independence_authenticated": false,
       "note": "Headings present. All 59 ACs mapped pass|fail|not-checked. Workspace cargo test honestly fail (AC14.1). Docker/testcontainers, helm, live run, ignored restore, and Deploy CI recorded not-checked, not pass. Mutations stay off; security review not claimed passed. Independent agent review."
+    },
+    {
+      "at": "2026-12-15T02:35:56.958Z",
+      "action": "close",
+      "stage": "deploy",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session",
+      "note": "Work Done"
     }
-  ]
+  ],
+  "closed": {
+    "reason": "Work Done",
+    "at_stage": "deploy",
+    "by": "Admin",
+    "origin": "claude-session",
+    "at": "2026-12-15T02:35:56.958Z"
+  }
 }
