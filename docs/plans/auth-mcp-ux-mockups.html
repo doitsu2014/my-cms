@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auth + MCP connect: UX mockups</title>
+<style>
+  :root {
+    --bg: #f2f3f5; --card: #fff; --ink: #1f2328; --muted: #656d76; --line: #d8dde3;
+    --primary: #4f46e5; --primary-ink: #fff; --ok: #15803d; --warn: #b45309; --err: #b91c1c;
+    --chip: #eef2ff; --radius: 12px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e7e9ee; color: var(--ink); line-height: 1.45; }
+  header.doc { max-width: 1100px; margin: 0 auto; padding: 32px 24px 8px; }
+  header.doc h1 { margin: 0 0 4px; font-size: 26px; }
+  header.doc p { margin: 0; color: var(--muted); }
+  nav.toc { max-width: 1100px; margin: 12px auto 0; padding: 0 24px; display: flex; flex-wrap: wrap; gap: 8px; }
+  nav.toc a { font-size: 13px; text-decoration: none; color: var(--primary); background: #fff; border: 1px solid var(--line); padding: 4px 10px; border-radius: 999px; }
+  section.step { max-width: 1100px; margin: 28px auto; padding: 0 24px; }
+  .step-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  .step-head .id { font: 600 13px ui-monospace, monospace; background: var(--ink); color: #fff; padding: 2px 8px; border-radius: 6px; }
+  .step-head h2 { margin: 0; font-size: 19px; }
+  .grid { display: grid; grid-template-columns: 1fr 300px; gap: 20px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .notes { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; font-size: 14px; }
+  .notes h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .notes ul { margin: 0 0 10px; padding-left: 18px; }
+  .notes .today { color: var(--err); }
+  /* browser frame */
+  .browser { background: var(--card); border-radius: var(--radius); box-shadow: 0 6px 24px rgba(0,0,0,.08); overflow: hidden; border: 1px solid var(--line); }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #f6f7f9; border-bottom: 1px solid var(--line); }
+  .dots span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #d0d4da; margin-right: 4px; }
+  .url { flex: 1; font: 12px ui-monospace, monospace; color: var(--muted); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .viewport { background: var(--bg); padding: 36px 20px; min-height: 420px; display: flex; justify-content: center; align-items: flex-start; }
+  .viewport.admin { padding: 0; display: grid; grid-template-columns: 180px 1fr; align-items: stretch; }
+  /* components */
+  .card { background: var(--card); border-radius: var(--radius); box-shadow: 0 2px 10px rgba(0,0,0,.06); width: 100%; max-width: 420px; padding: 28px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .brand .logo { width: 22px; height: 22px; border-radius: 6px; background: var(--primary); }
+  .card h1 { margin: 0 0 6px; font-size: 21px; }
+  .sub { color: var(--muted); margin: 0 0 16px; font-size: 14px; }
+  .stepper { display: flex; gap: 6px; margin-bottom: 18px; font-size: 12px; }
+  .stepper div { flex: 1; text-align: center; padding-top: 6px; border-top: 3px solid var(--line); color: var(--muted); }
+  .stepper .on { border-color: var(--primary); color: var(--primary); font-weight: 600; }
+  .stepper .done { border-color: var(--ok); color: var(--ok); }
+  .client { display: flex; gap: 12px; align-items: center; background: var(--chip); border-radius: 10px; padding: 12px; margin-bottom: 16px; }
+  .client .avatar { width: 36px; height: 36px; border-radius: 8px; background: #c7d2fe; display: grid; place-items: center; font-weight: 700; color: var(--primary); }
+  .client b { display: block; }
+  .client small { color: var(--muted); }
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: #fef3c7; color: var(--warn); vertical-align: middle; }
+  .badge.ok { background: #dcfce7; color: var(--ok); }
+  .badge.gray { background: #eceff3; color: var(--muted); }
+  .badge.err { background: #fee2e2; color: var(--err); }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 4px; }
+  .input { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; font-size: 14px; background: #fff; color: var(--muted); }
+  .btn { display: inline-flex; justify-content: center; align-items: center; gap: 6px; border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 8px; padding: 9px 14px; font-size: 14px; font-weight: 600; cursor: default; }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+  .btn.danger { color: var(--err); border-color: #fecaca; }
+  .btn.block { width: 100%; }
+  .btn.sm { padding: 5px 10px; font-size: 13px; }
+  .btn[disabled] { opacity: .55; }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  .link { color: var(--primary); font-size: 13px; text-decoration: none; }
+  .center { text-align: center; }
+  .divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 16px 0; }
+  .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .account { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .account .pic { width: 34px; height: 34px; border-radius: 50%; background: #e0e7ff; display: grid; place-items: center; font-weight: 700; color: var(--primary); }
+  .perm { list-style: none; padding: 0; margin: 0 0 16px; border: 1px solid var(--line); border-radius: 10px; }
+  .perm li { display: flex; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line); font-size: 14px; }
+  .perm li:first-child { border-top: 0; }
+  .perm .ic { width: 20px; text-align: center; }
+  .fine { font-size: 12px; color: var(--muted); }
+  .spinner { width: 34px; height: 34px; border: 3px solid #e0e7ff; border-top-color: var(--primary); border-radius: 50%; margin: 8px auto 14px; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .err-ic { width: 44px; height: 44px; border-radius: 50%; background: #fee2e2; color: var(--err); display: grid; place-items: center; font-size: 22px; font-weight: 800; margin-bottom: 12px; }
+  .ok-ic { width: 44px; height: 44px; border-radius: 50%; background: #dcfce7; color: var(--ok); display: grid; place-items: center; font-size: 22px; font-weight: 800; margin: 0 auto 12px; }
+  .variants { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }
+  @media (max-width: 900px) { .variants { grid-template-columns: 1fr; } }
+  .mini { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px; font-size: 13px; }
+  .mini b { display: block; margin-bottom: 4px; font-size: 14px; }
+  .mini .act { margin-top: 8px; }
+  /* admin */
+  .side { background: #fff; border-right: 1px solid var(--line); padding: 16px 12px; font-size: 14px; }
+  .side div { padding: 7px 10px; border-radius: 8px; color: var(--muted); }
+  .side .on { background: var(--chip); color: var(--primary); font-weight: 600; }
+  .main { padding: 24px 28px; background: var(--bg); }
+  .main h1 { margin: 0 0 4px; font-size: 22px; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; margin-top: 16px; }
+  .panel h2 { margin: 0 0 4px; font-size: 16px; }
+  .steps { margin: 12px 0 0; padding-left: 20px; font-size: 14px; }
+  .steps li { margin: 4px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 10px; }
+  th, td { text-align: left; padding: 9px 8px; border-top: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; border-top: 0; }
+  details { margin-top: 10px; font-size: 13px; }
+  summary { color: var(--primary); cursor: pointer; font-weight: 600; }
+  code { font: 12px ui-monospace, monospace; background: #f1f3f5; padding: 1px 5px; border-radius: 4px; }
+  .join { display: flex; }
+  .join .input { border-radius: 8px 0 0 8px; color: var(--ink); }
+  .join .btn { border-radius: 0 8px 8px 0; border-left: 0; }
+</style>
+</head>
+<body>
+
+<header class="doc">
+  <h1>Auth + MCP connect: UX mockups</h1>
+  <p>Companion to <code>auth-mcp-ux-plan.md</code>. Each frame is one step of the sequence diagram. Static wireframes for review, not final visuals.</p>
+</header>
+<nav class="toc">
+  <a href="#s1">S1 Sign in</a><a href="#s2">S2 Handoff</a><a href="#s3">S3 Consent</a>
+  <a href="#s4">S4 Access granted</a><a href="#s5">S5 Errors</a><a href="#s6">S6 Manage access</a>
+  <a href="#s7">S7 Admin callback</a><a href="#s8">S8 Admin session states</a>
+</nav>
+
+<!-- S1a -->
+<section class="step" id="s1">
+  <div class="step-head"><span class="id">S1a</span><h2>Sign in: not signed in yet</h2></div>
+  <div class="grid">
+    <div class="browser">
+      <div class="bar"><span class="dots"><span></span><span></span><span></span></span><span class="url">cms.example.com/admin/login?from=/oauth/authorize?client_id=…</span></div>
+      <div class="viewport">
+        <div class="card">
+          <div class="brand"><span class="logo"></span>My CMS</div>
+          <div class="stepper"><div class="on">1 · Sign in</div><div>2 · Review</div><div>3 · Done</div></div>
+          <h1>Connect an app to My CMS</h1>
+          <p class="sub">Sign in to review what this app is asking for. Nothing is shared until you allow it.</p>
+          <div class="client">
+            <div class="avatar">C</div>
+            <div><b>Claude Desktop <span class="badge">not verified</span></b><small>Name provided by the app</small></div>
+          </div>
+          <label>Email</label><div class="input">you@example.com</div>
+          <label>Password</label><div class="input">••••••••</div>
+          <div style="height:14px"></div>
+          <button class="btn primary block">Sign in and continue</button>
+          <p class="fine center" style="margin-top:12px">Didn't start this from an app? <a class="link" href="#">Go to the admin panel</a></p>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h3>Changes</h3>
+      <ul>
+        <li>OAuth-specific title and stepper, so the user knows they're in a connect flow.</li>
+        <li>Shows which app is asking, labelled as not verified (<code>client_name</code> passed on the redirect, as text only).</li>
+        <li>The button reads "Sign in and continue", not "Sign in".</li>
+      </ul>
+      <h3>Today</h3>
+      <ul class="today"><li>Generic admin login with an info banner. No app name.</li></ul>
+    </div>
+  </div>
+</section>
+
+<!-- S1b -->
+<section class="step">
+  <div class="step-head"><span class="id">S1b</span><h2>Sign in: already signed in</h2></div>
+  <div class="grid">
+    <div class="browser">
+      <div class="bar"><span class="dots"><span></span><span></span><span></span></span><span class="url">cms.example.com/admin/login?from=/oauth/authorize?client_id=…</span></div>
+      <div class="viewport">
+        <div class="card">
+          <div class="brand"><span class="logo"></span>My CMS</div>
+          <div class="stepper"><div class="on">1 · Sign in</div><div>2 · Review</div><div>3 · Done</div></div>
+          <h1>Connect an app to My CMS</h1>
+          <p class="sub"><b>Claude Desktop</b> <span class="badge">not verified</span> wants to connect.</p>
+          <div class="account">
+            <div class="pic">D</div>
+            <div style="flex:1"><b>duc@example.com</b><div class="fine">Administrator</div></div>
+          </div>
+          <button class="btn primary block">Continue as duc@example.com</button>
+          <div class="divider">or</div>
+          <button class="btn block">Use another account</button>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h3>Changes</h3>
+      <ul>
+        <li>The existing session is the obvious primary path. The login form stays hidden until "Use another account" is clicked.</li>
+        <li>There's still no auto-submit: the user clicks once, which keeps today's no-loop rule.</li>
+      </ul>
+      <h3>Today</h3>
+      <ul class="today"><li>"Continue to authorization" button sits above a full login form, so there are two competing actions.</li></ul>
+    </div>
+  </div>
+</section>
+
+<!-- S2 -->
+<section class="step" id="s2">
+  <div class="step-head"><span class="id">S2</span><h2>Handoff to the authorization server</h2></div>
+  <div class="grid">
+    <div class="browser">
+      <div class="bar"><span class="dots"><span></span><span></span><span></span></span><span class="url">cms.example.com/admin/login?from=/oauth/authorize?…</span></div>
+      <div class="viewport">
+        <div class="card center">
+          <div class="brand" style="justify-content:center"><span class="logo"></span>My CMS</div>
+          <div class="stepper"><div class="done">✓ Sign in</div><div class="on">2 · Review</div><div>3 · Done</div></div>
+          <div class="spinner"></div>
+          <h1>Signed in</h1>
+          <p class="sub">Taking you to the permission review…</p>
+          <p class="fine">Stuck here? <a class="link" href="#">Try again</a></p>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h3>Changes</h3>
+      <ul>
+        <li>A visible state while the hidden form POSTs to <code>/oauth/session</code>.</li>
+        <li>Shown on the login card itself, so no new route is needed.</li>
+        <li>If <code>/oauth/session</code> refuses the handoff, the user lands on S5 "Your sign-in expired".</li>
+      </ul>
+      <h3>Today</h3>
+      <ul class="today"><li>Only screen-reader text. On failure the browser shows plain text such as <code>invalid token</code>.</li></ul>
+    </div>
+  </div>
+</section>
+
+<!-- S3 -->
+<section class="step" id="s3">
+  <div class="step-head"><span class="id">S3</span><h2>Consent (server-rendered by domain_auth)</h2></div>
+  <div class="grid">
+    <div class="browser">
+      <div class="bar"><span class="dots"><span></span><span></span><span></span></span><span class="url">cms.example.com/oauth/authorize?client_id=…&amp;scope=mcp:read</span></div>
+      <div class="viewport">
+        <div class="card">
+          <div class="brand"><span class="logo"></span>My CMS</div>
+          <div class="stepper"><div class="done">✓ Sign in</div><div class="on">2 · Review</div><div>3 · Done</div></div>
+          <div class="client">
+            <div class="avatar">C</div>
+            <div><b>Claude Desktop <span class="badge">not verified</span></b><small>will return to <b>127.0.0.1</b></small></div>
+          </div>
+          <h1>Allow this app to access your CMS?</h1>
+          <p class="sub">It will act as <b>duc@example.com</b> · <a class="link" href="#">Not you?</a></p>
+          <ul class="perm">
+            <li><span class="ic">👁</span><div><b>Read content</b><div class="fine">Posts, categories and tags</div></div></li>
+            <li><span class="ic">✎</span><div><b>Create and edit drafts</b> <span class="badge gray">only if enabled on this server</span><div class="fine">Posts, categories, tags. Publishing follows your role.</div></div></li>
+          </ul>
+          <p class="fine">Access lasts up to 8 hours. You can revoke it any time in <b>Admin › MCP connect</b>.</p>
+          <div style="height:10px"></div>
+          <div class="row"><button class="btn">Deny</button><button class="btn primary">Allow</button></div>
+          <details><summary>Technical details</summary>
+            <p class="fine">Scope <code>mcp:read</code> · Resource <code>https://cms.example.com/mcp</code> · Redirect <code>http://127.0.0.1:5000/cb</code></p>
+          </details>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h3>Changes</h3>
+      <ul>
+        <li>Inline CSS only (no external assets), so the strict page stays strict.</li>
+        <li>Scope shown in plain language. The raw scope and resource move into Technical details.</li>
+        <li>Shows the account being used, with a "Not you?" link (clears the cookie and goes back to S1).</li>
+        <li>The "Create and edit" row appears only when <code>MCP_MUTATIONS_ENABLED</code> is on.</li>
+        <li>Hidden fields, CSRF and the Origin check are unchanged.</li>
+      </ul>
+      <h3>Today</h3>
+      <ul class="today"><li>Unstyled HTML with raw <code>mcp:read</code> and the resource URL. No account shown.</li></ul>
+    </div>
+  </div>
+</section>
+
+<!-- S4 -->
+<section class="step" id="s4">
+  <div class="step-head"><span class="id">S4</span><h2>Return to the app: "Access granted" page</h2></div>
+  <div class="grid">
+    <div class="browser">
+      <div class="bar"><span class="dots"><span></span><span></span><span></span></span><span class="url">cms.example.com/oauth/authorize (POST result)</span></div>
+      <div class="viewport">
+        <div class="card center">
+          <div class="brand" style="justify-content:center"><span class="logo"></span>My CMS</div>
+          <div class="stepper"><div class="done">✓ Sign in</div><div class="done">✓ Review</div><div class="on">3 · Done</div></div>
+          <div class="ok-ic">✓</div>
+          <h1>Access granted</h1>
+          <p class="sub">Returning you to <b>Claude Desktop</b>…<br>You can close this tab once the app says it's connected.</p>
+          <button class="btn">Return to app now</button>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h3>Behavior (decision 2: yes)</h3>
+      <ul>
+        <li>Shown after <b>Allow</b>. A 1-second meta refresh forwards to the registered <code>redirect_uri?code&amp;state</code>, and the button does the same.</li>
+        <li>Deny redirects immediately. Not shown for the admin site (<code>cms-admin</code>).</li>
+        <li>No security change: the code is issued exactly as today.</li>
+      </ul>
+      <h3>Today</h3>
+      <ul class="today"><li>An instant 302, so the tab shows whatever the app renders.</li></ul>
+    </div>
+  </div>
+</section>
+
+<!-- S5 -->
+<section class="step" id="s5">
+  <div class="step-head"><span class="id">S5</span><h2>Errors: one template, one next action</h2></div>
+  <div class="grid">
+    <div class="browser">
+      <div class="bar"><span class="dots"><span></span><span></span><span></span></span><span class="url">cms.example.com/oauth/authorize?…</span></div>
+      <div class="viewport">
+        <div class="card">
+          <div class="brand"><span class="logo"></span>My CMS</div>
+          <div class="err-ic">!</div>
+          <h1>You don't have access</h1>
+          <p class="sub">Your account <b>reader@example.com</b> needs the <b>Writer</b> or <b>Administrator</b> role to connect apps. Ask an administrator to update your role.</p>
+          <div class="row"><button class="btn">Use another account</button></div>
+          <p class="fine" style="margin-top:14px">Reference: access_denied · 403</p>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h3>Changes</h3>
+      <ul>
+        <li>Replaces plain-text bodies and the developer wording ("invalid redirect_uri", "access_denied").</li>
+        <li>Same look as S3. A small reference line keeps the machine code for support.</li>
+        <li>Never links to an unverified <code>redirect_uri</code> (R11a stays).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="variants">
+    <div class="mini"><b>This link isn't valid</b>The app sent a request this CMS doesn't recognise. Start the connection again from your app.<div class="fine act">unknown client / bad redirect_uri · 400</div></div>
+    <div class="mini"><b>Your sign-in expired</b>Sign in again to continue.<div class="act"><button class="btn sm primary">Sign in again</button></div><div class="fine act">/oauth/session invalid token · 401</div></div>
+    <div class="mini"><b>This page expired</b>For your security, restart the request from your app.<div class="fine act">csrf / origin · 403</div></div>
+    <div class="mini"><b>Too many attempts</b>Wait a minute, then try again.<div class="fine act">rate limit · 429</div></div>
+    <div class="mini"><b>Something went wrong</b>Try again in a moment.<div class="act"><button class="btn sm">Retry</button></div><div class="fine act">server error · 500</div></div>
+  </div>
+</section>
+
+<!-- S6 -->
+<section class="step" id="s6">
+  <div class="step-head"><span class="id">S6</span><h2>Manage access: Admin › MCP connect</h2></div>
+  <div class="grid">
+    <div class="browser">
+      <div class="bar"><span class="dots"><span></span><span></span><span></span></span><span class="url">cms.example.com/admin/mcp</span></div>
+      <div class="viewport admin">
+        <div class="side"><div>Posts</div><div>Categories</div><div>Media</div><div>Users</div><div class="on">MCP connect</div><div>Backup</div></div>
+        <div class="main">
+          <h1>MCP connect</h1>
+          <p class="sub">Let AI apps read and edit your CMS content on your behalf.</p>
+
+          <div class="panel">
+            <h2>1 · Connect an app</h2>
+            <label>MCP server URL</label>
+            <div class="join"><div class="input">https://cms.example.com/mcp</div><button class="btn">Copy</button></div>
+            <ol class="steps">
+              <li>Add the URL as a remote MCP server in your app.</li>
+              <li>Your app opens a browser window: sign in and click <b>Allow</b>.</li>
+              <li>Done. The app appears under Connected apps below.</li>
+            </ol>
+            <details><summary>Technical details</summary>
+              <p class="fine">OAuth 2.1 (MCP Authorization 2025-06-18) with PKCE and dynamic client registration. Discovery: <code>/.well-known/oauth-protected-resource/mcp</code>, <code>/.well-known/oauth-authorization-server</code>. Don't paste a GoTrue JWT into an app.</p>
+            </details>
+          </div>
+
+          <div class="panel">
+            <h2>2 · Connected apps <span class="badge gray">new</span></h2>
+            <table>
+              <tr><th>App</th><th>Connected</th><th>Last used</th><th></th></tr>
+              <tr><td><b>Claude Desktop</b> <span class="badge">not verified</span></td><td>Dec 14, 09:12</td><td>2 min ago</td><td><button class="btn sm danger">Revoke</button></td></tr>
+              <tr><td><b>Cursor</b> <span class="badge">not verified</span></td><td>Dec 10, 16:40</td><td><span class="badge err">expired</span></td><td><button class="btn sm danger">Remove</button></td></tr>
+            </table>
+          </div>
+
+          <div class="panel">
+            <details><summary>3 · Fallback credentials (for apps without OAuth support)</summary>
+              <p class="fine">Short-lived <code>mcp_</code> secret, valid 8 hours, shown once.</p>
+              <button class="btn sm primary">Issue credential</button>
+              <table>
+                <tr><th>Created</th><th>Expires</th><th>Status</th><th></th></tr>
+                <tr><td>Dec 15, 08:00</td><td>Dec 15, 16:00</td><td><span class="badge ok">active</span></td><td><button class="btn sm danger">Revoke</button></td></tr>
+                <tr><td>Dec 13, 10:30</td><td>Dec 13, 18:30</td><td><span class="badge gray">expired</span></td><td></td></tr>
+              </table>
+            </details>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h3>Changes</h3>
+      <ul>
+        <li>Task-first: one URL and 3 steps. Protocol text moves into a collapsed section.</li>
+        <li><b>Connected apps</b> lists your OAuth grants with revoke (new grants API; the admin site itself isn't listed).</li>
+        <li>Fallback credentials are collapsed, with status badges and a created date.</li>
+        <li>The "Upgrade note" alert is dropped once all clients have reconnected.</li>
+      </ul>
+      <h3>Today</h3>
+      <ul class="today"><li>A protocol paragraph and an upgrade warning come first. OAuth apps are invisible and can't be revoked. Credentials show only "Expires …".</li></ul>
+    </div>
+  </div>
+</section>
+
+<header class="doc" style="padding-top:12px">
+  <h1 style="font-size:22px">Admin website sign-in (plan §6)</h1>
+  <p>The admin site uses the same flow: S1a/S1b sign in → S2 handoff → consent skipped for the first-party <code>cms-admin</code> client → S7 callback. Errors reuse S5.</p>
+</header>
+
+<!-- S7 -->
+<section class="step" id="s7">
+  <div class="step-head"><span class="id">S7</span><h2>Admin callback: /admin/auth/callback</h2></div>
+  <div class="grid">
+    <div class="browser">
+      <div class="bar"><span class="dots"><span></span><span></span><span></span></span><span class="url">cms.example.com/admin/auth/callback?code=…&amp;state=…</span></div>
+      <div class="viewport">
+        <div class="card center">
+          <div class="brand" style="justify-content:center"><span class="logo"></span>My CMS</div>
+          <div class="stepper"><div class="done">✓ Sign in</div><div class="done">✓ Verify access</div><div class="on">3 · Open admin</div></div>
+          <div class="spinner"></div>
+          <h1>Signing you in…</h1>
+          <p class="sub">Checking your role and opening <b>Posts</b>.</p>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h3>Behavior</h3>
+      <ul>
+        <li>Checks <code>state</code>, exchanges <code>code</code> + PKCE verifier at <code>/oauth/token</code>, then goes back to the page the user first opened.</li>
+        <li>The stepper wording differs from MCP ("Verify access", not "Review") because there is no consent step.</li>
+        <li>Usually visible for under a second.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="variants">
+    <div class="mini"><b>Sign-in link expired</b>This sign-in was already used or took too long. Start again.<div class="act"><button class="btn sm primary">Start again</button></div><div class="fine act">state mismatch / invalid_grant</div></div>
+    <div class="mini"><b>You don't have access</b>Your account needs the Writer or Administrator role. <div class="act"><button class="btn sm">Use another account</button></div><div class="fine act">same as S5 · 403</div></div>
+    <div class="mini"><b>Can't reach the server</b>Check your connection and try again.<div class="act"><button class="btn sm">Retry</button></div><div class="fine act">network / 5xx on /oauth/token</div></div>
+  </div>
+</section>
+
+<!-- S8 -->
+<section class="step" id="s8">
+  <div class="step-head"><span class="id">S8</span><h2>Admin session states (inside the app)</h2></div>
+  <div class="grid">
+    <div class="browser">
+      <div class="bar"><span class="dots"><span></span><span></span><span></span></span><span class="url">cms.example.com/admin/posts</span></div>
+      <div class="viewport admin" style="position:relative">
+        <div class="side"><div class="on">Posts</div><div>Categories</div><div>Media</div><div>Users</div><div>MCP connect</div><div>Backup</div></div>
+        <div class="main" style="opacity:.35">
+          <h1>Posts</h1>
+          <div class="panel"><table><tr><th>Title</th><th>Status</th><th>Updated</th></tr><tr><td>Hello world</td><td>Draft</td><td>Today</td></tr><tr><td>Release notes</td><td>Published</td><td>Dec 12</td></tr></table></div>
+        </div>
+        <div style="position:absolute; inset:0; display:grid; place-items:center;">
+          <div class="card" style="max-width:380px">
+            <div class="err-ic" style="background:#fef3c7;color:var(--warn)">⏱</div>
+            <h1>Your session expired</h1>
+            <p class="sub">Sign in again to continue. Unsaved changes on this page are kept until you're back.</p>
+            <button class="btn primary block">Sign in again</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h3>Behavior</h3>
+      <ul>
+        <li>Shown when a silent refresh fails (refresh token expired or revoked).</li>
+        <li>A modal over the current page, not a hard redirect, so draft work isn't lost. "Sign in again" restarts the §6.2 flow and returns to this page.</li>
+        <li>If the GoTrue session still exists, S1b "Continue as" makes this one click.</li>
+      </ul>
+      <h3>Today</h3>
+      <ul class="today"><li>An expired or invalid GoTrue session silently bounces to <code>/admin/login</code>.</li></ul>
+    </div>
+  </div>
+  <div class="variants">
+    <div class="mini"><b>Your access changed</b>Your role no longer allows this page. <div class="act"><button class="btn sm">Go to dashboard</button> <button class="btn sm">Sign out</button></div><div class="fine act">403 after a live role change (≤ 30 s cache)</div></div>
+    <div class="mini"><b>Signed out</b>You've been signed out of My CMS and connected apps keep their own access. <div class="act"><button class="btn sm primary">Sign in</button></div><div class="fine act">after /oauth/revoke + GoTrue signOut</div></div>
+  </div>
+</section>
+
+</body>
+</html>
