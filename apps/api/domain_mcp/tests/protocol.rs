@@ -16,7 +16,7 @@ use domain_mcp::migrations;
 use domain_mcp::protocol::mcp_post;
 use http_body_util::BodyExt;
 use jsonwebtoken::{encode, EncodingKey, Header};
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, EntityTrait, PaginatorTrait};
 use serde_json::{json, Value};
 use test_helpers::{setup_test_space, ContainerAsyncPostgresEx};
 use tower::ServiceExt;
@@ -363,7 +363,7 @@ fn mutation_gate_defaults_closed_and_rejects_unapproved_configuration() {
     use domain_mcp::auth::mutation_policy;
     assert_eq!(mutation_policy(None), Ok(false));
     assert_eq!(mutation_policy(Some("false")), Ok(false));
-    assert!(mutation_policy(Some("true")).is_err());
+    assert_eq!(mutation_policy(Some("true")), Ok(true));
     assert!(mutation_policy(Some("invalid")).is_err());
     assert!(mutation_policy(Some("")).is_err());
 }
@@ -376,4 +376,391 @@ fn tools_catalog_omits_image_generation() {
         .filter_map(|t| t.get("name").and_then(Value::as_str))
         .collect();
     assert!(!names.iter().any(|n| n.contains("image") || n.contains("generat")));
+    assert!(!names.iter().any(|n| n.contains("confirm")));
+}
+
+#[test]
+fn grant_is_mcp_read_only() {
+    assert_eq!(grant().scope, "mcp:read");
+}
+
+static MUTATIONS_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn set_mutations_flag(value: Option<&str>) -> Option<String> {
+    let previous = std::env::var("MCP_MUTATIONS_ENABLED").ok();
+    match value {
+        Some(v) => std::env::set_var("MCP_MUTATIONS_ENABLED", v),
+        None => std::env::remove_var("MCP_MUTATIONS_ENABLED"),
+    }
+    previous
+}
+
+fn restore_mutations_flag(previous: Option<String>) {
+    match previous {
+        Some(v) => std::env::set_var("MCP_MUTATIONS_ENABLED", v),
+        None => std::env::remove_var("MCP_MUTATIONS_ENABLED"),
+    }
+}
+
+fn tool_call(name: &str, arguments: Value) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "tools/call",
+        "params": { "name": name, "arguments": arguments }
+    })
+    .to_string()
+}
+
+async fn mock_roles(roles: Vec<&str>) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"/auth/v1/admin/users/.*"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": USER,
+            "deleted_at": null,
+            "banned_until": null,
+            "app_metadata": { "roles": roles }
+        })))
+        .mount(&server)
+        .await;
+    std::env::set_var("SUPABASE_URL", server.uri());
+    std::env::set_var("SUPABASE_INTERNAL_URL", server.uri());
+    std::env::set_var("SUPABASE_SERVICE_ROLE_KEY", "service");
+    server
+}
+
+async fn oneshot_tool(
+    app: &axum::Router,
+    token: &str,
+    name: &str,
+    arguments: Value,
+) -> axum::response::Response {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from(tool_call(name, arguments)))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+async fn count_posts(conn: &DatabaseConnection) -> u64 {
+    domain_posts::entities::posts::Entity::find()
+        .count(conn)
+        .await
+        .unwrap()
+}
+
+async fn count_tags(conn: &DatabaseConnection) -> u64 {
+    domain_posts::entities::tags::Entity::find()
+        .count(conn)
+        .await
+        .unwrap()
+}
+
+async fn count_categories(conn: &DatabaseConnection) -> u64 {
+    domain_posts::entities::categories::Entity::find()
+        .count(conn)
+        .await
+        .unwrap()
+}
+
+fn result_text(body: &Value) -> &str {
+    body["result"]["content"][0]["text"].as_str().unwrap_or("")
+}
+
+#[tokio::test]
+async fn mutating_tools_succeed_when_flag_true_for_writer() {
+    let _guard = MUTATIONS_ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    set_env();
+    let _roles = mock_writer().await;
+    let conn = db().await;
+    let key = oauth_key_from_env().unwrap();
+    let access = generate_secret().unwrap();
+    store::insert_access(&conn, &key, &access, &grant())
+        .await
+        .unwrap();
+    let app = app(conn.clone()).await;
+
+    let cat = oneshot_tool(
+        &app,
+        &access,
+        "create_category",
+        json!({"displayName": "MCP Blog", "categoryType": "Blog"}),
+    )
+    .await;
+    assert_eq!(cat.status(), StatusCode::OK);
+    let cat_body = json_body(cat).await;
+    assert_eq!(cat_body["result"]["isError"], false);
+    let category_id = result_text(&cat_body).to_string();
+    assert!(!category_id.is_empty());
+
+    let created = oneshot_tool(
+        &app,
+        &access,
+        "create_post",
+        json!({
+            "title": "MCP draft",
+            "content": "hello",
+            "published": false,
+            "thumbnailPaths": [],
+            "categoryId": category_id
+        }),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::OK);
+    let created_body = json_body(created).await;
+    assert_eq!(created_body["result"]["isError"], false);
+    let post_id = result_text(&created_body).to_string();
+
+    let edited = oneshot_tool(
+        &app,
+        &access,
+        "edit_post",
+        json!({
+            "id": post_id,
+            "title": "MCP edited",
+            "content": "hello edited",
+            "published": false,
+            "thumbnailPaths": [],
+            "categoryId": category_id,
+            "rowVersion": 1
+        }),
+    )
+    .await;
+    assert_eq!(edited.status(), StatusCode::OK);
+    let edited_body = json_body(edited).await;
+    assert_eq!(edited_body["result"]["isError"], false);
+
+    let published = oneshot_tool(
+        &app,
+        &access,
+        "publish_post",
+        json!({
+            "id": post_id,
+            "title": "MCP edited",
+            "content": "hello edited",
+            "published": false,
+            "thumbnailPaths": [],
+            "categoryId": category_id,
+            "rowVersion": 2
+        }),
+    )
+    .await;
+    assert_eq!(published.status(), StatusCode::OK);
+    let published_body = json_body(published).await;
+    assert_eq!(published_body["result"]["isError"], false);
+    let post = domain_posts::entities::posts::Entity::find_by_id(
+        uuid::Uuid::parse_str(&post_id).unwrap(),
+    )
+    .one(&conn)
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(post.published);
+
+    let tag = oneshot_tool(&app, &access, "create_tag", json!({"name": "mcp-tag"})).await;
+    assert_eq!(tag.status(), StatusCode::OK);
+    let tag_body = json_body(tag).await;
+    assert_eq!(tag_body["result"]["isError"], false);
+    let tag_id = result_text(&tag_body).to_string();
+
+    let renamed = oneshot_tool(
+        &app,
+        &access,
+        "rename_tag",
+        json!({"id": tag_id, "name": "mcp-tag-renamed"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    assert_eq!(json_body(renamed).await["result"]["isError"], false);
+
+    let cat_edit = oneshot_tool(
+        &app,
+        &access,
+        "edit_category",
+        json!({
+            "id": category_id,
+            "displayName": "MCP Blog 2",
+            "categoryType": "Blog",
+            "rowVersion": 1
+        }),
+    )
+    .await;
+    assert_eq!(cat_edit.status(), StatusCode::OK);
+    assert_eq!(json_body(cat_edit).await["result"]["isError"], false);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn create_post_fail_closed_when_flag_false() {
+    let _guard = MUTATIONS_ENV.lock().await;
+    let previous = set_mutations_flag(Some("false"));
+    set_env();
+    let _roles = mock_writer().await;
+    let conn = db().await;
+    let key = oauth_key_from_env().unwrap();
+    let access = generate_secret().unwrap();
+    store::insert_access(&conn, &key, &access, &grant())
+        .await
+        .unwrap();
+    let app = app(conn.clone()).await;
+    let before = count_posts(&conn).await;
+    let res = oneshot_tool(
+        &app,
+        &access,
+        "create_post",
+        json!({
+            "title": "should not persist",
+            "content": "x",
+            "published": false,
+            "thumbnailPaths": [],
+            "categoryId": "00000000-0000-0000-0000-000000000001"
+        }),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = json_body(res).await;
+    assert_eq!(body["result"]["isError"], true);
+    assert!(result_text(&body).contains("MUTATIONS_FAIL_CLOSED"));
+    assert_eq!(count_posts(&conn).await, before);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn mutating_call_without_bearer_is_unauthorized() {
+    let _guard = MUTATIONS_ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    set_env();
+    let conn = db().await;
+    let before = count_posts(&conn).await;
+    let app = app(conn.clone()).await;
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .body(Body::from(tool_call(
+                    "create_post",
+                    json!({"title": "no auth"}),
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert!(res.headers().get("www-authenticate").is_some());
+    assert_eq!(count_posts(&conn).await, before);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn mutating_call_with_revoked_token_is_unauthorized() {
+    let _guard = MUTATIONS_ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    set_env();
+    let _roles = mock_writer().await;
+    let conn = db().await;
+    let key = oauth_key_from_env().unwrap();
+    let access = generate_secret().unwrap();
+    store::insert_access(&conn, &key, &access, &grant())
+        .await
+        .unwrap();
+    store::revoke_presented(&conn, &key, &access).await.unwrap();
+    let before = count_posts(&conn).await;
+    let app = app(conn.clone()).await;
+    let res = oneshot_tool(
+        &app,
+        &access,
+        "create_post",
+        json!({"title": "revoked"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(count_posts(&conn).await, before);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn mutating_call_without_writer_or_admin_is_denied() {
+    let _guard = MUTATIONS_ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    set_env();
+    let _roles = mock_roles(vec!["authenticated"]).await;
+    let conn = db().await;
+    let key = oauth_key_from_env().unwrap();
+    let access = generate_secret().unwrap();
+    store::insert_access(&conn, &key, &access, &grant())
+        .await
+        .unwrap();
+    let before = count_posts(&conn).await;
+    let app = app(conn.clone()).await;
+    let res = oneshot_tool(
+        &app,
+        &access,
+        "create_post",
+        json!({"title": "reader"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(count_posts(&conn).await, before);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn invalid_mutating_args_are_validation_or_domain_without_write() {
+    let _guard = MUTATIONS_ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    set_env();
+    let _roles = mock_writer().await;
+    let conn = db().await;
+    let key = oauth_key_from_env().unwrap();
+    let access = generate_secret().unwrap();
+    store::insert_access(&conn, &key, &access, &grant())
+        .await
+        .unwrap();
+    let app = app(conn.clone()).await;
+    let posts_before = count_posts(&conn).await;
+    let tags_before = count_tags(&conn).await;
+    let cats_before = count_categories(&conn).await;
+
+    let missing = oneshot_tool(&app, &access, "create_post", json!({})).await;
+    assert_eq!(missing.status(), StatusCode::OK);
+    let missing_body = json_body(missing).await;
+    assert_eq!(missing_body["result"]["isError"], true);
+    assert!(result_text(&missing_body).contains("VALIDATION"));
+
+    let bad_id = oneshot_tool(
+        &app,
+        &access,
+        "edit_post",
+        json!({
+            "id": "00000000-0000-0000-0000-000000000099",
+            "title": "nope",
+            "content": "x",
+            "published": false,
+            "thumbnailPaths": [],
+            "categoryId": "00000000-0000-0000-0000-000000000099",
+            "rowVersion": 1
+        }),
+    )
+    .await;
+    assert_eq!(bad_id.status(), StatusCode::OK);
+    let bad_body = json_body(bad_id).await;
+    assert_eq!(bad_body["result"]["isError"], true);
+    let text = result_text(&bad_body);
+    assert!(text.contains("VALIDATION") || text.contains("DOMAIN"));
+
+    assert_eq!(count_posts(&conn).await, posts_before);
+    assert_eq!(count_tags(&conn).await, tags_before);
+    assert_eq!(count_categories(&conn).await, cats_before);
+    restore_mutations_flag(previous);
 }

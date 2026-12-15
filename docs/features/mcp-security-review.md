@@ -1,6 +1,6 @@
 # MCP OAuth security review: evidence pack
 
-Status: **not reviewed.** This page prepares a human security review of the CMS OAuth authorization server and the MCP resource ([mcp.md](mcp.md)). It lists what to review, where the code is and which tests cover it. It does not record a result: the sign-off block below stays empty until a named human reviewer fills it. Until then the release decision is blocked and MCP mutations stay disabled.
+Status: **not reviewed.** This page prepares a human security review of the CMS OAuth authorization server and the MCP resource ([mcp.md](mcp.md)). It lists what to review, where the code is and which tests cover it. It does not record a result: the sign-off block below stays empty until a named human reviewer fills it. Until then the release decision is blocked and production MCP mutations must stay off (`MCP_MUTATIONS_ENABLED` unset or `false`).
 
 ## Scope
 
@@ -10,7 +10,7 @@ Status: **not reviewed.** This page prepares a human security review of the CMS 
 - Restore invalidation in `apps/api/domain_backup/src/infra/supabase/pg_restore.rs`.
 - Web sign-in handoff in `apps/web/src/auth/oauth-handoff.ts` and `apps/web/src/app/admin/login/page.tsx`; admin MCP page `apps/web/src/app/admin/mcp/`.
 - Deployment configuration: `deployments/docker-swarm/apps/docker-compose.yaml`, `.env.example` files, `deployments/k8s/charts/my-cms-api`.
-- Out of scope: GoTrue itself, the website, MCP mutations (disabled in code).
+- Out of scope: GoTrue itself, the website. MCP mutations are gated by `MCP_MUTATIONS_ENABLED` after review.
 
 Test paths below are relative to `apps/api/` unless they start with `apps/web`.
 
@@ -36,7 +36,7 @@ Test paths below are relative to `apps/api/` unless they start with `apps/web`.
 | Restore | Restore marks all OAuth codes used and tokens revoked in the restore transaction; legacy `mcp_` credentials are not revoked (D2) | `domain_backup/src/infra/supabase/pg_restore.rs` `RESTORE_CREDENTIAL_INVALIDATION`, `restore_script` | `restore_invalidation_sql_covers_oauth_tables_only`, `restore_script_invalidates_after_the_data_load`; `restore_invalidates_oauth_codes_and_tokens` (needs a Supabase stack, not run yet) |
 | Purge | Expired rows deleted hourly 24 h after expiry; a wrong `WHERE` would force re-authorization, not leak data | `oauth/store.rs` `purge_expired`; `domain_auth/src/service.rs` `spawn_purge` | `purge_expired_deletes_only_old_rows` |
 | GoTrue JWT issuer check gap | `validate_supabase_token` checks signature and audience but not the `iss` claim. Not changed by this intent. **Open residual** | `domain_auth/src/lib.rs` `validate_supabase_token` | none |
-| Mutations | `MCP_MUTATIONS_ENABLED=true` fails startup; runtime always returns `false` | `domain_mcp/src/auth.rs` `mutation_policy`, `mutations_allowed` | `mutation_gate_defaults_closed_and_rejects_unapproved_configuration`, `gateway_process_exits_nonzero_when_mcp_mutations_enabled`, `gateway_process_starts_without_mutations_flag` |
+| Mutations | Unset/`false` keep writes off; `true` is valid after human sign-off; malformed values fail startup; runtime is a single env read | `domain_mcp/src/auth.rs` `mutation_policy`, `mutations_allowed` | `mutation_gate_defaults_closed_and_rejects_unapproved_configuration`, `gateway_process_starts_when_mcp_mutations_enabled`, `gateway_process_starts_without_mutations_flag`, `gateway_process_exits_nonzero_when_mcp_mutations_malformed`, `mutating_tools_succeed_when_flag_true_for_writer`, `create_post_fail_closed_when_flag_false` |
 
 ## Sign-off
 
