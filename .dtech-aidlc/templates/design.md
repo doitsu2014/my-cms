@@ -1,0 +1,2 @@
+## Screen designs
+For UI-facing intents, describe each proposed screen and interaction and map it to requirement IDs and relevant system file paths. Link any supplementary HTML mockup using a relative path, identify it as illustrative, and explicitly state where system evidence is unavailable. For non-UI intents, explain that screen designs are not applicable. Record any conflict preventing creation of a mockup for human review.

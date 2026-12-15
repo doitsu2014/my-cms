@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MCP OAuth screens (illustrative)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --danger: #f87171;
+      --ok: #34d399;
+      --border: #334155;
+      --focus: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      padding: 1rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 1.15rem; margin: 0; }
+    p.note { color: var(--muted); font-size: 0.9rem; margin: 0.35rem 0 0; }
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      padding: 0.75rem 1.25rem;
+    }
+    nav button {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 0.4rem;
+      padding: 0.4rem 0.7rem;
+      cursor: pointer;
+    }
+    nav button:focus-visible, button.primary:focus-visible, button.ghost:focus-visible {
+      outline: 3px solid var(--focus);
+      outline-offset: 2px;
+    }
+    nav button[aria-current="true"] { border-color: var(--accent); color: var(--accent); }
+    main { padding: 1rem 1.25rem 2rem; max-width: 42rem; margin: 0 auto; }
+    .screen { display: none; }
+    .screen.active { display: block; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1.25rem;
+    }
+    h2 { margin-top: 0; font-size: 1.25rem; }
+    dl { display: grid; grid-template-columns: 8rem 1fr; gap: 0.35rem 0.75rem; }
+    dt { color: var(--muted); }
+    .row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
+    button.primary {
+      background: var(--accent);
+      color: #0f172a;
+      border: 0;
+      border-radius: 0.4rem;
+      padding: 0.55rem 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.ghost {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 0.4rem;
+      padding: 0.55rem 0.9rem;
+      cursor: pointer;
+    }
+    .status { margin-top: 1rem; min-height: 1.5rem; color: var(--ok); }
+    .status.err { color: var(--danger); }
+    code { font-size: 0.85rem; word-break: break-all; }
+    @media (max-width: 640px) {
+      dl { grid-template-columns: 1fr; }
+      main { padding: 0.75rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Illustrative mockup — not production</h1>
+    <p class="note">Sample data. Maps to R3, R5, R7, R10. No live services.</p>
+  </header>
+  <nav aria-label="Screen switcher">
+    <button type="button" data-screen="connect" aria-current="true">MCP connect</button>
+    <button type="button" data-screen="login">Login redirect</button>
+    <button type="button" data-screen="consent">OAuth consent</button>
+    <button type="button" data-screen="denied">Insufficient role</button>
+    <button type="button" data-screen="error">Invalid request</button>
+  </nav>
+  <main>
+    <section id="connect" class="screen active" aria-labelledby="h-connect">
+      <div class="card">
+        <h2 id="h-connect">MCP connect</h2>
+        <p>Prefer OAuth in the MCP client. Resource: <code>http://127.0.0.1:8989/mcp</code></p>
+        <p class="note">Fallback credential still available. Do not paste a GoTrue JWT.</p>
+        <div class="row">
+          <button type="button" class="primary" id="issue">Issue fallback credential</button>
+          <button type="button" class="ghost" id="revoke">Revoke listed</button>
+        </div>
+        <p class="status" id="connect-status" role="status"></p>
+        <p>Issued (sample, shown once): <code>mcp_00000000-0000-0000-0000-000000000001.SAMPLEONLY</code></p>
+      </div>
+    </section>
+    <section id="login" class="screen" aria-labelledby="h-login">
+      <div class="card">
+        <h2 id="h-login">CMS login</h2>
+        <p>Continue to authorize Claude Desktop for MCP read access.</p>
+        <label>Email<br /><input type="email" value="writer@example.test" autocomplete="username" /></label>
+        <p class="note">Uses existing GoTrue login. Illustrative fields only.</p>
+        <div class="row">
+          <button type="button" class="primary" data-screen-jump="consent">Sign in (mock)</button>
+        </div>
+      </div>
+    </section>
+    <section id="consent" class="screen" aria-labelledby="h-consent">
+      <div class="card">
+        <h2 id="h-consent">Allow MCP access?</h2>
+        <dl>
+          <dt>Client</dt><dd>Claude Desktop (sample)</dd>
+          <dt>Resource</dt><dd><code>http://127.0.0.1:8989/mcp</code></dd>
+          <dt>Scope</dt><dd>mcp:read — list and read content tools only</dd>
+          <dt>User</dt><dd>writer@example.test</dd>
+        </dl>
+        <input type="hidden" name="csrf" value="sample-nonce" />
+        <div class="row">
+          <button type="button" class="primary" id="allow">Allow</button>
+          <button type="button" class="ghost" id="deny">Deny</button>
+        </div>
+        <p class="status" id="consent-status" role="status"></p>
+      </div>
+    </section>
+    <section id="denied" class="screen" aria-labelledby="h-denied">
+      <div class="card">
+        <h2 id="h-denied">Insufficient current role</h2>
+        <p class="status err" role="alert">Writer or administrator is required to authorize MCP. No consent is offered.</p>
+      </div>
+    </section>
+    <section id="error" class="screen" aria-labelledby="h-error">
+      <div class="card">
+        <h2 id="h-error">Authorization request invalid</h2>
+        <p class="status err" role="alert">Redirect URI or PKCE challenge did not match the registered public client. No token was issued.</p>
+      </div>
+    </section>
+  </main>
+  <script>
+    const screens = document.querySelectorAll(".screen");
+    const tabs = document.querySelectorAll("nav button");
+    function show(id) {
+      screens.forEach((s) => s.classList.toggle("active", s.id === id));
+      tabs.forEach((b) => b.setAttribute("aria-current", b.dataset.screen === id ? "true" : "false"));
+    }
+    tabs.forEach((b) => b.addEventListener("click", () => show(b.dataset.screen)));
+    document.querySelector("[data-screen-jump]").addEventListener("click", () => show("consent"));
+    document.getElementById("issue").addEventListener("click", () => {
+      document.getElementById("connect-status").textContent = "Sample credential issued (not a real secret).";
+    });
+    document.getElementById("revoke").addEventListener("click", () => {
+      document.getElementById("connect-status").textContent = "Sample credential marked revoked.";
+    });
+    document.getElementById("allow").addEventListener("click", () => {
+      const el = document.getElementById("consent-status");
+      el.classList.remove("err");
+      el.textContent = "Would redirect with authorization code (mock).";
+    });
+    document.getElementById("deny").addEventListener("click", () => {
+      const el = document.getElementById("consent-status");
+      el.classList.add("err");
+      el.textContent = "Would redirect access_denied (mock).";
+    });
+  </script>
+</body>
+</html>
