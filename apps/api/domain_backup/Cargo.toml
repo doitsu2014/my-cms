@@ -47,7 +47,7 @@ zip = { version = "=9.7.0", default-features = false }
 [dev-dependencies]
 tempfile = "3"
 # domain_auth: OAuth migrations and store for the restore-invalidation test (R8, AC8.1).
-domain_auth = { path = "../domain_auth" }
+domain_auth = { path = "../domain_auth", features = ["test-support"] }
 # futures-core: Stream impl for the request-body polling spy (WU-09 tests); already in Cargo.lock.
 futures-core = "0.3.32"
 async-graphql = { version = "7.2.1", features = ["dynamic-schema"] }

@@ -5,6 +5,7 @@ import { getAuthHeaders } from '@/infrastructure/utilities.auth';
 export type ListedCredential = {
   id: string;
   audience: string;
+  createdAt: string;
   expiresAt: string;
   revokedAt: string | null;
   expired: boolean;

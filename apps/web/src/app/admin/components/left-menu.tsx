@@ -4,8 +4,8 @@ import { useAuth } from '@/auth/AuthContext';
 import { UserRoleEnum } from '@/domains/user';
 
 export default function LeftMenu() {
-  const { userInfo, user } = useAuth();
-  const isAdministrator = ((user?.app_metadata?.roles ?? []) as string[]).includes(UserRoleEnum.Administrator);
+  const { userInfo } = useAuth();
+  const isAdministrator = (userInfo?.roles ?? []).includes(UserRoleEnum.Administrator);
 
   const userName = userInfo?.name || userInfo?.username || 'Admin User';
   const userEmail = userInfo?.email || 'admin@example.com';

@@ -1,5 +1,7 @@
-//! `domain_auth::domain` — auth-domain internal utilities.
-//!
-//! Currently exposes the env-var validator used by `DomainAuthService::validate_config`.
+//! Authorization-server rules and values with no I/O: configuration, errors, roles
+//! and secrets.
 
-pub mod env;
+pub mod config;
+pub mod error;
+pub mod roles;
+pub mod secrets;

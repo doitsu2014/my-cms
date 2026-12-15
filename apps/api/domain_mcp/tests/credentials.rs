@@ -1,7 +1,7 @@
 use chrono::Utc;
-use domain_mcp::credentials::{
-    hmac_key_from_env, issue, parse_plaintext, revoke, verify, VerifyError,
-};
+use domain_mcp::domain::config::hmac_key_from_env;
+use domain_mcp::domain::credential::{parse_plaintext, VerifyError};
+use domain_mcp::infra::credential_store::{issue, revoke, verify};
 use domain_mcp::migrations;
 use domain_mcp::CREDENTIAL_TTL_HOURS;
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
@@ -42,8 +42,8 @@ async fn issue_stores_hash_not_plaintext_and_revoke_blocks() {
         .unwrap();
     assert_eq!(sub, "user-1");
     assert!(!revoke(&db, "other-user", issued.id).await.unwrap());
-    assert_eq!(domain_mcp::credentials::list_for_user(&db, "other-user").await.unwrap().len(), 0);
-    assert_eq!(domain_mcp::credentials::list_for_user(&db, "user-1").await.unwrap().len(), 1);
+    assert_eq!(domain_mcp::infra::credential_store::list_for_user(&db, "other-user").await.unwrap().len(), 0);
+    assert_eq!(domain_mcp::infra::credential_store::list_for_user(&db, "user-1").await.unwrap().len(), 1);
     assert!(revoke(&db, "user-1", issued.id).await.unwrap());
     assert_eq!(
         verify(&db, &key, &issued.plaintext, "http://127.0.0.1:8989/mcp").await,

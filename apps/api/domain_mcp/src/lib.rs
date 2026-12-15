@@ -7,15 +7,12 @@
 #![warn(missing_debug_implementations)]
 #![deny(clippy::too_many_lines)]
 
-pub mod auth;
-pub mod config;
-pub mod credentials;
+pub mod api;
+pub mod domain;
+pub mod handlers;
+pub mod infra;
 pub mod migrations;
-pub mod oauth_bearer;
-pub mod protocol;
-pub mod routes;
 pub mod service;
-pub mod tools;
 
 pub use service::DomainMcpService;
 

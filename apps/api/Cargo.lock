@@ -1264,7 +1264,9 @@ dependencies = [
  "axum",
  "base64",
  "chrono",
+ "domain_auth",
  "domain_interface",
+ "domain_mcp",
  "hmac 0.12.1",
  "http-body-util",
  "jsonwebtoken",
@@ -1279,6 +1281,7 @@ dependencies = [
  "test_helpers",
  "tokio",
  "tower",
+ "tower-http",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -1908,6 +1911,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]

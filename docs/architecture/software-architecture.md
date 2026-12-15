@@ -16,7 +16,7 @@ flowchart LR
     Gateway["gateway\ncomposition root"]
     Interface["domain_interface\nstable domain contract"]
     Posts["domain_posts\nposts, categories, AI translation, GraphQL"]
-    Auth["domain_auth\nSupabase JWT layer"]
+    Auth["domain_auth\nauthorization server + CMS token layer"]
     Media["domain_media\nstorage and buckets"]
     Users["domain_user\nSupabase GoTrue administration"]
     Gateway --> Interface
@@ -44,7 +44,7 @@ startup. The current manifest registers:
 | Domain | Responsibility | External state |
 | --- | --- | --- |
 | `domain_posts` | Posts, categories, tags, translations, AI model catalogue, jobs, REST and GraphQL | CMS PostgreSQL and OpenAI |
-| `domain_auth` | Supabase JWT-layer configuration | Supabase authentication configuration |
+| `domain_auth` | OAuth 2.1 authorization server (`/oauth/*`, first-party `cms-admin` and MCP clients, Connected apps), `CmsTokenLayer` for the admin mounts | CMS PostgreSQL (OAuth tables) and the Supabase GoTrue admin API for live role lookups |
 | `domain_media` | Media upload/read/delete and bucket management | Supabase Storage |
 | `domain_user` | Administrative user operations | Supabase GoTrue management API |
 | `domain_backup` | Backup and restore of an allowlisted Supabase instance (Database, Auth users, Storage) as one encrypted ZIP: jobs, worker, staging lifecycle, upload, preflight, restore with rollback | CMS PostgreSQL, a private staging volume, and each instance's PostgreSQL and Storage API |
@@ -75,9 +75,35 @@ The gateway merges the router first, then applies the policy exactly once:
 | Mount | Who can call it | Examples |
 | --- | --- | --- |
 | Public | Anyone | `/`, `/health`, `/healthz`, immutable post GraphQL |
-| Protected | Supabase `writer` or `administrator` role | Post/category CRUD, post translation, AI model list, mutable post GraphQL |
-| Administrator | Supabase `administrator` role | Domain-owned administration routes such as bucket and user management |
-| AdministratorIngress | Supabase `administrator` role, behind ingress limits | The `/backup/**` routes of `domain_backup` |
+| Protected | `writer` or `administrator` role | Post/category CRUD, post translation, AI model list, mutable post GraphQL |
+| Administrator | `administrator` role | Domain-owned administration routes such as bucket and user management |
+| AdministratorIngress | `administrator` role, behind ingress limits | The `/backup/**` routes of `domain_backup` |
+
+The protected, administrator and backup mounts all sit behind `CmsTokenLayer`.
+It accepts only an `Authorization: Bearer` CMS access token issued for the API
+audience (`CMS_API_RESOURCE_URL`, default the issuer) with scope `cms:api`.
+Cookies are never read. MCP tokens are issued for the other audience
+(`MCP_RESOURCE_URL`, scope `mcp:read`) and get 401 here, and GoTrue JWTs get 401
+too. Roles come from a live GoTrue admin-API lookup, not from token claims.
+Each gateway process caches positive lookups for at most 30 s, so a revoked role
+or a ban takes effect within 30 s.
+
+### Admin sign-in
+
+The admin site is the first-party OAuth client `cms-admin`. Its startup upsert
+is the only source of the `first_party` flag. See
+[the auth UX plan, §6.2](../plans/auth-mcp-ux-plan.md#62-admin-sign-in-sequence-target):
+
+1. `/admin/login` (or any protected page) starts PKCE and goes to
+   `/oauth/authorize?client_id=cms-admin`.
+2. After the GoTrue sign-in, the server checks the current role. For
+   `cms-admin` it skips the consent page and redirects to
+   `/admin/auth/callback`.
+3. The callback redeems the code at `/oauth/token`. The access token stays in
+   memory and the refresh token in `sessionStorage`. The admin refreshes
+   silently and loads `/oauth/me` for the email and roles it shows.
+4. An expired session opens a sign-in pop-up over the current page, so unsaved
+   edits survive. Sign-out revokes the refresh token.
 
 ### Backup domain mount and ingress layers
 
@@ -203,12 +229,15 @@ of the process rather than recreated per request.
 
 - CMS relational data lives in Supabase PostgreSQL and is accessed through
   SeaORM from its owning domain.
-- Authentication uses Supabase JWTs. User administration uses the Supabase
-  service-role client, which must remain server-side.
+- Admin API authentication uses CMS access tokens from `domain_auth`'s
+  authorization server. Users still sign in with Supabase GoTrue, and roles are
+  looked up live through the GoTrue admin API. User administration uses the
+  Supabase service-role client, which must remain server-side.
 - Media bytes and bucket policy live in Supabase Storage.
 - `domain_posts` can call OpenAI for translation chat completions and
   embeddings. The optional `pgvector` extension stores translation embeddings
   in PostgreSQL for high-similarity reuse.
+- `domain_mcp` calls `domain_posts` only through `domain_posts::commands`.
 
 An unavailable pgvector extension does not prevent the API migration from
 completing: the embeddings table is skipped and translation continues without

@@ -10,9 +10,9 @@ publish = false
 name = "domain_auth"
 path = "src/lib.rs"
 
-[[bin]]
-name = "domain_auth"
-path = "src/main.rs"
+[features]
+# Test-only store surface (`domain_auth::testing`); enabled only from dev-dependencies.
+test-support = []
 
 [dependencies]
 async-trait = "0.1"
@@ -33,10 +33,14 @@ serde_json = "1.0.150"
 serde_urlencoded = "0.7"
 tokio = { version = "1.52.3", features = ["full"] }
 tower = "0.5.3"
+tower-http = { version = "0.6.11", features = ["cors"] }
 tracing = "0.1"
 url = "2"
 
 [dev-dependencies]
+domain_auth = { path = ".", features = ["test-support"] }
+# /mcp halves of the connected-apps tests (AC20, AC21); a dev-only cycle.
+domain_mcp = { path = "../domain_mcp" }
 async-graphql = "7"
 http-body-util = "0.1"
 jsonwebtoken = "9.3.1"
