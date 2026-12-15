@@ -1,0 +1,176 @@
+{
+  "id": "improve-oauth-solution",
+  "title": "improve-oauth-solution",
+  "parent": null,
+  "created": "2026-12-14T08:28:08.338Z",
+  "stage": "deploy",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "Admin",
+      "origin": "claude-session",
+      "at": "2026-12-14T08:47:42.299Z"
+    },
+    "design": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:72321f91c6b2d9a9:15385",
+      "note": "Headings filled; R1-R12 each have testable ACs; open intent questions decided (2025-06-18 + listed RFCs, AS=domain_auth, primitive reuse + legacy fallback, initialize/CSRF/rate-limit in scope, parent stays null); modules/diagrams align; mutations stay off; security review not claimed passed; closed spec not treated as approved architecture.",
+      "at": "2026-12-14T09:11:21.708Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "build": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "build:fnv1a64:3f822e74e7e7fefb:146960:plan:fnv1a64:01c2f59775f8188a:10653",
+      "note": "Product commits 9ef2c5e f6b6129 d6101b1 implement R1-R12. Human security review not passed.",
+      "at": "2026-12-14T09:28:37.476Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "test": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:10a0003cde191e8b:7210",
+      "note": "Independent re-review: all 19 ACs pass with test-backed evidence. Prior reject items resolved: AC-R9 gateway binary started with MCP_MUTATIONS_ENABLED=true exits non-zero; AC-R12 429 on register/token/authorize bursts plus captured logs omit secrets; AC-R7a log subject captured; AC-R8 HTTP revoke then MCP 401. Non-blocking: AC-R9 also accepts generic 'config validation failed' text; R9 Host/TLS and R10/R11 doc-only checks; no live-gateway run. Human security review not passed.",
+      "at": "2026-12-14T12:04:09.295Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-14T08:28:08.338Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-14T08:36:13.935Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "Admin",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-14T08:47:42.299Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "Admin",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-14T09:10:34.516Z",
+      "action": "report",
+      "stage": "design",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-14T09:11:21.708Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:72321f91c6b2d9a9:15385",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Headings filled; R1-R12 each have testable ACs; open intent questions decided (2025-06-18 + listed RFCs, AS=domain_auth, primitive reuse + legacy fallback, initialize/CSRF/rate-limit in scope, parent stays null); modules/diagrams align; mutations stay off; security review not claimed passed; closed spec not treated as approved architecture."
+    },
+    {
+      "at": "2026-12-14T09:13:33.750Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-14T09:14:18.283Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:01c2f59775f8188a:10653",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    {
+      "at": "2026-12-14T09:28:22.138Z",
+      "action": "report",
+      "stage": "build",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-14T09:28:37.476Z",
+      "action": "approve",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "build:fnv1a64:3f822e74e7e7fefb:146960:plan:fnv1a64:01c2f59775f8188a:10653",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Product commits 9ef2c5e f6b6129 d6101b1 implement R1-R12. Human security review not passed."
+    },
+    {
+      "at": "2026-12-14T09:35:52.559Z",
+      "action": "report",
+      "stage": "test",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-14T09:37:15.115Z",
+      "action": "reject",
+      "stage": "test",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:e604b53e5238962a:7517",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Headings and command exit codes are present, but ACs are marked pass without the specified runs. AC-R9 requires starting the gateway with MCP_MUTATIONS_ENABLED=true (non-zero exit); that process was not started. AC-R12 requires 429 on token/register bursts and captured logs omitting secrets; only /oauth/register was burst, and token/authorize 429 plus tracing capture were not run. Those must be not-checked or fail until executed, not pass. AC-R7a log subject and AC-R8 HTTP revoke-then-MCP are similarly source/store-only."
+    },
+    {
+      "at": "2026-12-14T09:57:34.566Z",
+      "action": "report",
+      "stage": "test",
+      "by": "Admin",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-14T12:04:09.295Z",
+      "action": "approve",
+      "stage": "test",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:10a0003cde191e8b:7210",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent re-review: all 19 ACs pass with test-backed evidence. Prior reject items resolved: AC-R9 gateway binary started with MCP_MUTATIONS_ENABLED=true exits non-zero; AC-R12 429 on register/token/authorize bursts plus captured logs omit secrets; AC-R7a log subject captured; AC-R8 HTTP revoke then MCP 401. Non-blocking: AC-R9 also accepts generic 'config validation failed' text; R9 Host/TLS and R10/R11 doc-only checks; no live-gateway run. Human security review not passed."
+    }
+  ]
+}

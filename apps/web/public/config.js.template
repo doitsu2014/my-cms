@@ -7,4 +7,5 @@ window.__APP_CONFIG__ = {
   graphqlCacheApiUrl: '${PUBLIC_GRAPHQL_CACHE_API_URL}',
   restApiUrl: '${PUBLIC_REST_API_URL}',
   mediaUploadApiUrl: '${PUBLIC_MEDIA_UPLOAD_API_URL}',
+  oauthIssuerUrl: '${PUBLIC_OAUTH_ISSUER_URL}',
 };

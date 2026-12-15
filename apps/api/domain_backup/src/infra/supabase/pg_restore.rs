@@ -38,6 +38,46 @@ const TOC_MAX: u64 = 8 * 1024 * 1024;
 // ponytail: the SQL of a dump is held in memory (alloc max 256 MiB packed); stream to psql's stdin when packages outgrow this.
 const SQL_MAX: u64 = 1024 * 1024 * 1024;
 
+/// R8: run inside the restore transaction after the data load. Every OAuth authorization
+/// code is marked used and every OAuth access / refresh token revoked, so a token revoked
+/// after the backup point cannot come back and MCP clients must re-authorize. Each
+/// statement is guarded by `to_regclass`, so it is a no-op when the OAuth tables do not
+/// exist (they live in `public`, where the `domain_auth` migrations create them, and are
+/// captured only when `app_schemas` includes it). Registered clients are kept. Legacy
+/// `mcp_` credentials are deliberately not touched (decision D2).
+pub(crate) const RESTORE_CREDENTIAL_INVALIDATION: &str = r#"
+DO $$ BEGIN
+  IF to_regclass('public.oauth_authorization_codes') IS NOT NULL THEN
+    UPDATE public.oauth_authorization_codes SET used_at = NOW() WHERE used_at IS NULL;
+  END IF;
+END $$;
+DO $$ BEGIN
+  IF to_regclass('public.oauth_access_tokens') IS NOT NULL THEN
+    UPDATE public.oauth_access_tokens SET revoked_at = NOW() WHERE revoked_at IS NULL;
+  END IF;
+END $$;
+DO $$ BEGIN
+  IF to_regclass('public.oauth_refresh_tokens') IS NOT NULL THEN
+    UPDATE public.oauth_refresh_tokens SET revoked_at = NOW() WHERE revoked_at IS NULL;
+  END IF;
+END $$;
+"#;
+
+/// The single-transaction restore script: truncate, load every dump, then invalidate
+/// OAuth credentials (R8).
+fn restore_script(tables: &[String], dumps: Vec<Vec<u8>>) -> Vec<u8> {
+    let mut script = format!(
+        "SET LOCAL session_replication_role = replica;\nTRUNCATE {};\n",
+        tables.join(", ")
+    )
+    .into_bytes();
+    for sql in dumps {
+        script.extend(sql);
+    }
+    script.extend_from_slice(RESTORE_CREDENTIAL_INVALIDATION.as_bytes());
+    script
+}
+
 pub struct SupabaseRestoreAdapter {
     registry: InstanceRegistry,
     master: MasterKey,
@@ -378,11 +418,7 @@ impl RestoreAdapter for SupabaseRestoreAdapter {
         tables.extend(self.tables_of(work, AUTH_DUMP).await?);
         // Replica role: no FK or trigger checks while the tables are replaced; the whole script
         // runs in one transaction, so any error leaves the target as it was.
-        let mut script = format!(
-            "SET LOCAL session_replication_role = replica;\nTRUNCATE {};\n",
-            tables.join(", ")
-        )
-        .into_bytes();
+        let mut dumps = Vec::with_capacity(2);
         for file in [DATABASE_DUMP, AUTH_DUMP] {
             let path = self.dir(work).join(file).to_string_lossy().into_owned();
             let args = [
@@ -395,8 +431,9 @@ impl RestoreAdapter for SupabaseRestoreAdapter {
             let sql = run_tool("pg_restore", &args, &[], b"", SQL_MAX)
                 .await
                 .map_err(|_| RestoreError::Failed)?;
-            script.extend(sql);
+            dumps.push(sql);
         }
+        let script = restore_script(&tables, dumps);
         let args = [
             "-X",
             "-q",
@@ -647,6 +684,39 @@ mod tests {
         assert!(expected_tables(LISTING, deny).is_none());
         let odd = "1; 0 1 TABLE DATA public a\"b owner";
         assert!(expected_tables(odd, |_, _, _| true).is_none());
+    }
+
+    #[test]
+    fn restore_invalidation_sql_covers_oauth_tables_only() {
+        let sql = RESTORE_CREDENTIAL_INVALIDATION;
+        for (table, column) in [
+            ("oauth_authorization_codes", "used_at"),
+            ("oauth_access_tokens", "revoked_at"),
+            ("oauth_refresh_tokens", "revoked_at"),
+        ] {
+            assert!(sql.contains(&format!("IF to_regclass('public.{table}') IS NOT NULL THEN")));
+            assert!(sql.contains(&format!(
+                "UPDATE public.{table} SET {column} = NOW() WHERE {column} IS NULL;"
+            )));
+        }
+        assert_eq!(sql.matches("to_regclass").count(), 3);
+        assert_eq!(sql.matches("UPDATE").count(), 3);
+        assert!(!sql.contains("mcp_credentials"));
+        assert!(!sql.contains("oauth_clients"));
+    }
+
+    #[test]
+    fn restore_script_invalidates_after_the_data_load() {
+        let script = restore_script(
+            &["\"public\".\"t\"".to_string()],
+            vec![b"COPY one;\n".to_vec(), b"COPY two;\n".to_vec()],
+        );
+        let script = String::from_utf8(script).unwrap();
+        let load = script.find("COPY two;").unwrap();
+        let invalidate = script.find("oauth_authorization_codes").unwrap();
+        assert!(script.starts_with("SET LOCAL session_replication_role = replica;"));
+        assert!(load < invalidate, "invalidation runs after every dump is loaded");
+        assert!(script.ends_with(RESTORE_CREDENTIAL_INVALIDATION));
     }
 
     #[test]

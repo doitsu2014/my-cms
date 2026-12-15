@@ -1,26 +1,104 @@
-# MCP resource (CMS-issued credentials)
+# MCP resource (OAuth + CMS-issued fallback credentials)
 
-Status: implemented as a Streamable HTTP resource at `/mcp` (MCP 2025-03-26 JSON-RPC). Image generation is omitted. Human security review has **not** occurred. All mutations are disabled, regardless of request headers or network location.
+Status: Streamable HTTP resource at `/mcp` (MCP JSON-RPC **2025-03-26**). Authorization practice selected for this CMS: **MCP Authorization, 2025-06-18** plus the RFCs named in the `improve-oauth-solution` spec (RFC 6749 authorization-code, RFC 6750, RFC 7636 S256, RFC 8414, RFC 8707, RFC 9728, RFC 7009, RFC 7591 public DCR, RFC 9700 BCP). This is a product selection, **not** a conformance certificate. Image generation is omitted. Human security review has **not** occurred. All mutations are disabled, regardless of request headers or network location.
+
+The CMS OAuth authorization server is **MCP-only**: it issues tokens only for the MCP resource (`MCP_RESOURCE_URL`, scope `mcp:read`) and is not used by the website or the admin app, which keep signing in with GoTrue directly.
+
+Passing `cargo test -p domain_auth --test oauth_storage` (primitive hashing tests) is **not** a complete OAuth solution.
 
 ## How authorization works
 
-1. A writer or administrator signs in with the existing CMS/GoTrue browser login (`apps/web/src/app/admin/login/page.tsx`).
-2. They open **MCP connect** (`/admin/mcp`) and issue a CMS-owned credential. Issuance uses the GoTrue JWT on `POST /mcp/credentials` (existing `SupabaseAuthLayer`) and then `CurrentRoleLookup` against GoTrue admin `GET /auth/v1/admin/users/{id}`. Users without a **current** `my-headless-cms-writer` or `my-headless-cms-administrator` role are refused.
-3. The credential is an opaque secret `mcp_<id>.<secret>`, TTL **8 hours**, audience-bound to `MCP_RESOURCE_URL` (default `http://127.0.0.1:8989/mcp`). Only a keyed HMAC-SHA256 hash is stored (`MCP_CREDENTIAL_HMAC_KEY`, distinct from `SUPABASE_JWT_SECRET`). Revoke from the same page.
-4. The MCP client sends that credential as `Authorization: Bearer` on `POST /mcp`. The resource verifies hash, expiry, revocation, and audience, takes `sub` from the record, then calls `CurrentRoleLookup` again. A raw GoTrue JWT is rejected.
+1. MCP clients discover the resource at `GET /.well-known/oauth-protected-resource/mcp` (`resource` = `MCP_RESOURCE_URL`) and the authorization server at `{OAUTH_ISSUER}/.well-known/oauth-authorization-server`.
+2. Public clients register at `POST /oauth/register` (no `client_secret`). Redirect URIs must be absolute, without fragment, not `javascript:` / `data:` / `file:` / `vbscript:`, and `http` only for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`); at most 10 URIs of at most 2048 characters, and a `client_name` of at most 100 characters. They run authorization-code + S256 PKCE at `GET/POST /oauth/authorize` and `POST /oauth/token`, with `resource` exactly `MCP_RESOURCE_URL` and scope `mcp:read`. `POST /oauth/revoke` revokes access or refresh tokens; revoking a refresh token also revokes the access token issued with it.
+3. `/oauth/authorize` never redirects to a `redirect_uri` before the client exists and the URI exactly matches a registered one; otherwise it answers a 400 page. Error and code redirects keep any query the registered URI already has.
+4. A signed-out browser is sent to the CMS login (`/admin/login?from=/oauth/authorize?...`, or `OAUTH_LOGIN_URL`). After signing in, the login page posts the GoTrue access token to `POST /oauth/session`, which checks the `Origin` (the login page's origin) and that `return_to` is an `/oauth/authorize?` request, then sets the `oauth_session` cookie (HttpOnly, `SameSite=Lax`, `Path=/oauth`, at most 10 minutes and never past the token expiry, `Secure` on an https issuer) and returns to the consent page. A visitor who is already signed in gets a "Continue to authorization" button. The cookie is cleared once a code is issued.
+5. Only users with a **current** `my-headless-cms-writer` or `my-headless-cms-administrator` role (via `CurrentRoleLookup`) may consent. The consent page labels the client name as declared by the client (not verified) and shows the redirect host. The consent `POST` is refused when it carries a foreign `Origin`, and needs the `oauth_csrf` double-submit value (`Secure` on an https issuer).
+6. Issued access tokens are **opaque** (not GoTrue JWTs), HMAC-hashed with `OAuthSecretPurpose::AccessToken` and `OAUTH_SECRET_KEY`. Access TTL 1 hour; refresh 8 hours, rotated. Codes and refresh tokens are consumed in one SQL statement, so a concurrent replay cannot succeed twice. A refresh token works only for the client it was issued to and only while the user still holds the writer or administrator role. Tokens issued before the client-binding migration cannot be refreshed. Expired codes and tokens are purged hourly 24 hours after expiry.
+7. `POST /mcp` (including `initialize`) requires `Authorization: Bearer`. Unauthorized responses are HTTP 401 with `WWW-Authenticate` pointing at the RFC 9728 URL. **This is a breaking change** for clients that probed `initialize` without a token: they must complete the OAuth flow (or use a fallback `mcp_` credential) and reconnect.
+8. Dual Bearer: a valid OAuth access token **or** a valid legacy `mcp_<id>.<secret>` credential. A raw GoTrue JWT is rejected. After verification, `CurrentRoleLookup` runs again.
 
-Do **not** treat GoTrue as an OAuth authorization server. Do not paste a GoTrue access JWT into an MCP client.
+Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoTrue access JWT into an MCP client.
 
 ## Operator notes
 
-- Env: `MCP_CREDENTIAL_HMAC_KEY` (required, non-empty, distinct from `SUPABASE_JWT_SECRET`), `MCP_RESOURCE_URL` (canonical `/mcp` URL), plus existing `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `DATABASE_URL`. Supply secrets through the deployment secret manager, never a checked-in file. Set `SUPABASE_INTERNAL_URL` to the trusted internal GoTrue base when needed; the admin lookup uses `/auth/v1/admin/users/{id}` without rewriting it.
-- `MCP_MUTATIONS_ENABLED` defaults to `false`; only `false` is accepted. `true` and malformed values fail startup. No private-network enablement policy has been approved, so no deployment may enable mutation through this setting. Host and forwarded-host headers do not authorize mutations.
-- The existing gateway policy is unchanged; do not assume backup-specific host/TLS checks cover MCP. Restrict ingress and enforce TLS independently until the MCP ingress policy has been reviewed.
-- Image generation is not advertised and cannot be enabled by a configuration flag. **AC6 remains unmet.**
+- Env (all required, read once when the gateway composes its routers): `OAUTH_ISSUER` (public API URL, **not** equal to `SUPABASE_URL`), `MCP_RESOURCE_URL` (canonical `/mcp` URL; no loopback default any more), `OAUTH_SECRET_KEY` (≥32 bytes, distinct from `MCP_CREDENTIAL_HMAC_KEY` and `SUPABASE_JWT_SECRET`), `MCP_CREDENTIAL_HMAC_KEY` (required, non-empty, distinct from `SUPABASE_JWT_SECRET`), plus existing `SUPABASE_URL` / `SUPABASE_JWT_SECRET` / `AUTHORIZATION_AUDIENCE` / `SUPABASE_SERVICE_ROLE_KEY` / `DATABASE_URL`. Optional: `OAUTH_LOGIN_URL` (default `/admin/login`), `OAUTH_RATE_LIMIT_PER_MINUTE` (default 30). When `HOST` is not a loopback IP (proxied bind, e.g. `0.0.0.0`) `OAUTH_ISSUER` and `MCP_RESOURCE_URL` must be `https`, and startup fails otherwise. Supply secrets through the deployment secret manager, never a checked-in file. Set `SUPABASE_INTERNAL_URL` to the trusted internal GoTrue base when needed. Web: `PUBLIC_OAUTH_ISSUER_URL` (optional; defaults to `PUBLIC_REST_API_URL`, then same origin).
+- Declared in `apps/api/.env.example`, `deployments/docker-swarm/apps/.env.example`, the `my-cms-api` environment of `deployments/docker-swarm/apps/docker-compose.yaml` and the `my-cms-api` Helm chart (`appConfig` / `appSecrets`). The gateway test `required_env_is_declared_in_deployment_files` fails when a required variable is missing from any of them.
+- Host / TLS: `/oauth/*`, `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource/mcp` and `/mcp` follow the backup routes' policy. A loopback bind accepts only loopback `Host` names on `PORT`; a proxied bind accepts only the `OAUTH_ISSUER` / `MCP_RESOURCE_URL` hosts and needs exactly one `X-Forwarded-Proto: https`, else 403 `HOST_NOT_ALLOWED` / `TLS_REQUIRED`. Terminate TLS in front of the gateway; do not weaken this check for clients.
+- Rate limits are per gateway instance and per route (`register`, `authorize`, `token`, `session`), held in memory and not shared across replicas. The client key is the TCP peer address; behind the single trusted proxy (Traefik, proxied bind) it is the **rightmost** `X-Forwarded-For` entry, which only that proxy can set. Idle keys are evicted and at most 10 000 keys are tracked (new keys are refused at the cap). With the Helm chart's autoscaling the effective limit grows with the pod count.
+- Restore: a restore marks every OAuth authorization code used and every OAuth access / refresh token revoked, in the same database transaction as the data load. All MCP clients must reconnect (authorize again). Registered clients are kept. Fallback `mcp_` credentials are **not** revoked: one revoked after the backup point becomes valid again until it expires (at most 8 hours); revoke it again from **MCP connect** after a restore (residual risk, decision D2). OAuth tables are in a backup only when the instance's `app_schemas` includes the schema the `domain_auth` migrations created them in (`public` by default); otherwise the restore neither brings them back nor needs to invalidate them.
+- Rotate `OAUTH_SECRET_KEY` after an incident (invalidates hashed OAuth material). Revoke OAuth tokens via `POST /oauth/revoke`. Revoke fallback credentials from **MCP connect** (`/admin/mcp`).
+- `MCP_MUTATIONS_ENABLED` defaults to `false`; only `false` is accepted. `true` and malformed values fail startup (`MCP mutations cannot be enabled before security review`). Host and forwarded-host headers do not authorize mutations. Do not disable Host/TLS checks for desktop clients.
+- Image generation is not advertised. **AC6 remains unmet.**
 - Pre-existing tag names that collide after trim + case-insensitive compare cause the uniqueness migration to **fail**; do not merge them silently.
 
-## Security review
+## Concern ledger
 
-Issuance, hashing, audience, revocation, `CurrentRoleLookup` wiring (service-key compromise is critical), JWT issuer validation, TLS/host/proxy, CSRF/session handling, logging/redaction, rate limits, replay, transactions, and denial behavior remain for human review. JWT validation checks signature and audience but does not currently configure an issuer check. This document does not claim that review passed.
+Concerns 1-12 of intent `new-intent-to-full-fill-concerns-of-oaut`. `resolved` rows link the test that proves them; `open` and `accepted` rows state the residual risk.
 
-For local testing, use isolated PostgreSQL and GoTrue instances, disposable secrets, a trusted internal admin route and loopback-only ingress; keep `MCP_MUTATIONS_ENABLED` unset or `false`. A compatibility proxy used for local testing is not a production route. Do not expose mutation endpoints or treat a passing smoke test as approval. A suitable rollback trigger is any credential leak, unexpected authorization, or role lookup failure pattern; disable MCP ingress, revoke affected credentials, and rotate compromised secrets. After any approved deployment, check ingress/TLS, current-role denial, revocation, credential redaction, and absence of image tools without issuing content mutations.
+| # | Concern | Status | Evidence | Residual risk |
+| --- | --- | --- | --- | --- |
+| 1 | Human security review has not passed | open | [Evidence pack](mcp-security-review.md) (sign-off empty) | Release is blocked until a named reviewer signs; mutations stay off regardless. |
+| 2 | Never run against a live gateway | open | [Live verification runbook](#live-verification-runbook) (no run yet) | End-to-end behaviour with real GoTrue, TLS proxy and an MCP client is unverified. |
+| 3 | Host/TLS half of AC-R9 (and doc criteria) checked only by reading | resolved | `oauth_ingress_*` tests in [`gateway/src/main.rs`](../../apps/api/gateway/src/main.rs) | Documentation criteria remain reading checks by nature. |
+| 4 | Mutation-gate test accepted a generic config error | resolved | `gateway_process_exits_nonzero_when_mcp_mutations_enabled`, `gateway_process_starts_without_mutations_flag` in [`mcp_mutations_fail_closed.rs`](../../apps/api/gateway/tests/mcp_mutations_fail_closed.rs) | — |
+| 5 | `initialize` Bearer break not announced | resolved | [`CHANGELOG.md`](../../CHANGELOG.md) `[Unreleased]`; admin MCP page note (`apps/web/src/app/admin/mcp/page.test.tsx`, "shows the initialize upgrade note") | Existing clients still break until they reconnect (no transition period). |
+| 6 | Restore could resurrect revoked OAuth tokens | open | `restore_invalidation_sql_covers_oauth_tables_only` in [`pg_restore.rs`](../../apps/api/domain_backup/src/infra/supabase/pg_restore.rs); `restore_invalidates_oauth_codes_and_tokens` in [`real_restore.rs`](../../apps/api/domain_backup/src/infra/tests/real_restore.rs) needs a Supabase stack and has not been run | Until the stack test runs, the end-to-end restore effect is unproven. Fallback `mcp_` credentials are not revoked by a restore (D2). |
+| 7 | Website use of the OAuth server never decided | accepted by the requester (decision Q3) on 2026-12-14 | MCP-only sentence at the top of this page | The website cannot use this server; that would need a new intent. |
+| 8 | Browser sign-in step may not work outside tests | open | `session_handoff_sets_cookie_and_redirects`, `session_handoff_rejects_bad_origin_return_to_and_token`, `authorize_with_session_cookie_shows_consent` in [`oauth_http.rs`](../../apps/api/domain_auth/tests/oauth_http.rs); `apps/web/src/auth/oauth-handoff.test.ts` | Not yet seen working in a real browser (runbook step 4). The `oauth_session` cookie carries the GoTrue JWT (D1): a stolen cookie grants CMS API access until it expires (≤10 minutes). |
+| 9 | Deployments would not start (env undeclared) | resolved | `required_env_is_declared_in_deployment_files` in [`gateway/src/main.rs`](../../apps/api/gateway/src/main.rs) | A start from the docker-swarm files with real secrets has not been run (runbook step 1). |
+| 10 | Rate limiter global, spoofable key, unbounded | resolved | `idle_keys_are_removed_after_window`, `new_keys_refused_at_max_keys`, `forwarded_for_ignored_when_not_trusted`, `rightmost_forwarded_for_is_key_when_trusted` in [`rate_limit.rs`](../../apps/api/domain_auth/src/oauth/rate_limit.rs) | Limits are per instance (see Operator notes). |
+| 11 | Silent loopback defaults | resolved | `validate_config_requires_resource_url_and_https_when_proxied` ([`domain_auth/src/service.rs`](../../apps/api/domain_auth/src/service.rs)), `validate_config_requires_resource_url` ([`domain_mcp/src/service.rs`](../../apps/api/domain_mcp/src/service.rs)), `gateway_process_exits_nonzero_without_mcp_resource_url` | — |
+| 12 | No purge of old rows; CSRF cookie without `Secure` | resolved | `purge_expired_deletes_only_old_rows` in [`oauth_store.rs`](../../apps/api/domain_auth/tests/oauth_store.rs); `consent_cookies_secure_on_https_issuer` in [`oauth_http.rs`](../../apps/api/domain_auth/tests/oauth_http.rs) | — |
+
+## Live verification runbook
+
+Run against a long-running gateway; record the result in the run log below (the Test stage keeps it as `live-run.md` in the intent directory). Never mark a step passed without running it.
+
+Prerequisites:
+
+- The gateway started from `deployments/docker-swarm/apps/docker-compose.yaml` with real secrets (`OAUTH_SECRET_KEY`, `MCP_CREDENTIAL_HMAC_KEY` and the Supabase keys), `HOST=0.0.0.0`, `OAUTH_ISSUER` / `MCP_RESOURCE_URL` on the public https host.
+- A TLS-terminating proxy in front (Traefik with a TLS entrypoint, or TLS terminated upstream) that sends exactly one `X-Forwarded-Proto: https`.
+- Real GoTrue (the Supabase stack) with one user holding `my-headless-cms-writer` and one user with no CMS role.
+- Client: MCP Inspector (`npx @modelcontextprotocol/inspector`), transport Streamable HTTP, server URL `MCP_RESOURCE_URL`. A second client (for example Claude Code) is optional.
+
+Steps:
+
+1. Gateway ready: `GET https://<host>/healthz` returns 200.
+2. Discovery: the Inspector reads `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server` (both 200, `resource` = `MCP_RESOURCE_URL`).
+3. Registration: dynamic client registration returns 201 with a `client_id`.
+4. Browser login from logged out: starting signed out, the browser lands on `/admin/login`, shows "An MCP client asked to connect", and after signing in reaches the consent page without manual headers or cookies.
+5. Consent: the page shows the client name as self-declared and the redirect host; Allow redirects to the client with `code` and `state`.
+6. Token exchange: the client receives an opaque access token and a refresh token.
+7. MCP read: `initialize` and `tools/list` return 200.
+8. Refresh: the refresh grant returns a new pair; the old refresh token is refused.
+9. Revoke then 401: after revoking the access token, `POST /mcp` returns 401 with `WWW-Authenticate`.
+10. Non-writer refusal: the user without a CMS role gets 403 at consent (no code issued).
+
+Run-log template:
+
+```markdown
+# Live run: <date>
+
+- Environment: <host, gateway commit, proxy, GoTrue version>
+- Client: <MCP Inspector version> (+ optional second client)
+- Operator: <name>
+
+| Step | Result (pass / fail / not run) | Notes (status codes, screenshots) |
+| --- | --- | --- |
+| 1 Gateway ready | | |
+| 2 Discovery | | |
+| 3 Registration | | |
+| 4 Browser login from logged out reaches consent | | |
+| 5 Consent | | |
+| 6 Token exchange | | |
+| 7 MCP read 200 | | |
+| 8 Refresh | | |
+| 9 Revoke then 401 | | |
+| 10 Non-writer refusal | | |
+```
+
+## Security review (not passed)
+
+No intent so far claims a passed security review or an OAuth-conformant deployment. Threat items, code paths and tests are listed in the [security review evidence pack](mcp-security-review.md); its sign-off block is empty until a named human reviewer fills it. Remaining human review items: issuance, hashing, audience/`resource` bind, revocation, `CurrentRoleLookup` wiring (service-key compromise is critical), TLS/host/proxy, CSRF/session handling (including the `oauth_session` cookie), logging/redaction, rate limits, replay, transactions, restore, and denial behavior. JWT validation checks signature and audience but does not currently configure an issuer check.
+
+For local testing, use isolated PostgreSQL and GoTrue instances, disposable secrets, a trusted internal admin route and loopback-only ingress; keep `MCP_MUTATIONS_ENABLED` unset or `false`. A compatibility proxy used for local testing is not a production route. Do not expose mutation endpoints or treat a passing smoke test as approval. A suitable rollback trigger is any credential leak, unexpected authorization, or role lookup failure pattern; disable MCP ingress, revoke affected tokens/credentials, and rotate compromised secrets (`OAUTH_SECRET_KEY`, `MCP_CREDENTIAL_HMAC_KEY`). After any approved deployment, check ingress/TLS, current-role denial, revocation, credential redaction, and absence of image tools without issuing content mutations.

@@ -130,6 +130,13 @@ services:
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET}
       AUTHORIZATION_AUDIENCE: ${AUTHORIZATION_AUDIENCE}
+      # MCP OAuth authorization server. Behind Traefik (HOST=0.0.0.0) both URLs must be https.
+      OAUTH_ISSUER: ${OAUTH_ISSUER}
+      MCP_RESOURCE_URL: ${MCP_RESOURCE_URL}
+      OAUTH_SECRET_KEY: ${OAUTH_SECRET_KEY}
+      MCP_CREDENTIAL_HMAC_KEY: ${MCP_CREDENTIAL_HMAC_KEY}
+      OAUTH_LOGIN_URL: ${OAUTH_LOGIN_URL:-/admin/login}
+      OAUTH_RATE_LIMIT_PER_MINUTE: ${OAUTH_RATE_LIMIT_PER_MINUTE:-30}
       # Backup and restore (apps/api/domain_backup/src/domain/config.rs). Off unless BACKUP_ENABLED=true.
       # HOST=0.0.0.0 makes the transport "proxied": it needs BACKUP_ALLOWED_HOSTS and
       # X-Forwarded-Proto: https from Traefik.
@@ -179,6 +186,14 @@ services:
       # Middleware: max body 50MB for media uploads
       - "traefik.http.middlewares.api-buff.buffering.maxRequestBodyBytes=52428800"
       - "traefik.http.routers.api.middlewares=api-cors,api-buff"
+      # OAuth / MCP: explicit router above the admin router. TLS must be terminated in front
+      # and reach the API as exactly one X-Forwarded-Proto: https; over plain HTTP the API
+      # answers 403 TLS_REQUIRED on these paths by design.
+      - "traefik.http.routers.api-oauth.rule=Host(`${CMS_HOST:-localhost}`) && (PathPrefix(`/oauth`) || PathPrefix(`/.well-known/oauth-`) || Path(`/mcp`))"
+      - "traefik.http.routers.api-oauth.priority=100"
+      - "traefik.http.routers.api-oauth.entrypoints=web"
+      - "traefik.http.routers.api-oauth.service=api"
+      - "traefik.http.routers.api-oauth.middlewares=api-cors"
   my-cms-frontend:
     container_name: my-cms-frontend
     build:
@@ -196,6 +211,7 @@ services:
       PUBLIC_GRAPHQL_CACHE_API_URL: ${PUBLIC_GRAPHQL_CACHE_API_URL}
       PUBLIC_REST_API_URL: ${PUBLIC_REST_API_URL}
       PUBLIC_MEDIA_UPLOAD_API_URL: ${PUBLIC_MEDIA_UPLOAD_API_URL}
+      PUBLIC_OAUTH_ISSUER_URL: ${PUBLIC_OAUTH_ISSUER_URL:-}
     depends_on:
       my-cms-api:
         condition: service_started
@@ -208,6 +224,12 @@ services:
       - "traefik.http.services.admin.loadbalancer.server.port=80"
       - "traefik.http.middlewares.admin-compress.compress=true"
       - "traefik.http.routers.admin.middlewares=admin-compress"
+      # /admin always goes to the web app, above the API's Host-only router.
+      - "traefik.http.routers.admin-path.rule=Host(`${CMS_HOST:-localhost}`) && PathPrefix(`/admin`)"
+      - "traefik.http.routers.admin-path.priority=50"
+      - "traefik.http.routers.admin-path.entrypoints=web"
+      - "traefik.http.routers.admin-path.service=admin"
+      - "traefik.http.routers.admin-path.middlewares=admin-compress"
   ducth-dev-website:
     container_name: ducth-dev-website
     build:

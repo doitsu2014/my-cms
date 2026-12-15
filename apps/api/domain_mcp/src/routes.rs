@@ -1,22 +1,25 @@
+use std::sync::Arc;
+
 use axum::{
     extract::{Path, State},
     http::StatusCode,
+    middleware,
     response::IntoResponse,
-    routing::{get, post},
+    routing::post,
     Extension, Json, Router,
 };
-use domain_auth::current_roles::CurrentRoleLookup;
+use domain_auth::current_roles::{has_writer_or_admin, CurrentRoleLookup};
 use domain_interface::{AuthenticatedActor, DomainContext, Mount, RouteRegistration};
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
-    auth::{has_writer_or_admin, lookup_from_env, mcp_audience},
-    credentials::{hmac_key_from_env, issue, list_for_user, revoke},
+    config::McpConfig,
+    credentials::{issue, list_for_user, revoke},
     protocol::mcp_post,
 };
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct IssuedBody {
     id: Uuid,
@@ -26,7 +29,7 @@ struct IssuedBody {
     ttl_hours: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ListedBody {
     id: Uuid,
@@ -36,19 +39,45 @@ struct ListedBody {
     expired: bool,
 }
 
-pub fn registrations(ctx: &DomainContext) -> Vec<RouteRegistration> {
-    let _ = ctx;
+/// Attach the configuration snapshot, or answer 503 when it cannot be built (the
+/// gateway's `validate_config` refuses to start before this happens).
+fn with_config(
+    router: Router<DomainContext>,
+    cfg: &Result<Arc<McpConfig>, String>,
+) -> Router<DomainContext> {
+    match cfg {
+        Ok(cfg) => router.layer(Extension(cfg.clone())),
+        Err(_) => router.layer(middleware::from_fn(
+            |_req: axum::extract::Request, _next: middleware::Next| async {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(serde_json::json!({"error":"server misconfigured"})),
+                )
+                    .into_response()
+            },
+        )),
+    }
+}
+
+pub fn registrations(_ctx: &DomainContext) -> Vec<RouteRegistration> {
+    let cfg = McpConfig::from_env().map(Arc::new);
+    if let Err(e) = &cfg {
+        tracing::error!(error = %e, "mcp configuration invalid; MCP routes answer 503");
+    }
     vec![
         RouteRegistration {
             mount: Mount::Public,
-            router: Router::new().route("/mcp", post(mcp_post)),
+            router: with_config(Router::new().route("/mcp", post(mcp_post)), &cfg),
             prefix: "/mcp",
         },
         RouteRegistration {
             mount: Mount::Protected,
-            router: Router::new()
-                .route("/mcp/credentials", post(issue_credential).get(list_credentials))
-                .route("/mcp/credentials/{id}/revoke", post(revoke_credential)),
+            router: with_config(
+                Router::new()
+                    .route("/mcp/credentials", post(issue_credential).get(list_credentials))
+                    .route("/mcp/credentials/{id}/revoke", post(revoke_credential)),
+                &cfg,
+            ),
             prefix: "/mcp/credentials",
         },
     ]
@@ -56,6 +85,7 @@ pub fn registrations(ctx: &DomainContext) -> Vec<RouteRegistration> {
 
 async fn issue_credential(
     State(ctx): State<DomainContext>,
+    Extension(cfg): Extension<Arc<McpConfig>>,
     Extension(actor): Extension<AuthenticatedActor>,
 ) -> impl IntoResponse {
     if !issue_allowed(&actor).await {
@@ -65,15 +95,8 @@ async fn issue_credential(
         )
             .into_response();
     }
-    let Ok(key) = hmac_key_from_env() else {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error":"server misconfigured"})),
-        )
-            .into_response();
-    };
-    let audience = mcp_audience();
-    match issue(ctx.conn.as_ref(), &key, &actor.user_id, &audience).await {
+    let audience = &cfg.oauth.resource_url;
+    match issue(ctx.conn.as_ref(), &cfg.hmac_key, &actor.user_id, audience).await {
         Ok(issued) => (
             StatusCode::CREATED,
             Json(IssuedBody {
@@ -130,17 +153,11 @@ async fn revoke_credential(
 }
 
 async fn issue_allowed(actor: &AuthenticatedActor) -> bool {
-    if let Some(lookup) = lookup_from_env() {
-        return lookup
+    match CurrentRoleLookup::from_env() {
+        Some(lookup) => lookup
             .roles(&actor.user_id)
             .await
-            .map(|r| has_writer_or_admin(&r))
-            .unwrap_or(false);
+            .is_some_and(|r| has_writer_or_admin(&r)),
+        None => false,
     }
-    false
-}
-
-#[allow(dead_code)]
-fn _lookup_type_check(lookup: CurrentRoleLookup) -> CurrentRoleLookup {
-    lookup
 }

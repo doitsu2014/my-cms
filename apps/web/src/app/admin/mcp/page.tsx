@@ -1,44 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
 import { UserRoleEnum } from '@/domains/user';
 import { getApiUrl } from '@/config/api.config';
-import { getAuthHeaders } from '@/infrastructure/utilities.auth';
+import { useMcpCredentials } from './use-mcp-credentials';
 
-type Listed = {
-  id: string;
-  audience: string;
-  expiresAt: string;
-  revokedAt: string | null;
-  expired: boolean;
-};
+async function copyText(text: string) {
+  await navigator.clipboard.writeText(text);
+}
 
 export default function AdminMcpConnectPage() {
   const { authenticated, loading, user } = useAuth();
   const roles = (user?.app_metadata?.roles ?? []) as string[];
   const allowed =
     roles.includes(UserRoleEnum.Writer) || roles.includes(UserRoleEnum.Administrator);
-
-  const [listed, setListed] = useState<Listed[]>([]);
-  const [secret, setSecret] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    const headers = await getAuthHeaders();
-    const res = await fetch(getApiUrl('/mcp/credentials'), { headers });
-    if (!res.ok) {
-      setError('Could not list credentials.');
-      return;
-    }
-    setListed(await res.json());
-  }, []);
-
-  useEffect(() => {
-    if (authenticated && allowed) {
-      void load();
-    }
-  }, [authenticated, allowed, load]);
+  const { listed, secret, error, busy, issue, revoke } = useMcpCredentials(
+    authenticated && allowed,
+  );
+  const serverUrl = getApiUrl('/mcp');
 
   if (loading) {
     return (
@@ -60,49 +38,45 @@ export default function AdminMcpConnectPage() {
     );
   }
 
-  const issue = async () => {
-    setBusy(true);
-    setError(null);
-    setSecret(null);
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch(getApiUrl('/mcp/credentials'), { method: 'POST', headers });
-      if (!res.ok) {
-        setError('Issue failed. Current GoTrue role may be missing writer or administrator.');
-        return;
-      }
-      const body = await res.json();
-      setSecret(body.credential);
-      await load();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const revoke = async (id: string) => {
-    setBusy(true);
-    try {
-      const headers = await getAuthHeaders();
-      await fetch(getApiUrl(`/mcp/credentials/${id}/revoke`), { method: 'POST', headers });
-      await load();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const copy = async () => {
-    if (secret) {
-      await navigator.clipboard.writeText(secret);
-    }
-  };
-
   return (
     <div className="p-4 max-w-3xl mx-auto w-full">
       <h1 className="text-2xl font-bold mb-2">MCP connect</h1>
+      <div className="mb-4">
+        <label htmlFor="mcp-server-url" className="font-semibold block mb-1">
+          MCP server URL
+        </label>
+        <div className="join w-full">
+          <input
+            id="mcp-server-url"
+            className="input input-bordered join-item w-full"
+            readOnly
+            value={serverUrl}
+          />
+          <button
+            type="button"
+            className="btn join-item"
+            aria-label="Copy MCP server URL"
+            onClick={() => void copyText(serverUrl)}
+          >
+            Copy
+          </button>
+        </div>
+      </div>
       <p className="mb-4">
-        This value is a short-lived MCP credential for this CMS resource only. It is not a GoTrue
-        JWT. TTL is 8 hours. Paste it as the Bearer token for Streamable HTTP at this CMS{' '}
-        <code>/mcp</code> URL.
+        MCP clients should use OAuth (MCP Authorization 2025-06-18) against this CMS issuer. Discover{' '}
+        <code>/.well-known/oauth-protected-resource/mcp</code> and{' '}
+        <code>/.well-known/oauth-authorization-server</code>. Resource URL is this CMS{' '}
+        <code>/mcp</code> endpoint (<code>MCP_RESOURCE_URL</code>). Do not paste a GoTrue JWT into an
+        MCP client.
+      </p>
+      <div className="alert alert-warning mb-4" role="note">
+        Upgrade note: the MCP <code>initialize</code> call now requires a Bearer token. Clients
+        that connected without one must reconnect and complete the OAuth sign-in (or use a
+        fallback credential below).
+      </div>
+      <p className="mb-4">
+        Fallback: this page can still issue a short-lived <code>mcp_</code> credential (TTL 8 hours)
+        for Streamable HTTP. It is not a GoTrue JWT. Prefer OAuth in the client.
       </p>
       <button
         type="button"
@@ -128,7 +102,7 @@ export default function AdminMcpConnectPage() {
             readOnly
             value={secret}
           />
-          <button type="button" className="btn btn-sm" onClick={() => void copy()}>
+          <button type="button" className="btn btn-sm" onClick={() => void copyText(secret)}>
             Copy
           </button>
         </div>
@@ -143,7 +117,12 @@ export default function AdminMcpConnectPage() {
               {row.expired && !row.revokedAt && <div>Expired</div>}
             </div>
             {!row.revokedAt && !row.expired && (
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => void revoke(row.id)}>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={busy}
+                onClick={() => void revoke(row.id)}
+              >
                 Revoke
               </button>
             )}

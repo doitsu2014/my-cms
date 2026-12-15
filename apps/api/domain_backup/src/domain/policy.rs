@@ -80,7 +80,7 @@ pub fn authorize_operation(
 }
 
 /// Exactly one value, exactly `https`: a list such as `https, http` is not the proxy's marker.
-fn forwarded_https(headers: &HeaderMap) -> bool {
+pub fn forwarded_https(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all("x-forwarded-proto").iter();
     match (values.next(), values.next()) {
         (Some(value), None) => value
@@ -91,7 +91,7 @@ fn forwarded_https(headers: &HeaderMap) -> bool {
 }
 
 /// An allowlist entry `name` matches any port; `name:port` matches that port only.
-fn allowlisted_host_allowed(headers: &HeaderMap, allowed_hosts: &[String]) -> bool {
+pub fn allowlisted_host_allowed(headers: &HeaderMap, allowed_hosts: &[String]) -> bool {
     let Some(host) = headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
@@ -109,7 +109,7 @@ fn allowlisted_host_allowed(headers: &HeaderMap, allowed_hosts: &[String]) -> bo
     })
 }
 
-fn loopback_host_allowed(headers: &HeaderMap, configured_port: u16) -> bool {
+pub fn loopback_host_allowed(headers: &HeaderMap, configured_port: u16) -> bool {
     let Some(host) = headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())

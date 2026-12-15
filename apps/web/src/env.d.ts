@@ -25,6 +25,7 @@ interface ImportMetaEnv {
   readonly PUBLIC_GRAPHQL_CACHE_API_URL?: string;
   readonly PUBLIC_REST_API_URL: string;
   readonly PUBLIC_MEDIA_UPLOAD_API_URL: string;
+  readonly PUBLIC_OAUTH_ISSUER_URL?: string;
 
   // Optional Configuration
   readonly HOME_PAGE_CACHE_ENABLED?: string;

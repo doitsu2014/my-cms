@@ -1,0 +1,2 @@
+# R14 / AC14.4: no non-test function over 60 lines (enforced by #![deny(clippy::too_many_lines)]).
+too-many-lines-threshold = 60

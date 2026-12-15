@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -5,11 +6,38 @@ import { LogIn, Mail, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { LoginSchema, type LoginInput } from './schema';
 import { getSupabaseClient } from '@/auth/supabase';
+import {
+  isOAuthAuthorizeReturn,
+  oauthHandoffBase,
+  submitOAuthHandoff,
+} from '@/auth/oauth-handoff';
 
 export default function AdminLoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const from = searchParams.get('from') ?? '/admin';
+  const oauthReturn = isOAuthAuthorizeReturn(from);
+  const [signedInToken, setSignedInToken] = useState<string | null>(null);
+  const [handingOff, setHandingOff] = useState(false);
+
+  // An already signed-in visitor gets a button, never an automatic submit (no loop).
+  useEffect(() => {
+    if (!oauthReturn) return;
+    let active = true;
+    void getSupabaseClient()
+      .auth.getSession()
+      .then(({ data }) => {
+        if (active) setSignedInToken(data.session?.access_token ?? null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [oauthReturn]);
+
+  const handOff = (accessToken: string) => {
+    setHandingOff(true);
+    submitOAuthHandoff(oauthHandoffBase(), accessToken, from);
+  };
 
   const {
     register,
@@ -20,13 +48,23 @@ export default function AdminLoginPage() {
   });
 
   const onSubmit = async (data: LoginInput) => {
-    const { error } = await getSupabaseClient().auth.signInWithPassword({
+    const { data: signIn, error } = await getSupabaseClient().auth.signInWithPassword({
       email: data.email,
       password: data.password,
     });
 
     if (error) {
       toast.error(error.message);
+      return;
+    }
+
+    if (oauthReturn) {
+      const accessToken = signIn?.session?.access_token;
+      if (!accessToken) {
+        toast.error('Sign-in did not return a session. Try again.');
+        return;
+      }
+      handOff(accessToken);
       return;
     }
 
@@ -43,6 +81,28 @@ export default function AdminLoginPage() {
           </h1>
           <p className="text-center text-gray-500 mb-4">
             Enter your email and password to access the admin panel.
+          </p>
+
+          {oauthReturn && (
+            <div className="alert alert-info mb-4" role="note">
+              An MCP client asked to connect to this CMS. Sign in to review and allow or deny
+              the request.
+            </div>
+          )}
+
+          {oauthReturn && signedInToken && (
+            <button
+              type="button"
+              className="btn btn-secondary w-full mb-4"
+              disabled={handingOff}
+              onClick={() => handOff(signedInToken)}
+            >
+              Continue to authorization
+            </button>
+          )}
+
+          <p className="sr-only" aria-live="polite">
+            {handingOff ? 'Continuing to the authorization page…' : ''}
           </p>
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>

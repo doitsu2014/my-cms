@@ -33,8 +33,10 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
+async-graphql = "7"
 http-body-util = "0.1"
 jsonwebtoken = "9.3.1"
 test_helpers = { path = "../test_helpers" }
 tower = { version = "0.5", features = ["util"] }
 wiremock = "0.6"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std", "fmt"] }

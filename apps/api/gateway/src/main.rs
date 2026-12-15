@@ -19,10 +19,12 @@
 
 mod backup_cli;
 mod migrate_cli;
+mod oauth_ingress;
 #[cfg(test)]
 mod migration_tests;
 
 use std::env;
+use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -235,7 +237,9 @@ async fn main() -> ExitCode {
         }
     };
 
-    if let Err(e) = axum::serve(listener, app.with_state(ctx.clone())).await {
+    let app = app.with_state(ctx.clone());
+    let make = app.into_make_service_with_connect_info::<SocketAddr>();
+    if let Err(e) = axum::serve(listener, make).await {
         eprintln!("serve error: {}", e);
         return ExitCode::FAILURE;
     }
@@ -406,6 +410,9 @@ fn compose_routers_with_limits(
             backup_request_timeout,
         ));
 
+    // R3: Host / TLS policy on the OAuth and MCP routes, from env read once here.
+    let ingress = oauth_ingress::OAuthIngress::load(&effective_bind_host(env_lookup), env_lookup);
+    let guard = middleware::from_fn_with_state(Arc::new(ingress), oauth_ingress::oauth_ingress_guard);
     let (otel_in_response, otel_axum) = domain_posts::domain::layers::otel_layers();
     Ok(with_cookie_manager(
         public
@@ -413,6 +420,7 @@ fn compose_routers_with_limits(
             .merge(administrator.layer(administrator_layer))
             .merge(backup_admin),
     )
+    .layer(guard)
     .layer(otel_in_response)
     .layer(otel_axum))
 }
@@ -951,6 +959,103 @@ mod tests {
         assert!(names.contains(&"domain-mcp"));
     }
 
+    const API_ENV_EXAMPLE: &str = include_str!("../../.env.example");
+    const SWARM_ENV_EXAMPLE: &str =
+        include_str!("../../../../deployments/docker-swarm/apps/.env.example");
+    const SWARM_COMPOSE: &str =
+        include_str!("../../../../deployments/docker-swarm/apps/docker-compose.yaml");
+    const CHART_CONFIGMAP: &str =
+        include_str!("../../../../deployments/k8s/charts/my-cms-api/templates/configmap-env.yaml");
+    const CHART_SECRET: &str =
+        include_str!("../../../../deployments/k8s/charts/my-cms-api/templates/secret.yaml");
+
+    /// `KEY` of every uncommented `KEY=value` line.
+    fn dotenv_keys(text: &str) -> Vec<&str> {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k.trim()))
+            .collect()
+    }
+
+    /// Lines of the top-level compose `service` block (until the next 2-space key).
+    fn compose_service<'a>(compose: &'a str, service: &str) -> Vec<&'a str> {
+        let header = format!("  {service}:");
+        compose
+            .lines()
+            .skip_while(|l| l.trim_end() != header)
+            .skip(1)
+            .take_while(|l| l.is_empty() || l.starts_with("   ") || l.trim_start().starts_with('#'))
+            .collect()
+    }
+
+    /// Keys of the `environment:` map of a compose service.
+    fn compose_env_keys<'a>(compose: &'a str, service: &str) -> Vec<&'a str> {
+        compose_service(compose, service)
+            .into_iter()
+            .skip_while(|l| l.trim() != "environment:")
+            .skip(1)
+            .take_while(|l| l.starts_with("      ") || l.trim_start().starts_with('#'))
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .filter_map(|l| l.trim().split_once(':').map(|(k, _)| k))
+            .collect()
+    }
+
+    /// `traefik.http.routers.<router>.<field>=value` label of a compose service.
+    fn router_label<'a>(compose: &'a str, service: &str, router: &str, field: &str) -> Option<&'a str> {
+        let prefix = format!("traefik.http.routers.{router}.{field}=");
+        compose_service(compose, service).into_iter().find_map(|l| {
+            l.trim()
+                .trim_start_matches("- ")
+                .trim_matches('"')
+                .strip_prefix(prefix.as_str())
+        })
+    }
+
+    /// Explicit priority, else Traefik's default (the rule length).
+    fn router_priority(compose: &str, service: &str, router: &str) -> usize {
+        router_label(compose, service, router, "priority")
+            .and_then(|p| p.parse().ok())
+            .unwrap_or_else(|| router_label(compose, service, router, "rule").map_or(0, str::len))
+    }
+
+    #[test]
+    fn required_env_is_declared_in_deployment_files() {
+        let services = manifest(
+            stub_media_config(),
+            stub_user_state(),
+            stub_backup_service(),
+        );
+        let api_env = dotenv_keys(API_ENV_EXAMPLE);
+        let swarm_env = dotenv_keys(SWARM_ENV_EXAMPLE);
+        let compose_env = compose_env_keys(SWARM_COMPOSE, "my-cms-api");
+        assert!(compose_env.contains(&"DATABASE_URL"), "compose parse: {compose_env:?}");
+        for service in &services {
+            for name in service.required_env() {
+                let owner = service.health().name;
+                assert!(api_env.contains(name), "{owner}: {name} missing in apps/api/.env.example");
+                assert!(swarm_env.contains(name), "{owner}: {name} missing in docker-swarm .env.example");
+                assert!(compose_env.contains(name), "{owner}: {name} missing in my-cms-api environment");
+                assert!(
+                    CHART_CONFIGMAP.contains(&format!("{name}="))
+                        || CHART_SECRET.contains(&format!("{name}:")),
+                    "{owner}: {name} missing in the my-cms-api chart configmap or secret"
+                );
+            }
+        }
+        let rule = router_label(SWARM_COMPOSE, "my-cms-api", "api-oauth", "rule")
+            .expect("api-oauth router");
+        for part in ["PathPrefix(`/oauth`)", "PathPrefix(`/.well-known/oauth-`)", "Path(`/mcp`)"] {
+            assert!(rule.contains(part), "{part} in {rule}");
+        }
+        let oauth = router_priority(SWARM_COMPOSE, "my-cms-api", "api-oauth");
+        let admin = router_priority(SWARM_COMPOSE, "my-cms-frontend", "admin");
+        assert!(oauth > admin, "api-oauth priority {oauth} must exceed admin {admin}");
+        let admin_rule = router_label(SWARM_COMPOSE, "my-cms-frontend", "admin-path", "rule")
+            .expect("explicit /admin router");
+        assert!(admin_rule.contains("PathPrefix(`/admin`)"), "{admin_rule}");
+    }
+
     // ---------------------------------------------------------------------
     // WU-10: composed-router security for the backup routes (TS-03, TS-07,
     // TS-08b, TS-55), runtime start, README and migration-identity checks.
@@ -1058,10 +1163,27 @@ mod tests {
         ctx: &DomainContext,
         limits: IngressLimits,
     ) -> Router {
+        compose_for_test_with_env(services, ctx, limits, &[])
+    }
+
+    /// `compose_for_test` with extra env (`None` unsets) held while composing.
+    fn compose_for_test_with_env(
+        services: &[Box<dyn DomainService>],
+        ctx: &DomainContext,
+        limits: IngressLimits,
+        env: &[(&'static str, Option<&str>)],
+    ) -> Router {
         let _env_lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let _url = ScopedEnvVar::set("SUPABASE_URL", "http://localhost:8000");
         let _secret = ScopedEnvVar::set("SUPABASE_JWT_SECRET", TEST_JWT_SECRET);
         let _port = ScopedEnvVar::set("PORT", "8989");
+        let _extra: Vec<ScopedEnvVar> = env
+            .iter()
+            .map(|(name, value)| match value {
+                Some(value) => ScopedEnvVar::set(name, value),
+                None => ScopedEnvVar::unset(name),
+            })
+            .collect();
         compose_routers_with_limits(services, ctx, limits)
             .unwrap()
             .with_state(ctx.clone())
@@ -1993,5 +2115,93 @@ mod tests {
             "USAGE must state that down/status cover the posts migrator only: {usage}"
         );
         assert!(usage.contains("seaql_migrations_backup"), "{usage}");
+    }
+
+    fn oauth_ingress_app(proxied: bool) -> Router {
+        let services: Vec<Box<dyn DomainService>> = vec![
+            Box::new(DomainAuthService::new()),
+            Box::new(DomainMcpService::new()),
+        ];
+        let host = if proxied { Some("0.0.0.0") } else { None };
+        compose_for_test_with_env(
+            &services,
+            &stub_domain_context(),
+            IngressLimits::OWNER_APPROVED,
+            &[
+                ("HOST", host),
+                ("OAUTH_ISSUER", Some("https://cms.example")),
+                ("MCP_RESOURCE_URL", Some("https://cms.example/mcp")),
+            ],
+        )
+    }
+
+    const OAUTH_INGRESS_PATHS: [(&str, &str); 4] = [
+        ("POST", "/oauth/token"),
+        ("GET", "/.well-known/oauth-authorization-server"),
+        ("GET", "/.well-known/oauth-protected-resource/mcp"),
+        ("POST", "/mcp"),
+    ];
+
+    async fn oauth_ingress_call(
+        app: &Router,
+        (method, uri): (&str, &str),
+        host: &str,
+        proto: &[&str],
+    ) -> (StatusCode, String) {
+        let mut builder = Request::builder().method(method).uri(uri).header("host", host);
+        for value in proto {
+            builder = builder.header("x-forwarded-proto", *value);
+        }
+        let response = app
+            .clone()
+            .oneshot(builder.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        (status, body_text(response).await)
+    }
+
+    #[tokio::test]
+    async fn oauth_ingress_proxied_foreign_host_is_refused() {
+        let app = oauth_ingress_app(true);
+        for path in OAUTH_INGRESS_PATHS {
+            let (status, body) = oauth_ingress_call(&app, path, "evil.example", &["https"]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path:?}");
+            assert!(body.contains("HOST_NOT_ALLOWED"), "{path:?}: {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn oauth_ingress_proxied_requires_single_https_proto() {
+        let app = oauth_ingress_app(true);
+        for path in OAUTH_INGRESS_PATHS {
+            for proto in [&["http"][..], &["https", "http"][..], &[][..]] {
+                let (status, body) = oauth_ingress_call(&app, path, "cms.example", proto).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{path:?} {proto:?}");
+                assert!(body.contains("TLS_REQUIRED"), "{path:?} {proto:?}: {body}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn oauth_ingress_proxied_allowed_host_https_passes() {
+        let app = oauth_ingress_app(true);
+        for path in OAUTH_INGRESS_PATHS {
+            let (status, body) = oauth_ingress_call(&app, path, "cms.example", &["https"]).await;
+            assert_ne!(status, StatusCode::FORBIDDEN, "{path:?}: {body}");
+            assert!(!body.contains("HOST_NOT_ALLOWED") && !body.contains("TLS_REQUIRED"));
+        }
+    }
+
+    #[tokio::test]
+    async fn oauth_ingress_loopback_accepts_loopback_host_only() {
+        let app = oauth_ingress_app(false);
+        for path in OAUTH_INGRESS_PATHS {
+            let (status, body) = oauth_ingress_call(&app, path, LOCAL_HOST_HEADER, &[]).await;
+            assert_ne!(status, StatusCode::FORBIDDEN, "{path:?}: {body}");
+            let (status, body) = oauth_ingress_call(&app, path, "cms.example", &[]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path:?}");
+            assert!(body.contains("HOST_NOT_ALLOWED"), "{path:?}: {body}");
+        }
     }
 }

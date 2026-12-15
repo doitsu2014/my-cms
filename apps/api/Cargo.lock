@@ -1257,21 +1257,33 @@ dependencies = [
 
 [[package]]
 name = "domain_auth"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
+ "async-graphql",
  "async-trait",
  "axum",
+ "base64",
  "chrono",
  "domain_interface",
+ "hmac 0.12.1",
+ "http-body-util",
  "jsonwebtoken",
+ "rand 0.8.6",
  "reqwest",
+ "sea-orm",
+ "sea-orm-migration",
  "serde",
  "serde_json",
+ "serde_urlencoded",
+ "sha2 0.10.9",
+ "test_helpers",
  "tokio",
  "tower",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
@@ -1283,6 +1295,7 @@ dependencies = [
  "axum",
  "base64",
  "chrono",
+ "domain_auth",
  "domain_interface",
  "futures-core",
  "futures-util",
@@ -1329,6 +1342,7 @@ dependencies = [
 name = "domain_mcp"
 version = "0.1.1"
 dependencies = [
+ "async-graphql",
  "async-trait",
  "axum",
  "base64",
@@ -1351,6 +1365,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "wiremock",
 ]

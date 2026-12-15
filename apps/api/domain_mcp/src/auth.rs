@@ -1,11 +1,4 @@
-use domain_auth::current_roles::CurrentRoleLookup;
 use domain_interface::AuthenticatedActor;
-
-use crate::{ADMIN, WRITER};
-
-pub fn has_writer_or_admin(roles: &[String]) -> bool {
-    roles.iter().any(|r| r == WRITER || r == ADMIN)
-}
 
 pub fn actor_from_lookup(user_id: String, roles: Vec<String>) -> AuthenticatedActor {
     AuthenticatedActor {
@@ -14,18 +7,6 @@ pub fn actor_from_lookup(user_id: String, roles: Vec<String>) -> AuthenticatedAc
         primary_role: "authenticated".to_string(),
         app_roles: roles,
     }
-}
-
-pub fn lookup_from_env() -> Option<CurrentRoleLookup> {
-    let url = std::env::var("SUPABASE_INTERNAL_URL")
-        .or_else(|_| std::env::var("SUPABASE_URL"))
-        .ok()?;
-    let key = std::env::var("SUPABASE_SERVICE_ROLE_KEY").ok()?;
-    CurrentRoleLookup::new(&url, key)
-}
-
-pub fn mcp_audience() -> String {
-    std::env::var("MCP_RESOURCE_URL").unwrap_or_else(|_| "http://127.0.0.1:8989/mcp".to_string())
 }
 
 /// No deployment policy for enabling mutations has been approved yet.
@@ -37,10 +18,8 @@ pub fn mutation_policy(value: Option<&str>) -> Result<bool, &'static str> {
     }
 }
 
+/// Always `false` until a reviewed policy exists. The only request-path env read of
+/// this crate (R5 exception 2), kept so the flag can never enable mutations at runtime.
 pub fn mutations_allowed() -> bool {
-    match std::env::var("MCP_MUTATIONS_ENABLED") {
-        Ok(value) => mutation_policy(Some(&value)).unwrap_or(false),
-        Err(std::env::VarError::NotPresent) => false,
-        Err(_) => false,
-    }
+    mutation_policy(std::env::var("MCP_MUTATIONS_ENABLED").ok().as_deref()).unwrap_or(false)
 }
