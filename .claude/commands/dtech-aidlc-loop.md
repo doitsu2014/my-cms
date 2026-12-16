@@ -1,9 +1,9 @@
 ---
 description: Coordinate an intent through the Test gate
-argument-hint: <intent-id>
+argument-hint: <intent-id> | <new idea>
 ---
 
-Intent: $ARGUMENTS. Require an intent ID; stop if missing. Do not run concurrent operations on the same intent: there is no per-intent lock. This command is not Claude Code `/loop` and not a recurring job: it has no interval, does not schedule later runs, and does not self-pace on a timer. It advances one intent through stages until a stop reason.
+Intent: $ARGUMENTS. Require an argument; stop if missing. If it is not an existing intent id (`dtech-aidlc status <arg>` fails with "no intent"), create the intent first: MCP tool `start` with the argument as title (or `dtech-aidlc start "<arg>"`), then use the returned id for everything below. Never call `start` for an id that exists: `start` does not fail on a taken id, it makes a duplicate with a `-2` suffix. Do not run concurrent operations on the same intent: there is no per-intent lock. This command is not Claude Code `/loop` and not a recurring job: it has no interval, does not schedule later runs, and does not self-pace on a timer. It advances one intent through stages until a stop reason.
 
 Delegate the looping process to `dtech-aidlc-loop-manager` with the intent id. The loop manager manages stage work, independent review, diagnosis of current-stage working problems, a stated solution, and bounded self-fix. Follow the same rules below if you must coordinate without the loop manager. Require the loop manager to read `.dtech-aidlc/agents/dtech-aidlc-loop-manager.md` when that file exists, and to read a stage `agent_extension` when the brief includes one.
 
