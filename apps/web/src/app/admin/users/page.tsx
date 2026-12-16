@@ -12,6 +12,7 @@ import {
   Users as UsersIcon,
   X,
 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import Breadcrumbs from '../components/my-breadcrumbs';
 import TableSkeleton from '../components/skeleton/table-skeleton';
 import ModalDialog from '../components/modal-dialog';
@@ -19,6 +20,7 @@ import type { AppUserModel, UserRole } from '@/domains/user';
 import { UserRoleEnum } from '@/domains/user';
 import { getApiUrl, authenticatedFetch } from '@/config/api.config';
 import { useAuth } from '@/auth/AuthContext';
+import UserDrawer from './user-drawer';
 
 type SortKey = keyof Pick<AppUserModel, 'email' | 'role' | 'banned' | 'createdAt'>;
 type SortConfig = { key: SortKey; direction: 'asc' | 'desc' } | null;
@@ -49,6 +51,18 @@ function getRoleBadgeClass(role: UserRole | null): string {
   if (role === UserRoleEnum.Administrator) return 'badge-primary';
   if (role === UserRoleEnum.Writer) return 'badge-secondary';
   return 'badge-ghost';
+}
+
+function RoleBadge({ user }: { user: AppUserModel }) {
+  return <span className={`badge badge-sm ${getRoleBadgeClass(user.role)}`}>{getRoleLabel(user.role)}</span>;
+}
+
+function StatusBadge({ user }: { user: AppUserModel }) {
+  return user.banned ? (
+    <span className="badge badge-sm badge-error">Banned</span>
+  ) : (
+    <span className="badge badge-sm badge-success">Active</span>
+  );
 }
 
 const matchesSearch = (user: AppUserModel, needle: string) =>
@@ -96,9 +110,25 @@ export default function AdminUsersListPage() {
 
   useEffect(() => { void loadUsers(); }, [loadUsers]);
 
-  // Filled in by the drawer (step 5).
-  const openUser = (id: string) => {
-    void id;
+  // Drawer state lives in `?user=new|<id>`; filters, sort and page are component state and survive it.
+  const [params, setParams] = useSearchParams();
+  const drawerId = params.get('user');
+  const openUser = (id: string) =>
+    setParams((p) => {
+      p.set('user', id);
+      return p;
+    }, { replace: true });
+  const closeUser = useCallback(
+    () =>
+      setParams((p) => {
+        p.delete('user');
+        return p;
+      }, { replace: true }),
+    [setParams],
+  );
+  const handleDrawerDone = () => {
+    closeUser();
+    void loadUsers();
   };
 
   const handleDeleteClick = (user: AppUserModel) => setUserToDelete(user);
@@ -119,6 +149,7 @@ export default function AdminUsersListPage() {
         const deletedId = userToDelete.id;
         setUsers((prev) => prev.filter((u) => u.id !== deletedId));
         setUserToDelete(null);
+        if (drawerId === deletedId) closeUser();
         toast.success('User deleted successfully');
       } else {
         let errorMessage = 'Failed to delete user';
@@ -222,6 +253,8 @@ export default function AdminUsersListPage() {
       <ChevronDown className="inline w-4 h-4 ml-1" />
     );
   };
+
+  const drawerUser = drawerId ? (users.find((u) => u.id === drawerId) ?? null) : null;
 
   const newUserButton = (
     <button type="button" className="btn btn-primary gap-2" onClick={() => openUser('new')}>
@@ -406,16 +439,10 @@ export default function AdminUsersListPage() {
                         {user.phone ?? <span className="text-base-content/60">—</span>}
                       </td>
                       <td>
-                        <span className={`badge badge-sm ${getRoleBadgeClass(user.role)}`}>
-                          {getRoleLabel(user.role)}
-                        </span>
+                        <RoleBadge user={user} />
                       </td>
                       <td>
-                        {user.banned ? (
-                          <span className="badge badge-sm badge-error">Banned</span>
-                        ) : (
-                          <span className="badge badge-sm badge-success">Active</span>
-                        )}
+                        <StatusBadge user={user} />
                       </td>
                       <td className="hidden md:table-cell text-base-content/70 text-sm">
                         {new Date(user.createdAt).toLocaleDateString()}
@@ -522,6 +549,18 @@ export default function AdminUsersListPage() {
           </div>
         )}
       </div>
+
+      {drawerId && (
+        <UserDrawer
+          id={drawerId}
+          user={drawerUser}
+          isSelf={Boolean(currentUserId && drawerId === currentUserId)}
+          badges={drawerUser && <><RoleBadge user={drawerUser} /><StatusBadge user={drawerUser} /></>}
+          onClose={closeUser}
+          onDone={handleDrawerDone}
+          onDelete={handleDeleteClick}
+        />
+      )}
 
       {userToDelete && (
         <ModalDialog role="alertdialog" labelledBy="delete-user-title" onClose={cancelDelete}>

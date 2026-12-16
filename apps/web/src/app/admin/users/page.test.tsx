@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { toast } from 'sonner';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { authenticatedFetch } from '@/config/api.config';
 import { UserRoleEnum, type AppUserModel } from '@/domains/user';
@@ -54,12 +55,20 @@ function stubUsers(users: AppUserModel[] = fixture, extra?: (url: string, init?:
   });
 }
 
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.search}</div>;
+}
+
 const renderUsers = (path = '/admin/users') =>
   render(
     <MemoryRouter initialEntries={[path]}>
       <AdminUsersListPage />
+      <LocationProbe />
     </MemoryRouter>,
   );
+
+const search = () => screen.getByTestId('location').textContent;
 
 const bodyRows = () => screen.getAllByRole('row').slice(1);
 const chip = (group: string, name: RegExp) =>
@@ -189,5 +198,124 @@ describe('Users list page', () => {
     stubUsers();
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('me@example.com')).toBeInTheDocument();
+  });
+
+  describe('user drawer (?user=)', () => {
+    const listCalls = () => fetchMock.mock.calls.filter(([url]) => /\/users\?page=1/.test(String(url)));
+    const methodCalls = (method: string) =>
+      fetchMock.mock.calls.filter(([, , init]) => (init as RequestInit | undefined)?.method === method);
+
+    beforeEach(() => {
+      vi.mocked(toast.error).mockReset();
+      vi.mocked(toast.success).mockReset();
+    });
+
+    // AC-9
+    it('a row opens the drawer at ?user=<id> over the unchanged list; New user opens ?user=new', async () => {
+      const user = userEvent.setup();
+      renderUsers();
+      await screen.findByText('me@example.com');
+      await user.click(chip('Filter by role', /^Writer/));
+      await user.click(screen.getByText('user04@example.com').closest('tr')!);
+      expect(search()).toBe('?user=u-4');
+      const dialog = screen.getByRole('dialog', { name: 'user04@example.com' });
+      await waitFor(() => expect(within(dialog).getByPlaceholderText('user@example.com')).toHaveValue('user04@example.com'));
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(chip('Filter by role', /^Writer/)).toHaveAttribute('aria-pressed', 'true');
+
+      await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+      expect(search()).toBe('');
+      await user.click(screen.getByRole('button', { name: 'New user' }));
+      expect(search()).toBe('?user=new');
+      const create = screen.getByRole('dialog', { name: 'New user' });
+      expect(within(create).getByPlaceholderText('At least 8 characters')).toBeInTheDocument();
+      expect(within(create).getByRole('button', { name: 'Create user' })).toBeInTheDocument();
+    });
+
+    // AC-7
+    it('Escape closes the drawer, drops the param and returns focus to the row', async () => {
+      const user = userEvent.setup();
+      renderUsers();
+      const row = (await screen.findByText('user02@example.com')).closest('tr')!;
+      await user.click(row);
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      await user.keyboard('{Escape}');
+      expect(document.querySelector('dialog[open]')).toBeNull();
+      expect(search()).toBe('');
+      expect(document.activeElement).toBe(screen.getByText('user02@example.com').closest('tr'));
+    });
+
+    it('Enter on a focused row opens the drawer', async () => {
+      const user = userEvent.setup();
+      renderUsers();
+      const row = (await screen.findByText('user02@example.com')).closest('tr')!;
+      row.focus();
+      await user.keyboard('{Enter}');
+      expect(search()).toBe('?user=u-2');
+    });
+
+    // AC-10
+    it('an unknown id toasts the load error and removes the param', async () => {
+      renderUsers('/admin/users?user=unknown');
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to load user'));
+      await waitFor(() => expect(search()).toBe(''));
+      expect(document.querySelector('dialog[open]')).toBeNull();
+    });
+
+    // AC-14 (drawer part)
+    it('locks Delete user and the ban toggle with visible reasons in the signed-in admin drawer only', async () => {
+      renderUsers('/admin/users?user=me');
+      const dialog = await screen.findByRole('dialog', { name: 'me@example.com' });
+      expect(within(dialog).getByText('You')).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: 'Delete user' })).toBeDisabled();
+      expect(within(dialog).getByText("You can't delete your own account")).toBeVisible();
+      await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: 'Ban this user' })).toBeDisabled());
+      expect(within(dialog).getByText("You can't ban your own account")).toBeVisible();
+    });
+
+    it('keeps Delete user and the ban toggle enabled for another user', async () => {
+      renderUsers('/admin/users?user=u-2');
+      const dialog = await screen.findByRole('dialog', { name: 'user02@example.com' });
+      expect(within(dialog).getByRole('button', { name: 'Delete user' })).toBeEnabled();
+      await waitFor(() => expect(within(dialog).getByPlaceholderText('user@example.com')).toHaveValue('user02@example.com'));
+      expect(within(dialog).getByRole('checkbox', { name: 'Ban this user' })).toBeEnabled();
+      expect(within(dialog).queryByText(/You can't/)).not.toBeInTheDocument();
+    });
+
+    // AC-15 (list part)
+    it('creating a user in the drawer posts, closes the drawer and refetches the list', async () => {
+      const user = userEvent.setup();
+      renderUsers('/admin/users?user=new');
+      await screen.findByText('me@example.com');
+      const dialog = screen.getByRole('dialog', { name: 'New user' });
+      await user.type(within(dialog).getByPlaceholderText('user@example.com'), 'fresh@example.com');
+      await user.type(within(dialog).getByPlaceholderText('At least 8 characters'), 'password123');
+      expect(listCalls()).toHaveLength(1);
+      await user.click(within(dialog).getByRole('button', { name: 'Create user' }));
+      await waitFor(() => expect(search()).toBe(''));
+      expect(methodCalls('POST')).toHaveLength(1);
+      expect(String(methodCalls('POST')[0][0])).toMatch(/\/users$/);
+      await waitFor(() => expect(listCalls()).toHaveLength(2));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // AC-16 (drawer part)
+    it('drawer Delete user opens the confirm on top; DELETE only after Confirm, then the drawer closes', async () => {
+      const user = userEvent.setup();
+      renderUsers('/admin/users?user=u-2');
+      const drawer = await screen.findByRole('dialog', { name: 'user02@example.com' });
+      await user.click(within(drawer).getByRole('button', { name: 'Delete user' }));
+      const confirm = screen.getByRole('alertdialog', { name: 'Confirm Deletion' });
+      expect(within(confirm).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+      expect(methodCalls('DELETE')).toHaveLength(0);
+      const open = document.querySelectorAll('dialog[open]');
+      expect(open[open.length - 1]).toBe(confirm);
+
+      await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(methodCalls('DELETE')).toHaveLength(1));
+      expect(String(methodCalls('DELETE')[0][0])).toMatch(/\/users\/u-2$/);
+      await waitFor(() => expect(search()).toBe(''));
+      expect(document.querySelector('dialog[open]')).toBeNull();
+    });
   });
 });
