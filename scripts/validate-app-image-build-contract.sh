@@ -121,7 +121,7 @@ assert_release_publisher_contract() {
   assert_file_contains "$file" "status='INCOMPLETE'" \
     'release publisher must mark a partial image manifest explicitly'
   validation_line="$(rg -n --fixed-strings '^v[0-9]+\.[0-9]+\.[0-9]+$' "$file" | head -n 1 | cut -d: -f1)"
-  login_line="$(rg -n --fixed-strings 'uses: docker/login-action@v3' "$file" | head -n 1 | cut -d: -f1)"
+  login_line="$(rg -n --fixed-strings 'uses: docker/login-action@' "$file" | head -n 1 | cut -d: -f1)"
   [[ -n "$validation_line" && -n "$login_line" && "$validation_line" -lt "$login_line" ]] ||
     fail "release tag validation must appear before Docker Hub login ($file)"
   if rg -q '^  push:' "$file"; then

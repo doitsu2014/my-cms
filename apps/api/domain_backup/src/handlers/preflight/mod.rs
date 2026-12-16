@@ -55,7 +55,7 @@ fn verify_file(
         }
         hasher.update(&buf[..n]);
     }
-    if format!("{:x}", hasher.finalize()) != sha256 {
+    if hex::encode(hasher.finalize()) != sha256 {
         return Err(CHECKSUM_MISMATCH);
     }
     std::io::Seek::rewind(&mut file).map_err(|_| "IO_ERROR")?;

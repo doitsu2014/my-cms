@@ -56,7 +56,7 @@ static ADMIN_JWT_VERIFIER: LazyLock<Option<AdminJwtVerifier>> = LazyLock::new(||
     let secret = env::var("SUPABASE_JWT_SECRET").ok()?;
     let audience = env::var("AUTHORIZATION_AUDIENCE").ok()?;
     Some(AdminJwtVerifier {
-        decoding_key: DecodingKey::from_secret(secret.as_bytes()),
+        decoding_key: DecodingKey::from_secret(secret.as_bytes()).ok()?,
         audience,
     })
 });

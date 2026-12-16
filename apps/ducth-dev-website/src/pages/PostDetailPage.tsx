@@ -1,4 +1,4 @@
-import { useQuery } from '@apollo/client';
+import { useQuery } from '@apollo/client/react';
 import hljs from 'highlight.js';
 import 'highlight.js/styles/github-dark.css';
 import { useEffect, useRef } from 'react';
@@ -20,15 +20,15 @@ import PostMeta from '../components/editorial/PostMeta';
 import PostArtwork from '../components/posts/PostArtwork';
 import RelatedPosts from '../components/posts/RelatedPosts';
 import ShareActions from '../components/posts/ShareActions';
-import { GET_BLOG_POST_BY_SLUG, GET_BLOG_POSTS } from '../infrastructure/graphql/queries';
+import { GET_BLOG_POST_BY_SLUG, GET_BLOG_POSTS, type PublicQueryData } from '../infrastructure/graphql/queries';
 import type { BlogPost } from '../types/content';
 
 const PostDetailPage = () => {
   const { lang = 'en', slug = '' } = useParams<{ lang: string; slug: string }>();
   const currentLang = lang === 'vi' ? 'vi' : 'en';
   const contentRef = useRef<HTMLDivElement>(null);
-  const postQuery = useQuery(GET_BLOG_POST_BY_SLUG, { variables: { slug } });
-  const allPostsQuery = useQuery(GET_BLOG_POSTS);
+  const postQuery = useQuery<PublicQueryData>(GET_BLOG_POST_BY_SLUG, { variables: { slug } });
+  const allPostsQuery = useQuery<PublicQueryData>(GET_BLOG_POSTS);
   const post = postQuery.data?.posts?.nodes?.[0] as BlogPost | undefined;
   const allPosts = (allPostsQuery.data?.posts?.nodes || []) as BlogPost[];
   const mediaBaseUrl = getMediaBaseUrl();

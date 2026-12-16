@@ -141,7 +141,7 @@ fn expected_tables(
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 impl SupabaseRestoreAdapter {
@@ -381,7 +381,7 @@ impl RestoreAdapter for SupabaseRestoreAdapter {
                     }
                     hasher.update(&buf[..n]);
                 }
-                if format!("{:x}", hasher.finalize()) != expected {
+                if hex::encode(hasher.finalize()) != expected {
                     return Err(RestoreError::ChecksumMismatch);
                 }
                 file.rewind().map_err(|_| RestoreError::Failed)?;
@@ -641,6 +641,20 @@ impl RestoreAdapter for SupabaseRestoreAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Golden: NIST SHA-256 vector, lowercase hex, one-shot and streaming forms.
+    #[test]
+    fn sha256_hex_matches_the_nist_vector() {
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn streaming_sha256_hex_matches_the_nist_vector() {
+        let mut hasher = Sha256::new();
+        hasher.update(b"a");
+        hasher.update(b"bc");
+        assert_eq!(hex::encode(hasher.finalize()), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
 
     const LISTING: &str =
         ";\n; Archive created\n;\n3924; 0 16452 TABLE DATA auth users supabase_auth_admin\n\

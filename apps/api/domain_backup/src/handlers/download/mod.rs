@@ -41,7 +41,7 @@ fn hash_file(file: &mut std::fs::File) -> std::io::Result<String> {
         hasher.update(&buf[..n]);
     }
     file.seek(SeekFrom::Start(0))?;
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex::encode(hasher.finalize()))
 }
 
 pub(crate) async fn download(

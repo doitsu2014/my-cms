@@ -3,19 +3,21 @@
 # ============================================
 # Stage 1: Dependencies
 # ============================================
-FROM node:20-alpine AS deps
+FROM node:24-alpine AS deps
 
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml ./
+# pnpm 12 reads allowBuilds / minimumReleaseAgeExclude from this file during the frozen install.
+COPY pnpm-workspace.yaml ./
 COPY --from=editor-prose / /packages/editor-prose
 RUN corepack enable pnpm && pnpm install --frozen-lockfile
 
 # ============================================
 # Stage 2: Build
 # ============================================
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
@@ -31,7 +33,7 @@ RUN corepack enable pnpm && pnpm run build
 # ============================================
 # Stage 3: Production (nginx + runtime config)
 # ============================================
-FROM nginx:alpine AS runner
+FROM nginx:1.30-alpine AS runner
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /app/dist /usr/share/nginx/html

@@ -115,7 +115,7 @@ fn make_jwt(app_metadata: serde_json::Value, exp_offset_secs: i64) -> String {
     encode(
         &header,
         &claims,
-        &EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()),
+        &EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()).unwrap(),
     )
     .expect("test JWT should encode")
 }

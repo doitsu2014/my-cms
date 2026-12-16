@@ -10,7 +10,8 @@ describe('Mermaid renderer policy', () => {
   it('parses ordinary flowchart and sequence source with the pinned runtime', async () => {
     await expect(parseMermaidSource('flowchart LR\n  A --> B')).resolves.toEqual({ ok: true });
     await expect(parseMermaidSource('sequenceDiagram\n  Alice->>Bob: Hello')).resolves.toEqual({ ok: true });
-  });
+    // The first call imports the mermaid runtime; a cold CI runner can take longer than 5 s.
+  }, 30_000);
 
   it('rejects author configuration before the runtime is loaded', () => {
     expect(validateMermaidSource('%%{init: { "securityLevel": "loose" }}%%\nflowchart LR\nA-->B')).toMatchObject({ ok: false, category: 'unsupported' });

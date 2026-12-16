@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Dependencies, CI and coverage: Rust and JavaScript dependencies raised to their latest releases (held-back packages and the reasons are in `docs/development/dependencies.md`); Rust pinned to 1.97 via `apps/api/rust-toolchain.toml`; Node 24 images; CI now runs all Rust tests (including the Docker and Supabase real-stack tests) with `cargo-llvm-cov`, adds lint/typecheck/build/test jobs for the three JS packages, and uploads coverage to Codecov only (Coveralls removed).
+
 - Admin: Connected apps, app approval and fallback MCP credentials moved from **MCP connect** to the new **Authorization** page (`/admin/authorization`).
 
 - MCP mutations may be enabled with `MCP_MUTATIONS_ENABLED=true` after a named human signs off in `docs/features/mcp-security-review.md`. The default remains off; malformed values still fail gateway startup. Do not set `true` in checked-in deployment files until that Decision exists.

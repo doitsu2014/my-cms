@@ -180,11 +180,9 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
             event.preventDefault();
             const file = item.getAsFile();
             if (file) {
-              setIsUploadingPaste(true);
               toast.loading('Uploading image...', { id: 'paste-upload' });
 
               uploadImage(file).then((url) => {
-                setIsUploadingPaste(false);
                 toast.dismiss('paste-upload');
 
                 if (url) {
@@ -211,13 +209,11 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
         for (const file of Array.from(files)) {
           if (file.type.startsWith('image/')) {
             event.preventDefault();
-            setIsUploadingPaste(true);
             toast.loading('Uploading image...', { id: 'drop-upload' });
 
             const coordinates = view.posAtCoords({ left: event.clientX, top: event.clientY });
 
             uploadImage(file).then((url) => {
-              setIsUploadingPaste(false);
               toast.dismiss('drop-upload');
 
               if (url && coordinates) {
@@ -239,7 +235,9 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
     if (!editor) return;
     const mapTarget = ({ transaction }: { transaction: Transaction }) => insertionTargetRef.current.map(transaction);
     editor.on('transaction', mapTarget);
-    return () => editor.off('transaction', mapTarget);
+    return () => {
+      editor.off('transaction', mapTarget);
+    };
   }, [editor]);
 
   const captureInsertionTarget = useCallback((position?: number) => {

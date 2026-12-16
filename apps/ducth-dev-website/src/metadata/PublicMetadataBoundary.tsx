@@ -1,10 +1,11 @@
-import { useQuery } from '@apollo/client';
+import { useQuery } from '@apollo/client/react';
 import { useLocation } from 'react-router-dom';
 import { SITE_CONFIG } from '../config/site.config';
 import { getRuntimeConfig } from '../config/get-runtime-config';
 import {
   GET_BLOG_POST_BY_SLUG,
   GET_POSTS_BY_CATEGORY,
+  type PublicQueryData,
 } from '../infrastructure/graphql/queries';
 import { replacePublicHead } from './public-head';
 import {
@@ -57,11 +58,11 @@ function DynamicPublicMetadataBoundary({
   postMatch: RegExpMatchArray | null;
   categoryMatch: RegExpMatchArray | null;
 }) {
-  const postQuery = useQuery(GET_BLOG_POST_BY_SLUG, {
+  const postQuery = useQuery<PublicQueryData>(GET_BLOG_POST_BY_SLUG, {
     variables: { slug: postMatch?.[1] || '' },
     skip: !postMatch,
   });
-  const categoryQuery = useQuery(GET_POSTS_BY_CATEGORY, {
+  const categoryQuery = useQuery<PublicQueryData>(GET_POSTS_BY_CATEGORY, {
     variables: { categorySlug: categoryMatch?.[1] || '' },
     skip: !categoryMatch,
   });

@@ -1,2 +1,4 @@
 allowBuilds:
-  core-js: set this to true or false
+  core-js: false
+minimumReleaseAgeExclude:
+  - lucide-react@1.93.0

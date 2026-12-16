@@ -15,6 +15,8 @@ This documentation describes the system as it is implemented in this repository.
   TipTap rendering between the admin and Ducth.dev.
 - [Agent workflow](development/agent-team.md) — Claude Code and AI-DLC
   delivery rules.
+- [Dependencies and coverage](development/dependencies.md) — pinned
+  toolchains, how CI measures coverage, and held-back dependencies.
 
 ## Source of truth
 

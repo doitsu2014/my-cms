@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest';
-import { MockedProvider, type MockedResponse } from '@apollo/client/testing';
+import type { MockLink } from '@apollo/client/testing';
+import { MockedProvider } from '@apollo/client/testing/react';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -52,7 +53,7 @@ const category = {
   __typename: 'Category',
 };
 
-function withProviders(ui: React.ReactElement, path: string, mocks: MockedResponse[]) {
+function withProviders(ui: React.ReactElement, path: string, mocks: MockLink.MockedResponse[]) {
   return render(
     <MockedProvider mocks={mocks}>
       <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>

@@ -198,7 +198,7 @@ async fn gotrue_jwt_is_rejected() {
             "exp": 4102444800i64,
             "iat": 1700000000i64
         }),
-        &EncodingKey::from_secret(JWT.as_bytes()),
+        &EncodingKey::from_secret(JWT.as_bytes()).unwrap(),
     )
     .unwrap();
     let res = app

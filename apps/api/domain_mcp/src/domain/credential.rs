@@ -1,7 +1,7 @@
 //! MCP credential format: token shape, hashing and parsing (no I/O).
 
 use chrono::Utc;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use uuid::Uuid;
 
@@ -69,6 +69,16 @@ pub fn parse_plaintext(token: &str) -> Result<(Uuid, String), VerifyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Golden: stored MCP credential hashes must stay byte-identical across crate upgrades.
+    /// Reference value computed independently with Python `hmac`/`hashlib`.
+    #[test]
+    fn hash_secret_matches_reference_vector() {
+        assert_eq!(
+            hash_secret(b"fixed-key-32-bytes..............", "secret"),
+            "04465118e28b110dcfbc4b01bc7f096b11b10dfbfa79d9d2ebe91b1bf8b5a2bb"
+        );
+    }
 
     #[test]
     fn hmac_verification_rejects_changed_secrets_and_malformed_hashes() {

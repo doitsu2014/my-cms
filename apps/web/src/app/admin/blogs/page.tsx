@@ -183,8 +183,8 @@ export default function AdminBlogsPage() {
     // Apply sorting
     if (sortConfig) {
       result.sort((a: PostModel, b: PostModel) => {
-        let aVal = a[sortConfig.key as keyof PostModel];
-        let bVal = b[sortConfig.key as keyof PostModel];
+        let aVal = a[sortConfig.key as keyof PostModel] as string | number;
+        let bVal = b[sortConfig.key as keyof PostModel] as string | number;
 
         // Handle date sorting
         if (sortConfig.key === 'lastModifiedAt' || sortConfig.key === 'createdAt') {

@@ -46,7 +46,6 @@ export const enhanceMermaidBlocks = (root: HTMLElement, labels: MermaidPresentat
     sourcePre.insertAdjacentElement('afterend', shell);
 
     let blobUrl: string | undefined;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
 
     const restoreSource = () => {
@@ -54,18 +53,18 @@ export const enhanceMermaidBlocks = (root: HTMLElement, labels: MermaidPresentat
       if (blobUrl) URL.revokeObjectURL(blobUrl);
       shell.remove();
     };
-    cleanups.push(() => {
-      active = false;
-      if (timeout) clearTimeout(timeout);
-      restoreSource();
-    });
-
-    timeout = setTimeout(() => {
+    const timeout = setTimeout(() => {
       if (!active || !sourcePre.isConnected) return;
       timedOut = true;
       status.textContent = labels.failure;
       shell.append(makeSourceDisclosure(sourcePre, labels, true));
     }, 10_000);
+
+    cleanups.push(() => {
+      active = false;
+      if (timeout) clearTimeout(timeout);
+      restoreSource();
+    });
 
     void renderMermaid(source).then((result) => {
       if (!active || timedOut || !sourcePre.isConnected) return;

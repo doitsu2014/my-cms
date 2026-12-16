@@ -1,16 +1,16 @@
-import { ApolloClient, InMemoryCache, createHttpLink } from '@apollo/client';
-import { setContext } from '@apollo/client/link/context';
+import { ApolloClient, HttpLink, InMemoryCache } from '@apollo/client';
+import { SetContextLink } from '@apollo/client/link/context';
 import { cmsFetch, getCmsAccessToken } from '../../auth/admin-oauth';
 import { config } from '../../config/runtime-config';
 
 // HTTP link to my-cms GraphQL API
-const httpLink = createHttpLink({
+const httpLink = new HttpLink({
   uri: config().graphqlApiUrl || 'http://localhost:8989/posts/graphql/mutable',
   fetch: cmsFetch,
 });
 
 // Auth link to add the CMS access token to requests (cmsFetch refreshes on a 401)
-const authLink = setContext(async (_, { headers }) => {
+const authLink = new SetContextLink(async ({ headers }) => {
   const token = getCmsAccessToken();
   return {
     headers: {
@@ -44,7 +44,7 @@ export const buildGraphQLClient = () =>
  */
 export const buildCacheGraphQLClient = () =>
   new ApolloClient({
-    link: authLink.concat(createHttpLink({
+    link: authLink.concat(new HttpLink({
       uri: config().graphqlCacheApiUrl || config().graphqlApiUrl || 'http://localhost:8989/posts/graphql/mutable',
       fetch: cmsFetch,
     })),

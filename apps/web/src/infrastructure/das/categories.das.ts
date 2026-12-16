@@ -3,11 +3,11 @@ import buildGetBlogCategoryIdsQuery from "../graphQL/queries/categories/get-blog
 
 export const getBlogCategoryIds = async (): Promise<string[]> => {
     try {
-        const { data } = await buildGraphQLClient().query({
+        const { data } = await buildGraphQLClient().query<{ categories?: { nodes?: { id: string }[] } }>({
             query: buildGetBlogCategoryIdsQuery(),
             fetchPolicy: 'no-cache'
         });
-        return (data?.categories?.nodes || []).map((category: { id: string }) => category.id);
+        return (data?.categories?.nodes || []).map((category) => category.id);
     } catch (error) {
         console.error('Error fetching blog category ids:', error);
         return [];

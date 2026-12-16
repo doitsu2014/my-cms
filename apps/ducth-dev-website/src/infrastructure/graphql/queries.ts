@@ -1,5 +1,11 @@
 import { gql } from '@apollo/client';
 
+/** Result shape shared by the public queries (Apollo 4 types `data` as unknown by default). */
+export type PublicQueryData = {
+  posts?: { nodes?: unknown[] };
+  categories?: { nodes?: unknown[] };
+};
+
 /**
  * Query to get all blog categories with translations
  */

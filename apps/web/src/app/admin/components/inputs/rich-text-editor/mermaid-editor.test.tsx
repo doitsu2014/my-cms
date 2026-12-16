@@ -32,7 +32,8 @@ describe('Mermaid editor authoring', () => {
     expect(screen.getByRole('dialog', { name: 'Article Preview' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close article preview' })).toHaveFocus());
     expect(container.querySelector('pre code.language-mermaid')?.textContent).toBe(savedSource);
-  });
+    // First test in the file loads the mermaid runtime; a cold CI runner can exceed 5 s.
+  }, 30_000);
 
   it('keeps Mermaid authoring unavailable in read-only mode', async () => {
     render(<TipTapEditor readOnly defaultValue="<p>Read only</p>" />);

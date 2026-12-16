@@ -179,6 +179,15 @@ mod tests {
     use sea_orm::DatabaseConnection;
     use test_helpers::{setup_test_space, ContainerAsyncPostgresEx};
 
+    /// Golden: RFC 7636 appendix B PKCE S256 vector (must survive digest crate upgrades).
+    #[test]
+    fn s256_matches_rfc7636_vector() {
+        assert_eq!(
+            s256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
     const VERIFIER: &str = "handler-test-code-verifier-0123456789-abcdefghijk";
     const REDIRECT: &str = "http://127.0.0.1/cb";
     const SUB: &str = "5c9c81c9-95d4-45de-8599-613230dc807f";

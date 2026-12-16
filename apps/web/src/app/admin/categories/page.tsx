@@ -131,8 +131,8 @@ export default function AdminCategoriesListPage() {
     // Apply sorting
     if (sortConfig) {
       result.sort((a: CategoryModel, b: CategoryModel) => {
-        const aVal = a[sortConfig.key as keyof CategoryModel];
-        const bVal = b[sortConfig.key as keyof CategoryModel];
+        const aVal = a[sortConfig.key as keyof CategoryModel] as string | number;
+        const bVal = b[sortConfig.key as keyof CategoryModel] as string | number;
         if (aVal < bVal) return sortConfig.direction === 'asc' ? -1 : 1;
         if (aVal > bVal) return sortConfig.direction === 'asc' ? 1 : -1;
         return 0;

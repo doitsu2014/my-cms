@@ -1,4 +1,4 @@
-import { useQuery } from '@apollo/client';
+import { useQuery } from '@apollo/client/react';
 import { useParams, Link } from 'react-router-dom';
 import { getAboutContent } from '../config/about.config';
 import { getMediaBaseUrl } from '../config/api.config';
@@ -9,13 +9,13 @@ import Container from '../components/layout/Container';
 import Section from '../components/layout/Section';
 import SectionHeader from '../components/editorial/SectionHeader';
 import PostCard from '../components/posts/PostCard';
-import { GET_BLOG_POSTS } from '../infrastructure/graphql/queries';
+import { GET_BLOG_POSTS, type PublicQueryData } from '../infrastructure/graphql/queries';
 import type { BlogPost } from '../types/content';
 
 const HomePage = () => {
   const { lang = 'en' } = useParams<{ lang: string }>();
   const currentLang = lang === 'vi' ? 'vi' : 'en';
-  const { loading, error, data, refetch } = useQuery(GET_BLOG_POSTS);
+  const { loading, error, data, refetch } = useQuery<PublicQueryData>(GET_BLOG_POSTS);
   const posts = ((data?.posts?.nodes || []) as BlogPost[])
     .filter((post) => post.published !== false)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());

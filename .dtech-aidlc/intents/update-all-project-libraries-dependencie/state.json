@@ -1,0 +1,270 @@
+{
+  "id": "update-all-project-libraries-dependencie",
+  "title": "Update all project libraries/dependencies to latest; update CI/CD pipeline dependencies and fix the coverage report",
+  "parent": null,
+  "created": "2026-12-16T04:19:32.504Z",
+  "stage": "deploy",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:90e62a55bb50541e:8718",
+      "note": "Independent agent review: approve. All headings present, evidence verified against repo, signals checkable; open questions (coverage defect, major-upgrade policy, compose images, Codecov vs Coveralls, JS CI, nightly vs stable, Node version) must be resolved before Design.",
+      "at": "2026-12-16T04:22:59.947Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "design": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:cf7172a21c92d832:34202",
+      "note": "Independent agent re-review: approve. D6 fix verified (1.97 everywhere, MSRV>1.97 is D8 stop). Build nits: clean up --no-fail-fast wording in rust job step 5; AC14 grep should exclude commented-out uses: lines.",
+      "at": "2026-12-16T04:35:33.797Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "build": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "build:fnv1a64:785e71cc18860804:993460:plan:fnv1a64:84abe3a356320375:47976",
+      "note": "Independent agent combined review: approve. Golden constants unchanged; only auth behaviour change is owner decision 2; no schema change; local ACs pass (AC3/AC7/AC9/AC11-14/AC19/AC20/AC23, actionlint, JS 272/123/10, rust build/clippy). Exceptions rows cover AC2/AC4 mismatches (decisions 1,3,4,5). Watch fs_namespace_lock flake; drop lucide minimumReleaseAgeExclude later. CI-only: AC5 full, AC10, AC15-18, AC21, AC22.",
+      "at": "2026-12-16T08:18:03.759Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "test": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:f44a0c941a3c62c3:19153",
+      "note": "Independent agent test review: approve. 14 pass, AC2/AC4 literal mismatches each covered by owner-decided exceptions (1,4,5), 7 CI-only not checked. Static ACs re-verified. Website production-server.test.ts flake pre-existing (not reproduced 7/7); watch AC18 and Rust testcontainers flake on PR run (fallback --test-threads=2).",
+      "at": "2026-12-16T09:16:19.073Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-16T04:19:32.504Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T04:22:30.235Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T04:22:59.947Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:90e62a55bb50541e:8718",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: approve. All headings present, evidence verified against repo, signals checkable; open questions (coverage defect, major-upgrade policy, compose images, Codecov vs Coveralls, JS CI, nightly vs stable, Node version) must be resolved before Design."
+    },
+    {
+      "at": "2026-12-16T04:33:06.378Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T04:34:09.860Z",
+      "action": "reject",
+      "stage": "design",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:632af18d9a454544:34025",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: reject. Spec contradicts D6: Rust must be pinned 1.97 (rust-toolchain.toml channel 1.97, Dockerfiles stay rust:1.97/1.97-slim); MSRV>1.97 must be a D8 stop-and-report point; remove/resolve Ambiguity A1; make AC9/AC12 concrete (1.97, run log shows rustc 1.97.x)."
+    },
+    {
+      "at": "2026-12-16T04:34:46.448Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T04:35:33.797Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:cf7172a21c92d832:34202",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent re-review: approve. D6 fix verified (1.97 everywhere, MSRV>1.97 is D8 stop). Build nits: clean up --no-fail-fast wording in rust job step 5; AC14 grep should exclude commented-out uses: lines."
+    },
+    {
+      "at": "2026-12-16T04:39:24.017Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T04:41:24.220Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T04:42:36.300Z",
+      "action": "reject",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:d96571d2fdc57d42:35343",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent plan review: reject. (1) Checkpoints save untracked file names only, not contents: archive untracked contents per checkpoint and verify by content. (2) Untracked listings must exclude .dtech-aidlc/. Minor: run restores from repo root; git checkout HEAD --; define SCRATCH before step 0; name all 9 domain_backup format!({:x}) sites for sha2 0.11 with golden coverage."
+    },
+    {
+      "at": "2026-12-16T04:43:50.615Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T04:44:37.338Z",
+      "action": "reject",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:0f94ee93281bce14:38696",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent plan review: reject. Prior findings fixed. New: (1) step 20 uses git rm (stages deletion; violates nothing-staged rule) -> use plain rm; (2) step 12/AC7 migration check uses git diff which cannot see untracked new migration files -> add git ls-files -o --exclude-standard -- apps/api | grep -i migration must be empty. Optional: AC23 show dependencies.md via git ls-files -o."
+    },
+    {
+      "at": "2026-12-16T05:04:43.096Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T05:05:15.452Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:8217b85a6b1f505b:39281",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    {
+      "at": "2026-12-16T07:00:48.854Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T07:01:52.527Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:7819e95293bb841e:42995",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    {
+      "at": "2026-12-16T07:20:38.156Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T07:21:33.639Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:84abe3a356320375:47976",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    {
+      "at": "2026-12-16T08:14:16.288Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T08:18:03.759Z",
+      "action": "approve",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "build:fnv1a64:785e71cc18860804:993460:plan:fnv1a64:84abe3a356320375:47976",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent combined review: approve. Golden constants unchanged; only auth behaviour change is owner decision 2; no schema change; local ACs pass (AC3/AC7/AC9/AC11-14/AC19/AC20/AC23, actionlint, JS 272/123/10, rust build/clippy). Exceptions rows cover AC2/AC4 mismatches (decisions 1,3,4,5). Watch fs_namespace_lock flake; drop lucide minimumReleaseAgeExclude later. CI-only: AC5 full, AC10, AC15-18, AC21, AC22."
+    },
+    {
+      "at": "2026-12-16T09:11:41.507Z",
+      "action": "report",
+      "stage": "test",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T09:16:19.073Z",
+      "action": "approve",
+      "stage": "test",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:f44a0c941a3c62c3:19153",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent test review: approve. 14 pass, AC2/AC4 literal mismatches each covered by owner-decided exceptions (1,4,5), 7 CI-only not checked. Static ACs re-verified. Website production-server.test.ts flake pre-existing (not reproduced 7/7); watch AC18 and Rust testcontainers flake on PR run (fallback --test-threads=2)."
+    }
+  ]
+}

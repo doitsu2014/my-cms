@@ -1,4 +1,4 @@
-FROM rust:1.97 as build
+FROM rust:1.97 AS build
 
 WORKDIR /usr/local/my-cms
 
