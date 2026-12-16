@@ -60,13 +60,26 @@ const pkg = {
 };
 
 const start = () => screen.getByRole('button', { name: /start restore/i });
+const continueBtn = () => screen.getByRole('button', { name: 'Continue' });
+const next = () => fireEvent.click(continueBtn());
+const back = () => fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+const currentStep = () => document.querySelector('[aria-current="step"]')?.textContent;
 
 async function uploadAndPreflight() {
   fireEvent.click(screen.getByRole('radio', { name: /Local instance/ }));
+  next();
   fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
   fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
   await screen.findByText(/package uploaded/i);
+  next();
   fireEvent.click(screen.getByRole('button', { name: 'Preflight' }));
+}
+
+/** After a passed preflight, move on to the Confirm step. */
+async function toConfirm() {
+  await uploadAndPreflight();
+  await screen.findByText(/preflight passed/i);
+  next();
 }
 
 describe('RestorePanel', () => {
@@ -87,27 +100,31 @@ describe('RestorePanel', () => {
 
   it('keeps upload and preflight disabled until a target, file and package exist', async () => {
     render(<RestorePanel token="tok" instances={[local]} />);
-    expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Preflight' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Upload' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Preflight' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: /Local instance/ }));
+    next();
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
     expect(screen.getByRole('button', { name: 'Upload' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Preflight' })).toBeDisabled();
+    expect(continueBtn()).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Preflight' })).toBeEnabled());
+    await waitFor(() => expect(continueBtn()).toBeEnabled());
+    next();
+    expect(screen.getByRole('button', { name: 'Preflight' })).toBeEnabled();
     expect(uploadMock).toHaveBeenCalledWith('tok', 'local-1', expect.any(File));
   });
 
   // AC26
   it('ac26_start_is_disabled_until_the_typed_id_matches_and_preflight_passed', async () => {
     render(<RestorePanel token="tok" instances={[local]} />);
-    const input = screen.getByLabelText(/type the target id/i);
-    fireEvent.change(input, { target: { value: 'local-1' } });
-    expect(start()).toBeDisabled(); // typed id matches but no preflight yet
+    // The confirmation cannot be typed before preflight passed: it only exists in step 4.
+    expect(screen.queryByLabelText(/type the target id/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /start restore/i })).not.toBeInTheDocument();
 
-    await uploadAndPreflight();
-    await screen.findByText(/preflight passed/i);
-    expect(start()).toBeDisabled(); // preflight passed but typed text was cleared by the new upload
+    await toConfirm();
+    const input = screen.getByLabelText(/type the target id/i);
+    expect(start()).toBeDisabled(); // preflight passed but nothing typed yet
     fireEvent.change(input, { target: { value: 'local-' } });
     expect(start()).toBeDisabled();
     fireEvent.change(input, { target: { value: 'LOCAL-1' } });
@@ -122,11 +139,14 @@ describe('RestorePanel', () => {
     const radio = screen.getByRole('radio', { name: /Local instance/ });
     radio.focus();
     await user.keyboard(' ');
+    next();
     fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
     await screen.findByText(/package uploaded/i);
+    next();
     fireEvent.click(screen.getByRole('button', { name: 'Preflight' }));
     await screen.findByText(/preflight passed/i);
+    next();
     expect(start()).toBeDisabled();
     await user.type(screen.getByLabelText(/type the target id/i), 'local-1');
     expect(start()).toBeEnabled();
@@ -137,8 +157,10 @@ describe('RestorePanel', () => {
     render(<RestorePanel token="tok" instances={[local]} />);
     await uploadAndPreflight();
     expect(await screen.findByText(/preflight rejected/i)).toHaveTextContent('INCOMPATIBLE_TARGET');
-    fireEvent.change(screen.getByLabelText(/type the target id/i), { target: { value: 'local-1' } });
-    expect(start()).toBeDisabled();
+    // Step 4 stays locked, so neither the confirmation nor Start can be reached.
+    expect(continueBtn()).toBeDisabled();
+    expect(screen.queryByLabelText(/type the target id/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /start restore/i })).not.toBeInTheDocument();
   });
 
   it('renders the verdict report with ids, counts and english warnings', async () => {
@@ -161,8 +183,7 @@ describe('RestorePanel', () => {
   it('starts the restore with a fresh Idempotency-Key per attempt and reports the job', async () => {
     const onStarted = vi.fn();
     render(<RestorePanel token="tok" instances={[local]} onStarted={onStarted} />);
-    await uploadAndPreflight();
-    await screen.findByText(/preflight passed/i);
+    await toConfirm();
     fireEvent.change(screen.getByLabelText(/type the target id/i), { target: { value: 'local-1' } });
     fireEvent.click(start());
     await waitFor(() => expect(startMock).toHaveBeenCalledTimes(1));
@@ -177,8 +198,7 @@ describe('RestorePanel', () => {
   it('shows the safe reason code when a request fails', async () => {
     startMock.mockRejectedValue(new BackupApiError(409, 'Conflict', 'INSTANCE_BUSY'));
     render(<RestorePanel token="tok" instances={[local]} />);
-    await uploadAndPreflight();
-    await screen.findByText(/preflight passed/i);
+    await toConfirm();
     fireEvent.change(screen.getByLabelText(/type the target id/i), { target: { value: 'local-1' } });
     fireEvent.click(start());
     expect(await screen.findByRole('alert')).toHaveTextContent('INSTANCE_BUSY');
@@ -189,9 +209,120 @@ describe('RestorePanel', () => {
     uploadMock.mockRejectedValue(new BackupApiError(422, 'Unprocessable', 'ZIP_CORRUPT'));
     render(<RestorePanel token="tok" instances={[local]} />);
     fireEvent.click(screen.getByRole('radio', { name: /Local instance/ }));
+    next();
     fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('The request failed. Reason: ZIP_CORRUPT'));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  describe('stepper', () => {
+    const local2: BackupInstance = { ...local, id: 'local-2', label: 'Second local' };
+
+    // AC-22
+    it('unlocks each step only when the previous one is satisfied', async () => {
+      preflightMock.mockResolvedValueOnce({ verdict: 'rejected', reason_code: 'INCOMPATIBLE_TARGET', report: null });
+      render(<RestorePanel token="tok" instances={[local]} />);
+      expect(currentStep()).toBe('Choose target');
+      expect(continueBtn()).toBeDisabled();
+      fireEvent.click(screen.getByRole('radio', { name: /Local instance/ }));
+      expect(continueBtn()).toBeEnabled();
+      next();
+      expect(currentStep()).toBe('Upload package');
+      expect(continueBtn()).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+      await screen.findByText(/package uploaded/i);
+      next();
+      expect(currentStep()).toBe('Preflight review');
+      fireEvent.click(screen.getByRole('button', { name: 'Preflight' }));
+      await screen.findByText(/preflight rejected/i);
+      expect(continueBtn()).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Preflight' }));
+      await screen.findByText(/preflight passed/i);
+      next();
+      expect(currentStep()).toBe('Confirm');
+      expect(screen.getByLabelText('Restore summary')).toHaveTextContent('pkg-1');
+    });
+
+    // AC-23
+    it('needs the exact target id in step 4, and a new target clears package, verdict and confirmation', async () => {
+      render(<RestorePanel token="tok" instances={[local, local2]} />);
+      await toConfirm();
+      const input = screen.getByLabelText(/type the target id/i);
+      expect(input.closest('.border-error')).not.toBeNull();
+      fireEvent.change(input, { target: { value: 'local-' } });
+      expect(start()).toBeDisabled();
+      fireEvent.change(input, { target: { value: 'LOCAL-1' } });
+      expect(start()).toBeDisabled();
+      fireEvent.change(input, { target: { value: 'local-1' } });
+      expect(start()).toBeEnabled();
+
+      back();
+      back();
+      back();
+      expect(currentStep()).toBe('Choose target');
+      fireEvent.click(screen.getByRole('radio', { name: /Second local/ }));
+      next();
+      expect(currentStep()).toBe('Upload package');
+      expect(screen.queryByText(/package uploaded/i)).not.toBeInTheDocument();
+      expect(continueBtn()).toBeDisabled();
+      expect(screen.queryByLabelText('Preflight verdict')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /start restore/i })).not.toBeInTheDocument();
+      expect(startMock).not.toHaveBeenCalled();
+    });
+
+    it('starts with confirm_target equal to the typed id', async () => {
+      render(<RestorePanel token="tok" instances={[local]} />);
+      await toConfirm();
+      fireEvent.change(screen.getByLabelText(/type the target id/i), { target: { value: 'local-1' } });
+      fireEvent.click(start());
+      await waitFor(() => expect(startMock).toHaveBeenCalledTimes(1));
+      expect(startMock.mock.calls[0][1]).toEqual({ package_id: 'pkg-1', target_instance_id: 'local-1', confirm_target: 'local-1' });
+    });
+
+    it('cannot leave step 1 with only a production target', () => {
+      render(<RestorePanel token="tok" instances={[prod]} />);
+      expect(screen.getByText('Restore is disabled for production.')).toBeInTheDocument();
+      expect(continueBtn()).toBeDisabled();
+      fireEvent.click(continueBtn());
+      expect(screen.queryByLabelText('Backup package (.zip)')).not.toBeInTheDocument();
+    });
+
+    // Reviewer note 5
+    it('a new file from step 4 locks the later steps, and uploading again does not jump ahead', async () => {
+      render(<RestorePanel token="tok" instances={[local]} />);
+      await toConfirm();
+      back();
+      back();
+      expect(currentStep()).toBe('Upload package');
+      fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['y'], 'c.zip')] } });
+      expect(currentStep()).toBe('Upload package');
+      expect(continueBtn()).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+      await waitFor(() => expect(uploadMock).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(continueBtn()).toBeEnabled());
+      expect(currentStep()).toBe('Upload package');
+    });
+
+    // Reviewer note 1
+    it('shows a failed instance load with Retry in step 1', () => {
+      const onRetry = vi.fn();
+      render(<RestorePanel token="tok" instances={[]} instancesState="error" onRetry={onRetry} />);
+      expect(screen.getByText('Unable to load backup instances.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(onRetry).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows loading in step 1 and cannot continue before instances arrive', () => {
+      const { rerender } = render(<RestorePanel token="tok" instances={[]} instancesState="loading" />);
+      expect(screen.getByRole('status', { name: 'Loading backup instances' })).toBeInTheDocument();
+      expect(currentStep()).toBe('Choose target');
+      expect(continueBtn()).toBeDisabled();
+      rerender(<RestorePanel token="tok" instances={[local]} instancesState="ready" />);
+      expect(continueBtn()).toBeDisabled();
+      fireEvent.click(screen.getByRole('radio', { name: /Local instance/ }));
+      expect(continueBtn()).toBeEnabled();
+    });
   });
 });
