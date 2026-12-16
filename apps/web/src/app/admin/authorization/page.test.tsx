@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -145,12 +145,15 @@ describe('Authorization page', () => {
     renderPage();
     const fallback = screen.getByRole('heading', { name: 'Fallback credentials' }).closest('details')!;
     expect(fallback).not.toHaveAttribute('open');
-    await waitFor(() => expect(fallback.querySelectorAll('li')).toHaveLength(3));
+    await waitFor(() => expect(fallback.querySelectorAll('tbody tr')).toHaveLength(3));
     for (const badge of ['active', 'expired', 'revoked']) {
       expect(fallback).toHaveTextContent(badge);
     }
-    expect(fallback).toHaveTextContent(`Created ${new Date(activeRow.createdAt).toLocaleString()}`);
-    expect(fallback).toHaveTextContent(`Expires ${new Date(activeRow.expiresAt).toLocaleString()}`);
+    const firstRow = within(fallback.querySelector('tbody tr') as HTMLElement);
+    expect(within(fallback).getByRole('columnheader', { name: 'Created' })).toBeInTheDocument();
+    expect(within(fallback).getByRole('columnheader', { name: 'Expires' })).toBeInTheDocument();
+    expect(firstRow.getByText(new Date(activeRow.createdAt).toLocaleString())).toBeInTheDocument();
+    expect(firstRow.getByText(new Date(activeRow.expiresAt).toLocaleString())).toBeInTheDocument();
   });
 
   it('keeps the row and shows an error when revoke fails', async () => {
@@ -161,11 +164,11 @@ describe('Authorization page', () => {
     const user = userEvent.setup();
     renderPage();
     const fallback = screen.getByRole('heading', { name: 'Fallback credentials' }).closest('details')!;
-    await waitFor(() => expect(fallback.querySelectorAll('li')).toHaveLength(1));
-    const revoke = fallback.querySelector('li button') as HTMLButtonElement;
+    await waitFor(() => expect(fallback.querySelectorAll('tbody tr')).toHaveLength(1));
+    const revoke = fallback.querySelector('tbody tr button') as HTMLButtonElement;
     await user.click(revoke);
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not revoke/i);
-    expect(fallback.querySelectorAll('li')).toHaveLength(1);
+    expect(fallback.querySelectorAll('tbody tr')).toHaveLength(1);
   });
 
   it('reports a list request that rejects', async () => {
@@ -271,5 +274,91 @@ describe('Authorization page', () => {
     renderPage();
     await user.click(await screen.findByRole('button', { name: 'Approve Claude Desktop' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not change the approval.');
+  });
+
+  // AC-25
+  it('ac25_lists_apps_as_rows_with_verification_icon_and_dates', async () => {
+    stubFetch({
+      'GET /oauth/grants': json([
+        { ...grantX, verified: true, last_used_at: '2026-12-15T10:00:00Z' },
+        { ...grantExpired, client_id: 'app-z', name: 'Other App', status: 'active' },
+      ]),
+    });
+    renderPage();
+    const row = (await screen.findByText('Claude Desktop')).closest('li')!;
+    const badge = within(row).getByText('verified by your admin');
+    expect(badge.querySelector('svg')).not.toBeNull();
+    expect(row).toHaveTextContent(`Connected${new Date(grantX.connected_at).toLocaleString()}`);
+    expect(row).toHaveTextContent(`Last used${new Date('2026-12-15T10:00:00Z').toLocaleString()}`);
+    const other = screen.getByText('Other App').closest('li')!;
+    expect(within(other).getByText('not verified').querySelector('svg')).not.toBeNull();
+    expect(screen.getByText('Connected apps').parentElement).toHaveTextContent('2');
+    expect(screen.getByRole('link', { name: 'Connect an app' })).toHaveAttribute('href', '/admin/mcp');
+  });
+
+  it('ac25_empty_state_links_to_mcp_connect', async () => {
+    renderPage();
+    const empty = (await screen.findByText('No apps are connected yet.')).parentElement!;
+    expect(within(empty).getByRole('link', { name: 'Connect an app' })).toHaveAttribute('href', '/admin/mcp');
+  });
+
+  // AC-26
+  it('ac26_approve_is_neutral_and_revoke_is_destructive', async () => {
+    auth.userInfo.roles = [UserRoleEnum.Administrator];
+    stubFetch({ 'GET /oauth/grants': json([grantX]) });
+    renderPage();
+    const approve = await screen.findByRole('button', { name: 'Approve Claude Desktop' });
+    expect(approve).not.toHaveClass('btn-error');
+    expect(approve).toHaveClass('btn-ghost');
+    expect(screen.getByRole('button', { name: 'Revoke' })).toHaveClass('btn-error');
+  });
+
+  // AC-27
+  it('ac27_fallback_is_collapsed_with_text_badges_and_revoke_only_for_active', async () => {
+    stubFetch({
+      'GET /mcp/credentials': json([
+        activeRow,
+        { ...activeRow, id: 'cred-2', expired: true },
+        { ...activeRow, id: 'cred-3', revokedAt: '2026-12-15T09:00:00Z' },
+      ]),
+    });
+    renderPage();
+    const fallback = screen.getByRole('heading', { name: 'Fallback credentials' }).closest('details')!;
+    expect(fallback).not.toHaveAttribute('open');
+    await waitFor(() => expect(fallback.querySelectorAll('tbody tr')).toHaveLength(3));
+    const badges = Array.from(fallback.querySelectorAll('tbody .badge')).map((b) => b.textContent);
+    expect(badges).toEqual(['active', 'expired', 'revoked']);
+    expect(within(fallback).getAllByRole('button', { name: 'Revoke' })).toHaveLength(1);
+    expect(within(fallback.querySelector('tbody tr') as HTMLElement).getByRole('button', { name: 'Revoke' })).toBeInTheDocument();
+  });
+
+  // AC-28
+  it('ac28_one_time_reveal_is_gone_after_i_have_copied_it', async () => {
+    let n = 0;
+    stubFetch({
+      'POST /mcp/credentials': () => {
+        n += 1;
+        return { ok: true, status: 200, json: async () => ({ credential: `mcp_id.secret${n}`, expiresAt: '2099-01-01T00:00:00Z' }) };
+      },
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole('button', { name: /issue mcp credential/i }));
+    const field = await screen.findByLabelText(/mcp credential \(shown once\)/i);
+    expect(field).toHaveValue('mcp_id.secret1');
+    expect(field).toHaveAttribute('type', 'password');
+    expect(screen.getByText(/won't be able to see it again/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show credential' }));
+    expect(field).toHaveAttribute('type', 'text');
+
+    await user.click(screen.getByRole('button', { name: "I've copied it" }));
+    expect(document.body.innerHTML).not.toContain('mcp_id.secret');
+    expect(Array.from(document.querySelectorAll('input')).some((i) => i.value.includes('mcp_id.secret'))).toBe(false);
+    expect(screen.queryByRole('button', { name: /show credential|hide credential/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/mcp credential \(shown once\)/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /issue mcp credential/i }));
+    await waitFor(() => expect(screen.getByLabelText(/mcp credential \(shown once\)/i)).toHaveValue('mcp_id.secret2'));
+    expect(document.body.innerHTML).not.toContain('mcp_id.secret1');
   });
 });

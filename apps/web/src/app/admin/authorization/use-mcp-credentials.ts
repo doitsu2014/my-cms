@@ -89,5 +89,8 @@ export function useMcpCredentials(enabled: boolean) {
     }
   };
 
-  return { listed, secret, error, busy, issue, revoke };
+  /** Forget the one-time value ("I've copied it"); it cannot be shown again. */
+  const dismiss = () => setSecret(null);
+
+  return { listed, secret, error, busy, issue, revoke, dismiss };
 }
