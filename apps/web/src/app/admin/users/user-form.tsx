@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
 import { useForm, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
@@ -17,9 +16,8 @@ import {
 } from '@/domains/user';
 import { getApiUrl, authenticatedFetch } from '@/config/api.config';
 import { useAuth } from '@/auth/AuthContext';
+import ModalDialog from '../components/modal-dialog';
 import {
-  Save,
-  X,
   User as UserIcon,
   Mail,
   KeyRound,
@@ -39,11 +37,20 @@ type UserFormValues = {
   phone: string;
 };
 
-export default function UserForm({ id }: { id?: string }) {
-  const navigate = useNavigate();
+export interface UserFormProps {
+  id?: string;
+  /** The signed-in admin's own account: the ban toggle is locked. */
+  isSelf?: boolean;
+  /** After a successful create, update or password reset. */
+  onDone?: () => void;
+  onCancel?: () => void;
+  /** After the user could not be loaded (the error toast is already shown). */
+  onLoadError?: () => void;
+}
+
+export default function UserForm({ id, isSelf = false, onDone, onCancel, onLoadError }: UserFormProps) {
   const { token } = useAuth();
   const [fetchingData, setFetchingData] = useState(false);
-  const [fabOpen, setFabOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetPassword, setResetPassword] = useState('');
   const [resetting, setResetting] = useState(false);
@@ -73,7 +80,14 @@ export default function UserForm({ id }: { id?: string }) {
 
   const isLoading = isSubmitting || fetchingData;
 
+  const onLoadErrorRef = useRef(onLoadError);
   useEffect(() => {
+    onLoadErrorRef.current = onLoadError;
+  }, [onLoadError]);
+
+  useEffect(() => {
+    // A late response after the drawer closed neither toasts nor reports.
+    let cancelled = false;
     if (id) {
       const fetchUser = async () => {
         setFetchingData(true);
@@ -83,8 +97,10 @@ export default function UserForm({ id }: { id?: string }) {
             token,
             { cache: 'no-store' },
           );
+          if (cancelled) return;
           if (response && response.ok) {
             const res: { data: AppUserModel } = await response.json();
+            if (cancelled) return;
             reset({
               email: res.data.email,
               password: '',
@@ -95,12 +111,15 @@ export default function UserForm({ id }: { id?: string }) {
             });
           } else {
             toast.error('Failed to load user');
+            onLoadErrorRef.current?.();
           }
         } catch (error) {
+          if (cancelled) return;
           console.error('Failed to load user:', error);
           toast.error('Error loading user');
+          onLoadErrorRef.current?.();
         } finally {
-          setFetchingData(false);
+          if (!cancelled) setFetchingData(false);
         }
       };
 
@@ -115,6 +134,9 @@ export default function UserForm({ id }: { id?: string }) {
         phone: '',
       });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [id, reset, token]);
 
   const onSubmit = async (data: UserFormValues) => {
@@ -142,7 +164,7 @@ export default function UserForm({ id }: { id?: string }) {
 
         if (updateResponse.ok) {
           toast.success('User updated');
-          navigate('/admin/users');
+          onDone?.();
         } else {
           const errorData = await updateResponse.json();
           console.error(errorData, updateResponse.status);
@@ -174,7 +196,7 @@ export default function UserForm({ id }: { id?: string }) {
             `User created. Share this password securely: ${data.password}`,
             { duration: 30000 },
           );
-          navigate('/admin/users');
+          onDone?.();
         } else {
           const errorData = await createResponse.json();
           console.error(errorData, createResponse.status);
@@ -213,7 +235,7 @@ export default function UserForm({ id }: { id?: string }) {
         );
         setResetOpen(false);
         setResetPassword('');
-        navigate('/admin/users');
+        onDone?.();
       } else {
         const errorData = await response.json();
         toast.error(errorData?.message ?? 'Failed to reset password');
@@ -226,8 +248,25 @@ export default function UserForm({ id }: { id?: string }) {
     }
   };
 
+  const errorMessages = Object.values(errors)
+    .map((error) => error?.message)
+    .filter((message): message is string => Boolean(message));
+
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 w-full">
+      {!isEdit && errorMessages.length > 0 && (
+        <div role="alert" className="alert alert-error">
+          <div>
+            <p className="font-semibold">Fix these fields</p>
+            <ul className="list-disc pl-5 text-sm">
+              {errorMessages.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
       {/* Identity */}
       <div className="card bg-base-100 shadow-lg border-t-4 border-t-primary hover:shadow-xl transition-shadow duration-300">
         <div className="card-body">
@@ -381,13 +420,14 @@ export default function UserForm({ id }: { id?: string }) {
                     type="checkbox"
                     {...register('banned')}
                     className="toggle toggle-error"
-                    disabled={isLoading}
+                    disabled={isLoading || isSelf}
                     aria-label="Ban this user"
                   />
                 </div>
                 <div className="label py-1">
-                  <span className={`label-text-alt ${errors.banned ? 'text-error' : 'text-base-content/50'}`}>
-                    {errors.banned?.message ?? 'Banned users cannot sign in until reinstated'}
+                  <span className={`label-text-alt ${errors.banned ? 'text-error' : 'text-base-content/60'}`}>
+                    {errors.banned?.message ??
+                      (isSelf ? "You can't ban your own account" : 'Banned users cannot sign in until reinstated')}
                   </span>
                 </div>
               </div>
@@ -463,113 +503,73 @@ export default function UserForm({ id }: { id?: string }) {
         </div>
       </div>
 
-      <dialog className={`modal ${resetOpen ? 'modal-open' : ''}`}>
-        <div className="modal-box">
-          <h3 className="font-bold text-lg">Reset password</h3>
-          <p className="py-2 text-sm text-base-content/60">
-            Set a new password for this user. You will see it once after submission; share it
-            with the user out-of-band.
-          </p>
-          <label className="form-control w-full">
-            <div className="label">
-              <span className="label-text font-medium">New password</span>
-            </div>
-            <input
-              type="password"
-              className="input input-bordered w-full"
-              placeholder="At least 8 characters"
-              value={resetPassword}
-              onChange={(e) => setResetPassword(e.target.value)}
-              disabled={resetting}
-            />
-          </label>
-          <div className="modal-action">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => {
-                setResetOpen(false);
-                setResetPassword('');
-              }}
-              disabled={resetting}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-warning"
-              onClick={onResetPassword}
-              disabled={resetting}
-            >
-              {resetting ? (
-                <>
-                  <span className="loading loading-spinner loading-sm"></span>
-                  Resetting...
-                </>
-              ) : (
-                'Reset password'
-              )}
-            </button>
-          </div>
-        </div>
-        <form
-          method="dialog"
-          className="modal-backdrop"
-          onClick={() => {
+      {resetOpen && (
+        <ModalDialog
+          labelledBy="reset-password-title"
+          onClose={() => {
             setResetOpen(false);
             setResetPassword('');
           }}
         >
-          <button>close</button>
-        </form>
-      </dialog>
+          <div className="modal-box">
+            <h3 id="reset-password-title" className="font-bold text-lg">Reset password</h3>
+            <p className="py-2 text-sm text-base-content/60">
+              Set a new password for this user. You will see it once after submission; share it
+              with the user out-of-band.
+            </p>
+            <label className="form-control w-full">
+              <div className="label">
+                <span className="label-text font-medium">New password</span>
+              </div>
+              <input
+                type="password"
+                className="input input-bordered w-full"
+                placeholder="At least 8 characters"
+                value={resetPassword}
+                onChange={(e) => setResetPassword(e.target.value)}
+                disabled={resetting}
+              />
+            </label>
+            <div className="modal-action">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                autoFocus
+                onClick={() => {
+                  setResetOpen(false);
+                  setResetPassword('');
+                }}
+                disabled={resetting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-warning"
+                onClick={onResetPassword}
+                disabled={resetting}
+              >
+                {resetting ? (
+                  <>
+                    <span className="loading loading-spinner loading-sm"></span>
+                    Resetting...
+                  </>
+                ) : (
+                  'Reset password'
+                )}
+              </button>
+            </div>
+          </div>
+        </ModalDialog>
+      )}
 
-      <div className="fixed bottom-8 right-8 z-50 flex flex-col items-center gap-3">
-        <div className={`flex flex-col items-center gap-3 transition-all duration-300 ${fabOpen ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'}`}>
-          <button
-            type="button"
-            className="btn btn-lg btn-circle shadow-md bg-base-100 hover:bg-base-200"
-            onClick={() => {
-              navigate('/admin/users');
-              setFabOpen(false);
-            }}
-            disabled={isLoading}
-          >
-            <X className="w-5 h-5" />
-          </button>
-
-          <button
-            type="submit"
-            className="btn btn-lg btn-circle btn-success shadow-md"
-            disabled={isLoading}
-          >
-            {isSubmitting ? (
-              <span className="loading loading-spinner loading-sm"></span>
-            ) : (
-              <Save className="w-5 h-5" />
-            )}
-          </button>
-        </div>
-
-        <button
-          type="button"
-          className={`btn btn-lg btn-circle btn-primary shadow-lg transition-transform duration-300 ${fabOpen ? 'rotate-45' : ''}`}
-          onClick={() => setFabOpen(!fabOpen)}
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
+      <div className="sticky bottom-0 z-10 bg-base-100 border-t border-base-300 py-4 flex justify-end gap-2">
+        <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={isLoading}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={isLoading}>
+          {isSubmitting && <span className="loading loading-spinner loading-sm" aria-hidden="true"></span>}
+          {isEdit ? 'Save changes' : 'Create user'}
         </button>
       </div>
     </form>
