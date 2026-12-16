@@ -199,24 +199,33 @@ export function hasRefreshToken(): boolean {
 
 let inflight: Promise<boolean> | null = null;
 
-/** Rotate the refresh token, single-flight. A refusal or network error ends the session. */
+const REFRESH_RETRY_MS = 30_000;
+
+/** Rotate the refresh token, single-flight. A refusal (4xx) ends the session; a network
+ * or server error keeps the tokens and retries later. */
 export function refresh(): Promise<boolean> {
   if (inflight) return inflight;
   inflight = (async () => {
     const refreshToken = sessionStorage.getItem(REFRESH_KEY);
     if (!refreshToken) return false;
+    let res: Response | null = null;
     try {
-      const res = await postForm('/oauth/token', {
+      res = await postForm('/oauth/token', {
         grant_type: 'refresh_token',
         refresh_token: refreshToken,
         client_id: ADMIN_CLIENT_ID,
       });
-      if (res.ok) {
-        storeTokens((await res.json()) as TokenPair);
-        return true;
-      }
     } catch {
-      // network error: same as a refusal
+      // network error: transient, handled below
+    }
+    if (res?.ok) {
+      storeTokens((await res.json()) as TokenPair);
+      return true;
+    }
+    if (!res || res.status >= 500) {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => void refresh(), REFRESH_RETRY_MS);
+      return false;
     }
     clearTokens();
     emit('expired', undefined);
@@ -343,7 +352,8 @@ async function onChannelMessage(message: unknown) {
     emit('expired', undefined);
     return;
   }
-  if (expectedSub && me.sub !== expectedSub) {
+  // No recorded user means we can't prove it's the same account: refuse, don't install.
+  if (!expectedSub || me.sub !== expectedSub) {
     try {
       await postForm('/oauth/revoke', { token: pair.refresh_token });
     } catch {

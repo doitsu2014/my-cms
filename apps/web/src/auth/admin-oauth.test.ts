@@ -156,6 +156,25 @@ describe('tokens (AC31)', () => {
     expect(oauth.getCmsAccessToken()).toBeNull();
     expect(sessionStorage.getItem('cms_admin_refresh')).toBeNull();
   });
+
+  it.each([
+    ['a 5xx', () => json({}, 503)],
+    ['a network error', () => Promise.reject(new TypeError('offline'))],
+  ])('%s on refresh keeps the session and retries later', async (_label, fail) => {
+    vi.useFakeTimers();
+    oauth.storeTokens(pair(1));
+    const expired = vi.fn();
+    oauth.on('expired', expired);
+    respond = fail;
+    expect(await oauth.refresh()).toBe(false);
+    expect(expired).not.toHaveBeenCalled();
+    expect(oauth.getCmsAccessToken()).toBe('access-1');
+    expect(sessionStorage.getItem('cms_admin_refresh')).toBe('refresh-1');
+    respond = () => json(pair(2));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(tokenCalls()).toHaveLength(2);
+    expect(oauth.getCmsAccessToken()).toBe('access-2');
+  });
 });
 
 describe('access changed (AC34)', () => {
@@ -286,6 +305,24 @@ describe('re-authorization (AC32, D7 S8)', () => {
     expect(withNewToken.map((c) => c.url)).toEqual(['https://api.example/oauth/me']);
     // No timer for the discarded tokens: only the original pair's refresh is scheduled.
     expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('refuses to install tokens when no previous user was recorded', async () => {
+    oauth.storeTokens(pair(1));
+    vi.stubGlobal('open', vi.fn(() => ({}) as Window));
+    const wrong = vi.fn();
+    const done = vi.fn();
+    oauth.on('wrong-account', wrong);
+    oauth.on('reauth-done', done);
+    await oauth.startReauth();
+    expect(reauthState().sub).toBeNull();
+    serveReauth('sub-b', 'b@example.com');
+    FakeChannel.deliver({ type: 'cms-admin-callback', code: 'c', state: reauthState().state });
+    await vi.waitFor(() => expect(wrong).toHaveBeenCalled());
+    expect(wrong).toHaveBeenCalledWith({ newEmail: 'b@example.com', oldEmail: null });
+    expect(done).not.toHaveBeenCalled();
+    expect(form(calls.find((c) => c.url.endsWith('/oauth/revoke'))!).get('token')).toBe('refresh-9');
+    expect(oauth.getCmsAccessToken()).toBe('access-1');
   });
 
   it('treats a 403 from /oauth/me as expired and stores nothing', async () => {
