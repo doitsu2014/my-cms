@@ -554,15 +554,7 @@ async fn mutating_tools_succeed_when_flag_true_for_writer() {
         &app,
         &access,
         "publish_post",
-        json!({
-            "id": post_id,
-            "title": "MCP edited",
-            "content": "hello edited",
-            "published": false,
-            "thumbnailPaths": [],
-            "categoryId": category_id,
-            "rowVersion": 2
-        }),
+        json!({"id": post_id}),
     )
     .await;
     assert_eq!(published.status(), StatusCode::OK);
@@ -607,6 +599,39 @@ async fn mutating_tools_succeed_when_flag_true_for_writer() {
     .await;
     assert_eq!(cat_edit.status(), StatusCode::OK);
     assert_eq!(json_body(cat_edit).await["result"]["isError"], false);
+
+    // Read tools return real data.
+    let listed = json_body(oneshot_tool(&app, &access, "list_posts", json!({"limit": 5})).await).await;
+    assert_eq!(listed["result"]["isError"], false);
+    let page: Value = serde_json::from_str(result_text(&listed)).unwrap();
+    assert!(page["posts"].as_array().unwrap().iter().any(|p| p["id"] == post_id.as_str()));
+
+    let cats = json_body(oneshot_tool(&app, &access, "list_categories", json!({})).await).await;
+    let cats: Value = serde_json::from_str(result_text(&cats)).unwrap();
+    assert!(cats.as_array().unwrap().iter().any(|c| c["id"] == category_id.as_str()));
+
+    // Tags assigned by id only; a later partial edit keeps them.
+    let assigned = json_body(
+        oneshot_tool(&app, &access, "assign_tags_to_post", json!({"id": post_id, "tagNames": ["alpha"]})).await,
+    )
+    .await;
+    assert_eq!(assigned["result"]["isError"], false, "{assigned}");
+    let partial = json_body(
+        oneshot_tool(&app, &access, "edit_post", json!({"id": post_id, "title": "Partial"})).await,
+    )
+    .await;
+    assert_eq!(partial["result"]["isError"], false, "{partial}");
+    let got = json_body(oneshot_tool(&app, &access, "get_post", json!({"id": post_id})).await).await;
+    let got: Value = serde_json::from_str(result_text(&got)).unwrap();
+    assert_eq!(got["title"], "Partial");
+    assert_eq!(got["tagNames"], json!(["alpha"]));
+    assert_eq!(got["published"], true);
+
+    let cat_tags = json_body(
+        oneshot_tool(&app, &access, "assign_tags_to_category", json!({"id": category_id, "tagNames": ["beta"]})).await,
+    )
+    .await;
+    assert_eq!(cat_tags["result"]["isError"], false, "{cat_tags}");
     restore_mutations_flag(previous);
 }
 
