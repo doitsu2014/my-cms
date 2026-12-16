@@ -181,9 +181,8 @@ impl CategoryReadHandlerTrait for CategoryReadHandler {
     ) -> Result<Vec<CategoryReadResponse>, AppError> {
         let mut query = Categories::find();
 
-        if category_type.is_some() {
-            query =
-                query.filter(Expr::col(Column::CategoryType).eq(category_type.unwrap().as_enum()));
+        if let Some(category_type) = category_type {
+            query = query.filter(Expr::col(Column::CategoryType).eq(category_type.as_enum()));
         }
 
         let db_result = query

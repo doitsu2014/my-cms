@@ -23,7 +23,8 @@ impl MigrationTrait for Migration {
             .await?;
         if collision.is_some() {
             return Err(DbErr::Custom(
-                "tags have pre-existing normalized name collisions; refuse silent merge".to_string(),
+                "tags have pre-existing normalized name collisions; refuse silent merge"
+                    .to_string(),
             ));
         }
         conn.execute_unprepared(

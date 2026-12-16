@@ -72,7 +72,10 @@ pub fn registrations(_ctx: &DomainContext) -> Vec<RouteRegistration> {
             mount: Mount::Protected,
             router: with_config(
                 Router::new()
-                    .route("/mcp/credentials", post(issue_credential).get(list_credentials))
+                    .route(
+                        "/mcp/credentials",
+                        post(issue_credential).get(list_credentials),
+                    )
                     .route("/mcp/credentials/{id}/revoke", post(revoke_credential)),
                 &cfg,
             ),

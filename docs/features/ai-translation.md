@@ -28,6 +28,10 @@ started again.
 **Re-translate** sends the same background request for an existing localized
 version with `forceRetranslate: true` and a selected model.
 
+MCP clients can start the same background translation with the
+`translate_post` tool (server default model, no re-translate) and poll it with
+`get_translation_job`; see the Tools table in [mcp.md](mcp.md).
+
 ## HTTP contract
 
 All translation routes are protected: callers must have the writer or

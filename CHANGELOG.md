@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- MCP: `get_post` now returns `availableLanguages` and takes `language` (one translation) and `includeContent` (drop bodies); new tools `translate_post` (mutating, background AI translation) and `get_translation_job` (read-only job status). See the Tools table in `docs/features/mcp.md`.
+
 ### Changed
 
 - Dependencies, CI and coverage: Rust and JavaScript dependencies raised to their latest releases (held-back packages and the reasons are in `docs/development/dependencies.md`); Rust pinned to 1.97 via `apps/api/rust-toolchain.toml`; Node 24 images; CI now runs all Rust tests (including the Docker and Supabase real-stack tests) with `cargo-llvm-cov`, adds lint/typecheck/build/test jobs for the three JS packages, and uploads coverage to Codecov only (Coveralls removed).

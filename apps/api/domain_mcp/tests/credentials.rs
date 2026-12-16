@@ -21,7 +21,8 @@ async fn conn() -> DatabaseConnection {
 
 #[test]
 fn gotrue_jwt_fails_verify_helper() {
-    let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyIiwiYXVkIjoiYXV0aGVudGljYXRlZCJ9.sig";
+    let jwt =
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyIiwiYXVkIjoiYXV0aGVudGljYXRlZCJ9.sig";
     assert_eq!(parse_plaintext(jwt), Err(VerifyError::GoTrueJwt));
 }
 
@@ -34,15 +35,30 @@ async fn issue_stores_hash_not_plaintext_and_revoke_blocks() {
         .await
         .unwrap();
     assert!(issued.plaintext.starts_with("mcp_"));
-    let hours = issued.expires_at.signed_duration_since(Utc::now()).num_hours();
-    assert!(hours >= CREDENTIAL_TTL_HOURS - 1 && hours <= CREDENTIAL_TTL_HOURS);
+    let hours = issued
+        .expires_at
+        .signed_duration_since(Utc::now())
+        .num_hours();
+    assert!((CREDENTIAL_TTL_HOURS - 1..=CREDENTIAL_TTL_HOURS).contains(&hours));
     let sub = verify(&db, &key, &issued.plaintext, "http://127.0.0.1:8989/mcp")
         .await
         .unwrap();
     assert_eq!(sub, "user-1");
     assert!(!revoke(&db, "other-user", issued.id).await.unwrap());
-    assert_eq!(domain_mcp::infra::credential_store::list_for_user(&db, "other-user").await.unwrap().len(), 0);
-    assert_eq!(domain_mcp::infra::credential_store::list_for_user(&db, "user-1").await.unwrap().len(), 1);
+    assert_eq!(
+        domain_mcp::infra::credential_store::list_for_user(&db, "other-user")
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        domain_mcp::infra::credential_store::list_for_user(&db, "user-1")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(revoke(&db, "user-1", issued.id).await.unwrap());
     assert_eq!(
         verify(&db, &key, &issued.plaintext, "http://127.0.0.1:8989/mcp").await,
@@ -65,7 +81,9 @@ async fn wrong_audience_and_expired_fail() {
         DatabaseBackend::Postgres,
         "UPDATE mcp_credentials SET expires_at = NOW() - INTERVAL '1 second' WHERE id = $1",
         [issued.id.into()],
-    )).await.unwrap();
+    ))
+    .await
+    .unwrap();
     assert_eq!(
         verify(&db, &key, &issued.plaintext, "http://127.0.0.1:8989/mcp").await,
         Err(VerifyError::Expired)

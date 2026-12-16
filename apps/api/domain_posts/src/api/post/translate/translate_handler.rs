@@ -3,7 +3,6 @@
 //! or fire-and-forget.
 
 use std::env;
-use std::sync::Arc;
 
 use axum::{
     extract::{Path, State},
@@ -11,10 +10,10 @@ use axum::{
     Extension, Json,
 };
 use sea_orm::sqlx::types::Uuid;
-use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 
+use crate::handlers::post::translate::jobs::initialize_vector_store;
 use crate::handlers::post::translate::translate_handler::{
     PostTranslateHandler, PostTranslateHandlerTrait,
 };
@@ -39,28 +38,6 @@ pub struct TranslatePostRequestBody {
 pub struct TranslatePostResponse {
     pub translation_id: String,
     pub status: String,
-}
-
-/// Build a pgvector-backed `VectorStore` if `OPENAI_API_KEY` is configured.
-async fn initialize_vector_store(
-    db: Arc<DatabaseConnection>,
-    openai_api_key: &str,
-) -> Option<Arc<crate::handlers::vector_store::VectorStore>> {
-    match crate::handlers::vector_store::VectorStore::new(db, openai_api_key.to_string()).await {
-        Ok(vs) => {
-            if let Err(e) = vs.initialize_collection().await {
-                tracing::error!("Failed to initialize pgvector embeddings table: {}", e);
-                None
-            } else {
-                tracing::info!("pgvector embeddings store ready for use");
-                Some(Arc::new(vs))
-            }
-        }
-        Err(e) => {
-            tracing::error!("Failed to create pgvector VectorStore: {}", e);
-            None
-        }
-    }
 }
 
 #[instrument]

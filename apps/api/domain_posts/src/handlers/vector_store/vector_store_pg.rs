@@ -177,13 +177,7 @@ impl VectorStore {
                 title = EXCLUDED.title,
                 content_preview = EXCLUDED.content_preview,
                 updated_at = NOW()"#,
-            id.to_string(),
-            post_id.to_string(),
-            language_code,
-            translation_id.to_string(),
-            embedding_str,
-            safe_title,
-            safe_preview,
+            id, post_id, language_code, translation_id, embedding_str, safe_title, safe_preview,
         );
 
         self.db

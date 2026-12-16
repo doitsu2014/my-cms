@@ -16,7 +16,7 @@
 
 use std::collections::HashSet;
 
-use sea_orm::{ActiveModelTrait, ActiveValue, ConnectionTrait, EntityTrait, TransactionTrait};
+use sea_orm::{ActiveValue, EntityTrait, TransactionTrait};
 use sea_orm_migration::{seaql_migrations, MigrationTrait, MigratorTrait, SchemaManager};
 
 use crate::migrations::{Migrator, POST_MIGRATION_IDS};

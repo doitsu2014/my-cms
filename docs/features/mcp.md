@@ -19,6 +19,31 @@ Passing `cargo test -p domain_auth --test oauth_storage` (primitive hashing test
 
 Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoTrue access JWT into an MCP client.
 
+## Tools
+
+`tools/list` returns these 14 tools. Read-only tools always run; mutating tools are refused with `MUTATIONS_FAIL_CLOSED` unless `MCP_MUTATIONS_ENABLED=true`. Every call needs a caller with the writer or administrator role.
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `list_posts` | read-only | Newest-first page of post summaries (`published`, `limit` 1-100, `offset`); no content. |
+| `get_post` | read-only | One post by `id`: content, tags, category, publish state, `translations[]` and `availableLanguages` (sorted codes). `language` returns only that translation as `translation` (no source body, no `translations`; unknown code is `LANGUAGE_NOT_FOUND` with the available list). `includeContent: false` drops the `content` bodies (previews stay). |
+| `list_categories` | read-only | Categories (ids for `categoryId`). |
+| `get_translation_job` | read-only | One translation job by `jobId`: `status` (`pending`, `processing`, `completed`, `failed`), `progress`, `errorMessage`, `aiModel`, timestamps. |
+| `create_post` | mutating | Create a post. |
+| `edit_post` | mutating | Edit a post; only the fields given change (translations are kept). |
+| `publish_post` | mutating | Publish a post. |
+| `create_category` | mutating | Create a category. |
+| `edit_category` | mutating | Edit a category; only the fields given change. |
+| `create_tag` | mutating | Create a standalone tag. |
+| `rename_tag` | mutating | Rename a standalone tag. |
+| `assign_tags_to_post` | mutating | Replace a post's tags. |
+| `assign_tags_to_category` | mutating | Replace a category's tags. |
+| `translate_post` | mutating | Start a background AI translation of post `id` into `language` (e.g. `de`, `pt-BR`), server default model, an existing translation is reused, not replaced. Returns `{jobId, status: "pending"}`. Refused while a `pending`/`processing` job for the same post and language was updated in the last 15 minutes. Needs `OPENAI_API_KEY` on the server. |
+
+Translate flow: call `translate_post {id, language}`, poll `get_translation_job {jobId}` until `completed` or `failed`, then read `get_post {id, language}`.
+
+`translate_post` sends post content to OpenAI and is **outside the scope of the current security review** in [mcp-security-review.md](mcp-security-review.md) (prepared for the earlier mutating tools). Add it to that review before enabling mutations in a shared environment.
+
 ## Operator notes
 
 - Env (all required, read once when the gateway composes its routers): `OAUTH_ISSUER` (public API URL, **not** equal to `SUPABASE_URL`), `MCP_RESOURCE_URL` (canonical `/mcp` URL; no loopback default any more), `OAUTH_SECRET_KEY` (≥32 bytes, distinct from `MCP_CREDENTIAL_HMAC_KEY` and `SUPABASE_JWT_SECRET`), `MCP_CREDENTIAL_HMAC_KEY` (required, non-empty, distinct from `SUPABASE_JWT_SECRET`), plus existing `SUPABASE_URL` / `SUPABASE_JWT_SECRET` / `AUTHORIZATION_AUDIENCE` / `SUPABASE_SERVICE_ROLE_KEY` / `DATABASE_URL`. Optional: `OAUTH_LOGIN_URL` (default `/admin/login`), `OAUTH_RATE_LIMIT_PER_MINUTE` (default 30). When `HOST` is not a loopback IP (proxied bind, e.g. `0.0.0.0`) `OAUTH_ISSUER` and `MCP_RESOURCE_URL` must be `https`, and startup fails otherwise. Supply secrets through the deployment secret manager, never a checked-in file. Set `SUPABASE_INTERNAL_URL` to the trusted internal GoTrue base when needed. Web: `PUBLIC_OAUTH_ISSUER_URL` (optional; defaults to `PUBLIC_REST_API_URL`, then same origin).

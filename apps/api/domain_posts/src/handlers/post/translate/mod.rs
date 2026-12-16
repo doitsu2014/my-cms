@@ -7,6 +7,7 @@
 //! the legacy `crate::entities::*` during the transition; the
 //! entity set moves to `domain_posts::entities` in Task 4.6.
 
+pub mod jobs;
 pub mod translate_handler;
 pub mod translate_request;
 pub mod translate_response;
