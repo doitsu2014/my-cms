@@ -15,8 +15,7 @@ async fn conn() -> DatabaseConnection {
     let space = setup_test_space().await;
     let db = space.postgres.get_database_connection().await;
     migrations::run(&db).await.expect("mcp migration");
-    // leak container by forgetting space... keep space alive via box leak
-    std::mem::forget(space);
+    space.keep_until_exit();
     db
 }
 

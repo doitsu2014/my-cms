@@ -62,7 +62,7 @@ async fn db() -> DatabaseConnection {
     let db = space.postgres.get_database_connection().await;
     migrations::run(&db).await.unwrap();
     oauth_migrations::run(&db).await.unwrap();
-    std::mem::forget(space);
+    space.keep_until_exit();
     db
 }
 

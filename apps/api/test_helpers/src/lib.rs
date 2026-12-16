@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::{Mutex, Once};
 
 use domain_posts::migrations::{Migrator, MigratorTrait};
 use sea_orm::{Database, DatabaseConnection};
@@ -18,6 +19,41 @@ pub struct TestSpace {
 pub async fn setup_test_space() -> TestSpace {
     TestSpace {
         postgres: Postgres::default().start().await.unwrap(),
+    }
+}
+
+impl TestSpace {
+    /// Keep the container running after this value goes out of scope (for helpers
+    /// that return only a connection), and remove it when the test process exits.
+    /// Use this instead of `std::mem::forget`, which leaks the container for good.
+    pub fn keep_until_exit(self) {
+        keep_until_exit(self.postgres);
+    }
+}
+
+static KEPT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static REGISTER_CLEANUP: Once = Once::new();
+
+fn keep_until_exit<I: testcontainers::Image>(container: ContainerAsync<I>) {
+    REGISTER_CLEANUP.call_once(|| {
+        // SAFETY: registers a plain `extern "C"` function with no captured state.
+        unsafe { libc::atexit(remove_kept) };
+    });
+    KEPT.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(container.id().to_string());
+    std::mem::forget(container);
+}
+
+// ponytail: runs on normal exit (pass or fail); a killed process (SIGKILL, Ctrl-C)
+// still leaks. Enable testcontainers' `watchdog` feature if that matters.
+extern "C" fn remove_kept() {
+    let ids = std::mem::take(&mut *KEPT.lock().unwrap_or_else(|e| e.into_inner()));
+    if !ids.is_empty() {
+        let _ = std::process::Command::new("docker")
+            .args(["rm", "-f", "-v"])
+            .args(&ids)
+            .output();
     }
 }
 

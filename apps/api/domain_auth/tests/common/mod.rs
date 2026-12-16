@@ -60,7 +60,7 @@ pub async fn db() -> DatabaseConnection {
     let space = setup_test_space().await;
     let db = space.postgres.get_database_connection().await;
     migrations::run(&db).await.unwrap();
-    std::mem::forget(space);
+    space.keep_until_exit();
     db
 }
 
