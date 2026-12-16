@@ -42,10 +42,10 @@ export interface UserFormProps {
   /** The signed-in admin's own account: the ban toggle is locked. */
   isSelf?: boolean;
   /** After a successful create, update or password reset. */
-  onDone?: () => void;
-  onCancel?: () => void;
+  onDone: () => void;
+  onCancel: () => void;
   /** After the user could not be loaded (the error toast is already shown). */
-  onLoadError?: () => void;
+  onLoadError: () => void;
 }
 
 export default function UserForm({ id, isSelf = false, onDone, onCancel, onLoadError }: UserFormProps) {
@@ -164,7 +164,7 @@ export default function UserForm({ id, isSelf = false, onDone, onCancel, onLoadE
 
         if (updateResponse.ok) {
           toast.success('User updated');
-          onDone?.();
+          onDone();
         } else {
           const errorData = await updateResponse.json();
           console.error(errorData, updateResponse.status);
@@ -196,7 +196,7 @@ export default function UserForm({ id, isSelf = false, onDone, onCancel, onLoadE
             `User created. Share this password securely: ${data.password}`,
             { duration: 30000 },
           );
-          onDone?.();
+          onDone();
         } else {
           const errorData = await createResponse.json();
           console.error(errorData, createResponse.status);
@@ -235,7 +235,7 @@ export default function UserForm({ id, isSelf = false, onDone, onCancel, onLoadE
         );
         setResetOpen(false);
         setResetPassword('');
-        onDone?.();
+        onDone();
       } else {
         const errorData = await response.json();
         toast.error(errorData?.message ?? 'Failed to reset password');
