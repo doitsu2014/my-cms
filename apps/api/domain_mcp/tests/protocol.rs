@@ -45,6 +45,10 @@ fn schema() -> Arc<async_graphql::dynamic::Schema> {
     )
 }
 
+/// Tests share process env (`SUPABASE_URL` points at each test's role mock, and the
+/// role lookup reads it per call), so every async test holds this lock for its whole run.
+static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn set_env() {
     std::env::set_var("OAUTH_ISSUER", ISSUER);
     std::env::set_var("OAUTH_SECRET_KEY", OAUTH_KEY);
@@ -137,6 +141,7 @@ async fn mock_writer() -> MockServer {
 
 #[tokio::test]
 async fn initialize_requires_bearer_and_sends_www_authenticate() {
+    let _env = ENV.lock().await;
     set_env();
     let app = app(db().await).await;
     let res = app
@@ -181,6 +186,7 @@ async fn initialize_requires_bearer_and_sends_www_authenticate() {
 
 #[tokio::test]
 async fn gotrue_jwt_is_rejected() {
+    let _env = ENV.lock().await;
     set_env();
     let app = app(db().await).await;
     let jwt = encode(
@@ -217,6 +223,7 @@ async fn gotrue_jwt_is_rejected() {
 
 #[tokio::test]
 async fn oauth_and_legacy_bearers_work_and_revoke_blocks() {
+    let _env = ENV.lock().await;
     set_env();
     let _roles = mock_writer().await;
     let conn = db().await;
@@ -252,6 +259,9 @@ async fn oauth_and_legacy_bearers_work_and_revoke_blocks() {
         .with_max_level(tracing::Level::INFO)
         .finish();
     let _log = tracing::subscriber::set_default(subscriber);
+    // Other test threads may have cached the callsite's interest as "never"
+    // (no subscriber there); recompute it now that this thread has one.
+    tracing::callsite::rebuild_interest_cache();
 
     let tools = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}).to_string();
     let res = app
@@ -308,6 +318,7 @@ async fn oauth_and_legacy_bearers_work_and_revoke_blocks() {
 
 #[tokio::test]
 async fn http_revoke_then_mcp_is_unauthorized() {
+    let _env = ENV.lock().await;
     set_env();
     let _roles = mock_writer().await;
     let conn = db().await;
@@ -385,8 +396,6 @@ fn tools_catalog_omits_image_generation() {
 fn grant_is_mcp_read_only() {
     assert_eq!(grant().scope, "mcp:read");
 }
-
-static MUTATIONS_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn set_mutations_flag(value: Option<&str>) -> Option<String> {
     let previous = std::env::var("MCP_MUTATIONS_ENABLED").ok();
@@ -479,7 +488,7 @@ fn result_text(body: &Value) -> &str {
 
 #[tokio::test]
 async fn mutating_tools_succeed_when_flag_true_for_writer() {
-    let _guard = MUTATIONS_ENV.lock().await;
+    let _guard = ENV.lock().await;
     let previous = set_mutations_flag(Some("true"));
     set_env();
     let _roles = mock_writer().await;
@@ -603,7 +612,7 @@ async fn mutating_tools_succeed_when_flag_true_for_writer() {
 
 #[tokio::test]
 async fn create_post_fail_closed_when_flag_false() {
-    let _guard = MUTATIONS_ENV.lock().await;
+    let _guard = ENV.lock().await;
     let previous = set_mutations_flag(Some("false"));
     set_env();
     let _roles = mock_writer().await;
@@ -638,7 +647,7 @@ async fn create_post_fail_closed_when_flag_false() {
 
 #[tokio::test]
 async fn mutating_call_without_bearer_is_unauthorized() {
-    let _guard = MUTATIONS_ENV.lock().await;
+    let _guard = ENV.lock().await;
     let previous = set_mutations_flag(Some("true"));
     set_env();
     let conn = db().await;
@@ -666,7 +675,7 @@ async fn mutating_call_without_bearer_is_unauthorized() {
 
 #[tokio::test]
 async fn mutating_call_with_revoked_token_is_unauthorized() {
-    let _guard = MUTATIONS_ENV.lock().await;
+    let _guard = ENV.lock().await;
     let previous = set_mutations_flag(Some("true"));
     set_env();
     let _roles = mock_writer().await;
@@ -693,7 +702,7 @@ async fn mutating_call_with_revoked_token_is_unauthorized() {
 
 #[tokio::test]
 async fn mutating_call_without_writer_or_admin_is_denied() {
-    let _guard = MUTATIONS_ENV.lock().await;
+    let _guard = ENV.lock().await;
     let previous = set_mutations_flag(Some("true"));
     set_env();
     let _roles = mock_roles(vec!["authenticated"]).await;
@@ -719,7 +728,7 @@ async fn mutating_call_without_writer_or_admin_is_denied() {
 
 #[tokio::test]
 async fn invalid_mutating_args_are_validation_or_domain_without_write() {
-    let _guard = MUTATIONS_ENV.lock().await;
+    let _guard = ENV.lock().await;
     let previous = set_mutations_flag(Some("true"));
     set_env();
     let _roles = mock_writer().await;
@@ -769,6 +778,7 @@ async fn invalid_mutating_args_are_validation_or_domain_without_write() {
 
 #[tokio::test]
 async fn credentials_list_carries_created_at() {
+    let _env = ENV.lock().await;
     set_env();
     let conn = db().await;
     let issued = issue(&conn, &hmac_key_from_env().unwrap(), USER, "http://127.0.0.1:8989/mcp")
