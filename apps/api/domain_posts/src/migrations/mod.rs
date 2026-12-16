@@ -17,6 +17,7 @@ pub(crate) mod m20260126_040610_release_300;
 pub(crate) mod m20260531_000001_pgvector;
 pub(crate) mod m20261210_000001_tags_normalized_unique;
 
+#[derive(Debug)]
 pub struct Migrator;
 
 #[async_trait::async_trait]

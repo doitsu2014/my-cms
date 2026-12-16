@@ -764,14 +764,14 @@ impl PostTranslateHandler {
         if let Some(job) = Entity::find_by_id(job_id)
             .one(db)
             .await
-            .map_err(|e| AppError::Db(e))?
+            .map_err(AppError::Db)?
         {
             let mut job: translation_jobs::ActiveModel = job.into();
             job.status = Set(status.to_string());
             job.progress = Set(progress);
             job.error_message = Set(error_message);
             job.updated_at = Set(Utc::now().into());
-            job.update(db).await.map_err(|e| AppError::Db(e))?;
+            job.update(db).await.map_err(AppError::Db)?;
         }
 
         Ok(())
@@ -1123,8 +1123,8 @@ mod tests {
     /// upgrades (model, messages, temperature, max_completion_tokens; nothing else).
     #[test]
     fn chat_request_serializes_identically() {
-        let request = PostTranslateHandler::chat_request("gpt-4o-mini", "sys".into(), "usr".into())
-            .unwrap();
+        let request =
+            PostTranslateHandler::chat_request("gpt-4o-mini", "sys".into(), "usr".into()).unwrap();
         assert_eq!(
             serde_json::to_value(&request).unwrap(),
             json!({
@@ -1137,8 +1137,8 @@ mod tests {
                 "max_completion_tokens": 8000
             })
         );
-        let request = PostTranslateHandler::chat_request("mock-model", "s".into(), "u".into())
-            .unwrap();
+        let request =
+            PostTranslateHandler::chat_request("mock-model", "s".into(), "u".into()).unwrap();
         assert_eq!(
             serde_json::to_value(&request).unwrap(),
             json!({

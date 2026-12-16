@@ -1,10 +1,11 @@
 use domain_interface::{AuthenticatedActor, DomainContext};
 use domain_posts::commands::{
-    create_standalone_tag, rename_standalone_tag, AppError, CategoryCreateHandler,
-    CategoryCreateHandlerTrait, CategoryModifyHandler, CategoryModifyHandlerTrait,
-    CategoryReadHandler, CategoryReadHandlerTrait, CreateCategoryRequest, CreatePostRequest,
-    ModifyCategoryRequest, ModifyPostRequest, PostCreateHandler, PostCreateHandlerTrait,
-    PostModifyHandler, PostModifyHandlerTrait, PostReadHandler, PostReadHandlerTrait,
+    create_standalone_tag, get_translation_job, rename_standalone_tag, start_translation_job,
+    AppError, CategoryCreateHandler, CategoryCreateHandlerTrait, CategoryModifyHandler,
+    CategoryModifyHandlerTrait, CategoryReadHandler, CategoryReadHandlerTrait,
+    CreateCategoryRequest, CreatePostRequest, ModifyCategoryRequest, ModifyPostRequest,
+    PostCreateHandler, PostCreateHandlerTrait, PostModifyHandler, PostModifyHandlerTrait,
+    PostReadHandler, PostReadHandlerTrait,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -26,7 +27,7 @@ pub fn catalog() -> Vec<Value> {
                 "offset": {"type": "integer", "minimum": 0}
             }
         })),
-        tool("get_post", "Read a full post by id", obj(json!({"id": id}), &["id"])),
+        tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}}), &["id"])),
         tool("list_categories", "List categories (use an id as categoryId for create_post)", json!({"type": "object", "properties": {}})),
         tool("create_post", "Create a post", obj(json!({
             "title": {"type": "string"},
@@ -67,6 +68,8 @@ pub fn catalog() -> Vec<Value> {
         tool("rename_tag", "Standalone tag rename", obj(json!({"id": id, "name": {"type": "string"}}), &["id", "name"])),
         tool("assign_tags_to_post", "Replace a post's tags (transactional with update)", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"])),
         tool("assign_tags_to_category", "Replace a category's tags", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"])),
+        tool("translate_post", "Start an AI translation of a post into a language (background job, server default model; an existing translation for that language is reused, not replaced). Returns jobId; poll get_translation_job.", obj(json!({"id": id, "language": {"type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"}}), &["id", "language"])),
+        tool("get_translation_job", "Read a translation job: status pending|processing|completed|failed, progress and errorMessage.", obj(json!({"jobId": id}), &["jobId"])),
     ]
 }
 
@@ -89,16 +92,27 @@ pub async fn call(
     args: Value,
     allow_mutations: bool,
 ) -> Value {
-    let mutating = !matches!(name, "list_posts" | "get_post" | "list_categories");
+    let mutating = !matches!(
+        name,
+        "list_posts" | "get_post" | "list_categories" | "get_translation_job"
+    );
     if mutating && !allow_mutations {
-        return err("MUTATIONS_FAIL_CLOSED", "remote mutations are fail-closed until human security review");
+        return err(
+            "MUTATIONS_FAIL_CLOSED",
+            "remote mutations are fail-closed until human security review",
+        );
     }
     match name {
         "list_posts" => list_posts(ctx, &args).await,
-        "get_post" => match current_post(ctx, &args).await {
+        "get_post" => match current_post(ctx, &args)
+            .await
+            .and_then(|p| post_view(p, &args))
+        {
             Ok(post) => ok(&post.to_string()),
             Err(e) => e,
         },
+        "translate_post" => translate_post(ctx, &args).await,
+        "get_translation_job" => get_translation_job_tool(ctx, &args).await,
         "list_categories" => list_categories(ctx).await,
         "create_post" => mutate_create_post(ctx, actor, args).await,
         "edit_post" | "assign_tags_to_post" => mutate_edit_post(ctx, actor, args).await,
@@ -114,39 +128,54 @@ pub async fn call(
 // ponytail: loads every post then pages in memory; push limit/offset into SQL if post count grows large.
 async fn list_posts(ctx: &DomainContext, args: &Value) -> Value {
     let published = args.get("published").and_then(Value::as_bool);
-    let limit = args.get("limit").and_then(Value::as_u64).map_or(LIST_DEFAULT, |n| n as usize).clamp(1, LIST_MAX);
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(LIST_DEFAULT, |n| n as usize)
+        .clamp(1, LIST_MAX);
     let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let handler = PostReadHandler { db: ctx.conn.clone() };
-    let mut posts = match handler.handle_get_posts_with_filtering(None, published).await {
+    let handler = PostReadHandler {
+        db: ctx.conn.clone(),
+    };
+    let mut posts = match handler
+        .handle_get_posts_with_filtering(None, published)
+        .await
+    {
         Ok(p) => p,
         Err(e) => return app_err(e),
     };
-    posts.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    posts.sort_by_key(|p| std::cmp::Reverse(p.created_at));
     let total = posts.len();
     let page: Vec<Value> = posts
         .into_iter()
         .skip(offset)
         .take(limit)
-        .map(|p| json!({
-            "id": p.id, "title": p.title, "slug": p.slug, "published": p.published,
-            "categoryId": p.category_id, "tagNames": p.tag_names, "rowVersion": p.row_version,
-            "createdAt": p.created_at, "lastModifiedAt": p.last_modified_at
-        }))
+        .map(|p| {
+            json!({
+                "id": p.id, "title": p.title, "slug": p.slug, "published": p.published,
+                "categoryId": p.category_id, "tagNames": p.tag_names, "rowVersion": p.row_version,
+                "createdAt": p.created_at, "lastModifiedAt": p.last_modified_at
+            })
+        })
         .collect();
     ok(&json!({"total": total, "offset": offset, "limit": limit, "posts": page}).to_string())
 }
 
 async fn list_categories(ctx: &DomainContext) -> Value {
-    let handler = CategoryReadHandler { db: ctx.conn.clone() };
+    let handler = CategoryReadHandler {
+        db: ctx.conn.clone(),
+    };
     match handler.handle_get_all_categories().await {
         Ok(cats) => {
             let cats: Vec<Value> = cats
                 .into_iter()
-                .map(|c| json!({
-                    "id": c.id, "displayName": c.display_name, "slug": c.slug,
-                    "categoryType": c.category_type, "parentId": c.parent_id,
-                    "tagNames": c.tag_names, "rowVersion": c.row_version
-                }))
+                .map(|c| {
+                    json!({
+                        "id": c.id, "displayName": c.display_name, "slug": c.slug,
+                        "categoryType": c.category_type, "parentId": c.parent_id,
+                        "tagNames": c.tag_names, "rowVersion": c.row_version
+                    })
+                })
                 .collect();
             ok(&Value::Array(cats).to_string())
         }
@@ -162,9 +191,132 @@ fn arg_id(args: &Value) -> Result<Uuid, Value> {
 }
 
 async fn current_post(ctx: &DomainContext, args: &Value) -> Result<Value, Value> {
-    let handler = PostReadHandler { db: ctx.conn.clone() };
-    let post = handler.handle_get_post(arg_id(args)?).await.map_err(app_err)?;
+    let handler = PostReadHandler {
+        db: ctx.conn.clone(),
+    };
+    let post = handler
+        .handle_get_post(arg_id(args)?)
+        .await
+        .map_err(app_err)?;
     serde_json::to_value(post).map_err(|e| err("INTERNAL", &e.to_string()))
+}
+
+/// `get_post` output: adds `availableLanguages`; `language` narrows to one translation,
+/// `includeContent=false` drops the content bodies.
+fn post_view(mut post: Value, args: &Value) -> Result<Value, Value> {
+    let mut langs: Vec<String> = post["translations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["languageCode"].as_str().map(str::to_string))
+        .collect();
+    langs.sort();
+    let Some(root) = post.as_object_mut() else {
+        return Err(err("INTERNAL", "post is not an object"));
+    };
+    if let Some(lang) = args.get("language").and_then(Value::as_str) {
+        let found = root["translations"].as_array().and_then(|ts| {
+            ts.iter()
+                .find(|t| {
+                    t["languageCode"]
+                        .as_str()
+                        .is_some_and(|c| c.eq_ignore_ascii_case(lang))
+                })
+                .cloned()
+        });
+        let Some(t) = found else {
+            let list = if langs.is_empty() {
+                "none".to_string()
+            } else {
+                langs.join(", ")
+            };
+            return Err(err(
+                "LANGUAGE_NOT_FOUND",
+                &format!("no '{lang}' translation; available: {list}"),
+            ));
+        };
+        root.remove("content");
+        root.remove("previewContent");
+        root.remove("translations");
+        root.insert(
+            "translation".into(),
+            json!({
+                "languageCode": t["languageCode"], "title": t["title"], "slug": t["slug"],
+                "previewContent": t["previewContent"], "content": t["content"]
+            }),
+        );
+    }
+    if args.get("includeContent") == Some(&Value::Bool(false)) {
+        root.remove("content");
+        for t in root
+            .get_mut("translations")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(t) = t.as_object_mut() {
+                t.remove("content");
+            }
+        }
+        if let Some(t) = root.get_mut("translation").and_then(Value::as_object_mut) {
+            t.remove("content");
+        }
+    }
+    root.insert("availableLanguages".into(), json!(langs));
+    Ok(post)
+}
+
+/// Same rule as the `translate_post` schema pattern `^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`.
+/// Trust boundary: the code goes into the OpenAI prompt.
+fn valid_language(s: &str) -> bool {
+    let mut parts = s.split('-');
+    let first_ok = parts
+        .next()
+        .is_some_and(|p| (2..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphabetic()));
+    first_ok
+        && parts.all(|p| (2..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+async fn translate_post(ctx: &DomainContext, args: &Value) -> Value {
+    let id = match arg_id(args) {
+        Ok(id) => id,
+        Err(e) => return e,
+    };
+    let Some(language) = args
+        .get("language")
+        .and_then(Value::as_str)
+        .filter(|l| valid_language(l))
+    else {
+        return err("VALIDATION", "language (e.g. de, vi, pt-BR) required");
+    };
+    match start_translation_job(ctx.conn.clone(), id, language.to_string()).await {
+        Ok(job_id) => ok(&json!({"jobId": job_id, "status": "pending"}).to_string()),
+        Err(e) => app_err(e),
+    }
+}
+
+async fn get_translation_job_tool(ctx: &DomainContext, args: &Value) -> Value {
+    let Some(id) = args
+        .get("jobId")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+    else {
+        return err("VALIDATION", "jobId (uuid) required");
+    };
+    let job = match get_translation_job(ctx.conn.as_ref(), id).await {
+        Ok(job) => job,
+        Err(e) => return app_err(e),
+    };
+    let mut v = match serde_json::to_value(job) {
+        Ok(v) => v,
+        Err(e) => return err("INTERNAL", &e.to_string()),
+    };
+    if let Some(o) = v.as_object_mut() {
+        if let Some(job_id) = o.remove("id") {
+            o.insert("jobId".into(), job_id);
+        }
+    }
+    ok(&v.to_string())
 }
 
 /// Current record with the caller's fields laid over it, so partial edits keep the rest
@@ -244,7 +396,13 @@ async fn mutate_edit_category(
     args: Value,
 ) -> Value {
     let current = match arg_id(&args) {
-        Ok(id) => CategoryReadHandler { db: ctx.conn.clone() }.handle_get_category(id).await,
+        Ok(id) => {
+            CategoryReadHandler {
+                db: ctx.conn.clone(),
+            }
+            .handle_get_category(id)
+            .await
+        }
         Err(e) => return e,
     };
     let merged = match current.map(serde_json::to_value) {
@@ -278,7 +436,11 @@ async fn mutate_create_tag(ctx: &DomainContext, actor: &AuthenticatedActor, args
 }
 
 async fn mutate_rename_tag(ctx: &DomainContext, actor: &AuthenticatedActor, args: Value) -> Value {
-    let Some(id) = args.get("id").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s).ok()) else {
+    let Some(id) = args
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+    else {
         return err("VALIDATION", "id required");
     };
     let Some(name) = args.get("name").and_then(Value::as_str) else {

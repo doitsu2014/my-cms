@@ -1,0 +1,183 @@
+{
+  "id": "now-the-mcp-get-detail-post-unavailable",
+  "title": "now the mcp get detail post unavailable to show contetn de tail and translate from mcp, improve to addres it",
+  "parent": null,
+  "created": "2026-12-16T15:55:31.986Z",
+  "stage": "deploy",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:726ef68eb7c29a88:7333",
+      "note": "Independent agent review: all 5 headings present; evidence spot-checked (no translate MCP tool, overlay strips translations, translate routes not in domain_posts::commands, mutation gate exists). Outcome free of design; signals testable.",
+      "at": "2026-12-16T15:58:26.925Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "design": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:f850061a7e47d152:25055",
+      "note": "Independent agent review: requirements trace to intent, all signals covered; code claims verified (async-openai reads OPENAI_BASE_URL, wiremock dev-dep, entity camelCase, AppError text). Gate allowlist, R5 boundary, 403 role check preserved. Build notes: ok() takes &str; import PostTranslateHandlerTrait.",
+      "at": "2026-12-16T16:05:11.751Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "build": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "build:fnv1a64:c4e8564e90669123:46368:plan:fnv1a64:cc51b86b6b0d38a9:22609",
+      "note": "Independent combined review: plan steps 1-7 implemented; AC1-AC16 backed (protocol.rs 27/27, both crates green, clippy -D warnings clean, R5 grep + AC16 docs loop empty). translate_post gated by flag+role; allowlist read-only. Non-blocking: rustfmt unchecked; duplicate-job check case-sensitive (jobs.rs:64); uncommitted per human instruction.",
+      "at": "2026-12-16T16:31:51.782Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "test": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:88b7683e1c80333b:4896",
+      "note": "Independent agent review: 4 headings present; AC1-AC16 pass with evidence (re-ran domain_mcp 8+4+27 green, named tests exist, AC13 grep empty). AC17 manual real-OpenAI check not run (no key), as spec allows; disclosed in Gaps with AC6 stub coverage.",
+      "at": "2026-12-16T16:35:22.334Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-16T15:55:31.986Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T15:57:45.916Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T15:58:26.925Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:726ef68eb7c29a88:7333",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: all 5 headings present; evidence spot-checked (no translate MCP tool, overlay strips translations, translate routes not in domain_posts::commands, mutation gate exists). Outcome free of design; signals testable."
+    },
+    {
+      "at": "2026-12-16T16:03:21.653Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T16:05:11.751Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:f850061a7e47d152:25055",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: requirements trace to intent, all signals covered; code claims verified (async-openai reads OPENAI_BASE_URL, wiremock dev-dep, entity camelCase, AppError text). Gate allowlist, R5 boundary, 403 role check preserved. Build notes: ok() takes &str; import PostTranslateHandlerTrait."
+    },
+    {
+      "at": "2026-12-16T16:09:01.133Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T16:11:13.087Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:da237c8ff20746a8:16157",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    {
+      "at": "2026-12-16T16:25:10.090Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T16:26:20.202Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:cc51b86b6b0d38a9:22609",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    {
+      "at": "2026-12-16T16:29:21.813Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T16:31:51.782Z",
+      "action": "approve",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "build:fnv1a64:c4e8564e90669123:46368:plan:fnv1a64:cc51b86b6b0d38a9:22609",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent combined review: plan steps 1-7 implemented; AC1-AC16 backed (protocol.rs 27/27, both crates green, clippy -D warnings clean, R5 grep + AC16 docs loop empty). translate_post gated by flag+role; allowlist read-only. Non-blocking: rustfmt unchecked; duplicate-job check case-sensitive (jobs.rs:64); uncommitted per human instruction."
+    },
+    {
+      "at": "2026-12-16T16:34:02.238Z",
+      "action": "report",
+      "stage": "test",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T16:35:22.334Z",
+      "action": "approve",
+      "stage": "test",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:88b7683e1c80333b:4896",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: 4 headings present; AC1-AC16 pass with evidence (re-ran domain_mcp 8+4+27 green, named tests exist, AC13 grep empty). AC17 manual real-OpenAI check not run (no key), as spec allows; disclosed in Gaps with AC6 stub coverage."
+    }
+  ]
+}

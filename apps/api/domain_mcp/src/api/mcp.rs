@@ -58,7 +58,9 @@ fn parse_rpc(body: &[u8]) -> Result<RpcRequest, Response> {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return Err((
             StatusCode::BAD_REQUEST,
-            Json(json!({"jsonrpc":"2.0","error":{"code":-32700,"message":"parse error"},"id":null})),
+            Json(
+                json!({"jsonrpc":"2.0","error":{"code":-32700,"message":"parse error"},"id":null}),
+            ),
         )
             .into_response());
     };

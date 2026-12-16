@@ -78,11 +78,17 @@ mod tests {
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     const BASE: [(&str, &str); 9] = [
-        ("DATABASE_URL", "postgres://postgres:postgres@127.0.0.1:1/postgres"),
+        (
+            "DATABASE_URL",
+            "postgres://postgres:postgres@127.0.0.1:1/postgres",
+        ),
         ("SUPABASE_URL", "http://127.0.0.1:54321"),
         ("SUPABASE_SERVICE_ROLE_KEY", "service"),
         ("SUPABASE_JWT_SECRET", "gotrue-jwt-secret-not-oauth-key!!"),
-        ("MCP_CREDENTIAL_HMAC_KEY", "mcp-credential-hmac-key-32b-min!!"),
+        (
+            "MCP_CREDENTIAL_HMAC_KEY",
+            "mcp-credential-hmac-key-32b-min!!",
+        ),
         ("OAUTH_SECRET_KEY", "oauth-secret-key-32-bytes-minimum!"),
         ("OAUTH_ISSUER", "http://127.0.0.1:8989"),
         ("MCP_RESOURCE_URL", "http://127.0.0.1:8989/mcp"),
@@ -139,7 +145,9 @@ mod tests {
             || service.validate_config(),
         );
         match proxied_http {
-            Err(DomainConfigError::InvalidConfig(m)) => assert!(m.contains("MCP_RESOURCE_URL"), "{m}"),
+            Err(DomainConfigError::InvalidConfig(m)) => {
+                assert!(m.contains("MCP_RESOURCE_URL"), "{m}")
+            }
             other => panic!("expected InvalidConfig(MCP_RESOURCE_URL), got {other:?}"),
         }
     }

@@ -16,7 +16,7 @@ pub trait AxumResponse {
     fn to_axum_response(self) -> Response<String>;
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiResponseWith<TData>
 where
@@ -56,7 +56,7 @@ where
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiResponseError {
     error_code: ErrorCode,

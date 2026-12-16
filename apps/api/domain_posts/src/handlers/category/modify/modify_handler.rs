@@ -140,11 +140,8 @@ impl CategoryModifyHandlerTrait for CategoryModifyHandler {
                         .await
                         .map_err(AppError::from)?;
 
-                    match modified_result.rows_affected == 0 {
-                        true => {
-                            return Err(AppError::Logical("Row version is not matched".to_string()))
-                        }
-                        false => (),
+                    if modified_result.rows_affected == 0 {
+                        return Err(AppError::Logical("Row version is not matched".to_string()));
                     }
 
                     // 4. Update Translations

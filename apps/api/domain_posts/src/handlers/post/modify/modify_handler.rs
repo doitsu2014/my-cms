@@ -130,20 +130,14 @@ impl PostModifyHandlerTrait for PostModifyHandler {
                         .exec(tx)
                         .await
                         .map_err(AppError::from)?;
-                    match modified_result.rows_affected == 0 {
-                        true => {
-                            return Err(AppError::Logical("Row version is not matched".to_string()))
-                        }
-                        false => (),
+                    if modified_result.rows_affected == 0 {
+                        return Err(AppError::Logical("Row version is not matched".to_string()));
                     }
 
                     // 4. Update Translations
                     if let Some(request_translations) = body.translations {
-                        let incoming_translation_ids: Vec<Uuid> = request_translations
-                            .iter()
-                            .filter(|t| t.id.is_some())
-                            .map(|t| t.id.unwrap())
-                            .collect();
+                        let incoming_translation_ids: Vec<Uuid> =
+                            request_translations.iter().filter_map(|t| t.id).collect();
 
                         let existing_translations = post_translations::Entity::find()
                             .filter(Expr::col(post_translations::Column::PostId).eq(modified_id))
