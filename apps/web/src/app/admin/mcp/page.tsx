@@ -71,8 +71,8 @@ function ConfirmRevoke({
 export default function AdminMcpConnectPage() {
   const { authenticated, loading, userInfo } = useAuth();
   const roles = userInfo?.roles ?? [];
-  const allowed =
-    roles.includes(UserRoleEnum.Writer) || roles.includes(UserRoleEnum.Administrator);
+  const isAdmin = roles.includes(UserRoleEnum.Administrator);
+  const allowed = roles.includes(UserRoleEnum.Writer) || isAdmin;
   const { listed, secret, error, busy, issue, revoke } = useMcpCredentials(
     authenticated && allowed,
   );
@@ -192,9 +192,15 @@ export default function AdminMcpConnectPage() {
                   <tr key={grant.client_id}>
                     <td>
                       <span className="font-medium break-all">{grant.name}</span>{' '}
-                      <span className="badge badge-warning badge-outline badge-sm">
-                        not verified
-                      </span>
+                      {grant.verified ? (
+                        <span className="badge badge-success badge-outline badge-sm">
+                          verified by your admin
+                        </span>
+                      ) : (
+                        <span className="badge badge-warning badge-outline badge-sm">
+                          not verified
+                        </span>
+                      )}
                     </td>
                     <td>{grant.connected_at ? formatDate(grant.connected_at) : '—'}</td>
                     <td>
@@ -204,7 +210,17 @@ export default function AdminMcpConnectPage() {
                           ? formatDate(grant.last_used_at)
                           : 'Never'}
                     </td>
-                    <td className="text-right">
+                    <td className="text-right space-x-2 whitespace-nowrap">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          aria-label={`${grant.verified ? 'Remove approval of' : 'Approve'} ${grant.name}`}
+                          onClick={() => void grants.setVerified(grant.client_id, !grant.verified)}
+                        >
+                          {grant.verified ? 'Remove approval' : 'Approve'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-outline btn-sm"

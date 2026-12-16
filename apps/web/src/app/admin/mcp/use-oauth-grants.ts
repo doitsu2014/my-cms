@@ -8,17 +8,21 @@ export type OAuthGrant = {
   connected_at: string | null;
   last_used_at: string | null;
   status: 'active' | 'expired';
+  /** Approved by an administrator: the consent page shows "verified by your admin". */
+  verified: boolean;
 };
 
 export const GRANTS_LIST_FAILED = 'Could not load connected apps.';
 export const GRANT_REVOKE_FAILED = 'Could not revoke access. The app is still connected.';
+export const GRANT_VERIFY_FAILED = 'Could not change the approval. Try again.';
 
 async function authorizedFetch(path: string, init?: RequestInit): Promise<Response> {
   const headers = (await getAuthHeaders()) as Record<string, string>;
   return fetch(getApiUrl(path), { ...init, headers });
 }
 
-/** The signed-in user's connected OAuth apps (`/oauth/grants`): list and revoke. */
+/** The signed-in user's connected OAuth apps (`/oauth/grants`): list, revoke and, for
+ * administrators, approve (`/oauth/clients/{id}/verified`). */
 export function useOAuthGrants(enabled: boolean) {
   const [grants, setGrants] = useState<OAuthGrant[]>([]);
   const [loading, setLoading] = useState(true);
@@ -59,5 +63,21 @@ export function useOAuthGrants(enabled: boolean) {
     }
   };
 
-  return { grants, loading, error, revoke };
+  const setVerified = async (clientId: string, verified: boolean) => {
+    try {
+      const res = await authorizedFetch(
+        `/oauth/clients/${encodeURIComponent(clientId)}/verified`,
+        { method: verified ? 'PUT' : 'DELETE' },
+      );
+      if (!res.ok) {
+        setError(GRANT_VERIFY_FAILED);
+        return;
+      }
+      await load();
+    } catch {
+      setError(GRANT_VERIFY_FAILED);
+    }
+  };
+
+  return { grants, loading, error, revoke, setVerified };
 }

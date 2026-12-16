@@ -13,6 +13,8 @@ pub struct OauthClient {
     pub redirect_uris: Vec<String>,
     /// Set only by the startup upsert of `cms-admin`; dynamic registration never sets it.
     pub first_party: bool,
+    /// Approved by an administrator (`verified_at` set); never set by registration.
+    pub verified: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -83,6 +85,7 @@ pub struct GrantRow {
     pub granted_at: Option<DateTime<Utc>>,
     pub active: bool,
     pub last_used_at: Option<DateTime<Utc>>,
+    pub verified: bool,
 }
 
 fn hash_value(key: &OAuthSecretKey, purpose: OAuthSecretPurpose, secret: &str) -> Value {
@@ -137,7 +140,7 @@ pub async fn get_client(
 ) -> Result<Option<OauthClient>, sea_orm::DbErr> {
     let row = conn
         .query_one(stmt(
-            "SELECT name, redirect_uris, first_party FROM oauth_clients WHERE client_id = $1",
+            "SELECT name, redirect_uris, first_party, verified_at IS NOT NULL AS verified FROM oauth_clients WHERE client_id = $1",
             [client_id.into()],
         ))
         .await?;
@@ -150,7 +153,27 @@ pub async fn get_client(
         name: row.try_get("", "name")?,
         redirect_uris,
         first_party: row.try_get("", "first_party")?,
+        verified: row.try_get("", "verified")?,
     }))
+}
+
+/// Approve (`by = Some(admin sub)`) or un-approve (`None`) a third-party client. Returns
+/// the rows changed: 0 for an unknown or first-party client.
+pub async fn set_client_verified(
+    conn: &impl ConnectionTrait,
+    client_id: &str,
+    by: Option<&str>,
+) -> Result<u64, sea_orm::DbErr> {
+    Ok(conn
+        .execute(stmt(
+            r#"UPDATE oauth_clients
+               SET verified_by = $2::text,
+                   verified_at = CASE WHEN $2::text IS NULL THEN NULL ELSE NOW() END
+               WHERE client_id = $1 AND first_party = FALSE"#,
+            [client_id.into(), by.map(str::to_owned).into()],
+        ))
+        .await?
+        .rows_affected())
 }
 
 pub async fn insert_code(
@@ -406,12 +429,13 @@ pub async fn list_grants(
     let rows = conn
         .query_all(stmt(
             r#"SELECT r.client_id, c.name, MIN(r.granted_at) AS granted_at,
+                      c.verified_at IS NOT NULL AS verified,
                       BOOL_OR(r.expires_at > NOW()) AS active,
                       (SELECT MAX(a.last_used_at) FROM oauth_access_tokens a
                          WHERE a.sub = $1 AND a.client_id = r.client_id) AS last_used_at
                FROM oauth_refresh_tokens r JOIN oauth_clients c ON c.client_id = r.client_id
                WHERE r.sub = $1 AND r.revoked_at IS NULL AND c.first_party = FALSE
-               GROUP BY r.client_id, c.name ORDER BY granted_at DESC NULLS LAST"#,
+               GROUP BY r.client_id, c.name, c.verified_at ORDER BY granted_at DESC NULLS LAST"#,
             [sub.into()],
         ))
         .await?;
@@ -423,6 +447,7 @@ pub async fn list_grants(
                 granted_at: row.try_get("", "granted_at")?,
                 active: row.try_get("", "active")?,
                 last_used_at: row.try_get("", "last_used_at")?,
+                verified: row.try_get("", "verified")?,
             })
         })
         .collect()

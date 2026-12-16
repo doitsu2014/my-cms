@@ -1,5 +1,6 @@
-//! Connected apps (UX P2): `GET /oauth/grants`, `DELETE /oauth/grants/{client_id}` and
-//! last-use tracking, with Postgres, wiremock and the `/mcp` resource on the same DB.
+//! Connected apps (UX P2): `GET /oauth/grants`, `DELETE /oauth/grants/{client_id}`,
+//! last-use tracking and admin approval (`/oauth/clients/{client_id}/verified`), with
+//! Postgres, wiremock and the `/mcp` resource on the same DB.
 
 use tokio::sync::Mutex;
 
@@ -20,22 +21,26 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 const USER_B: &str = "22222222-2222-2222-2222-222222222222";
+const WRITER: &str = "my-headless-cms-writer";
+const ADMIN: &str = "my-headless-cms-administrator";
 
-/// Auth and MCP routes as the gateway composes them until unit 8: Protected routes behind
-/// `SupabaseAuthLayer` (test-minted GoTrue JWTs), `/mcp` public with its own Bearer check.
-fn app(conn: DatabaseConnection) -> axum::Router {
-    let ctx = ctx(conn);
-    let layer = SupabaseAuthLayer::new(SupabaseAuthConfig {
+fn layer(required_roles: &[&str]) -> SupabaseAuthLayer {
+    SupabaseAuthLayer::new(SupabaseAuthConfig {
         supabase_url: "http://127.0.0.1:1".into(),
         jwt_secret: JWT.into(),
         expected_audience: "authenticated".into(),
-        required_roles: vec![
-            "my-headless-cms-writer".into(),
-            "my-headless-cms-administrator".into(),
-        ],
-    });
+        required_roles: required_roles.iter().map(|r| r.to_string()).collect(),
+    })
+}
+
+/// Auth and MCP routes composed by mount like the gateway: Protected routes for writers
+/// and administrators, Administrator routes for administrators only (test-minted GoTrue
+/// JWTs), `/mcp` public with its own Bearer check.
+fn app(conn: DatabaseConnection) -> axum::Router {
+    let ctx = ctx(conn);
     let mut public = axum::Router::new();
     let mut protected = axum::Router::new();
+    let mut administrator = axum::Router::new();
     let services: [Box<dyn DomainService>; 2] = [
         Box::new(DomainAuthService::new()),
         Box::new(DomainMcpService::new()),
@@ -44,11 +49,15 @@ fn app(conn: DatabaseConnection) -> axum::Router {
         for reg in service.register_routes(&ctx) {
             match reg.mount {
                 Mount::Protected => protected = protected.merge(reg.router),
+                Mount::Administrator => administrator = administrator.merge(reg.router),
                 _ => public = public.merge(reg.router),
             }
         }
     }
-    public.merge(protected.layer(layer)).with_state(ctx)
+    public
+        .merge(protected.layer(layer(&[WRITER, ADMIN])))
+        .merge(administrator.layer(layer(&[ADMIN])))
+        .with_state(ctx)
 }
 
 async fn send(app: &axum::Router, req: Request<Body>) -> axum::response::Response {
@@ -334,4 +343,53 @@ async fn cms_api_token_is_refused_by_mcp() {
         mcp_initialize(&app, &access).await,
         StatusCode::UNAUTHORIZED
     );
+}
+
+async fn set_verified(app: &axum::Router, roles: &[&str], client_id: &str, verified: bool) -> StatusCode {
+    send(
+        app,
+        Request::builder()
+            .method(if verified { "PUT" } else { "DELETE" })
+            .uri(format!("/oauth/clients/{client_id}/verified"))
+            .header("authorization", format!("Bearer {}", jwt_with_roles(USER_B, roles)))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .status()
+}
+
+#[tokio::test]
+async fn only_administrators_verify_third_party_clients() {
+    let _g = ENV.lock().await;
+    set_env();
+    let conn = db().await;
+    clients(&conn).await;
+    pair(&conn, "app-x", USER).await;
+    let app = app(conn.clone());
+    assert_eq!(list(&app, USER).await[0]["verified"], false);
+
+    assert_eq!(set_verified(&app, &[WRITER], "app-x", true).await, StatusCode::FORBIDDEN);
+    assert_eq!(list(&app, USER).await[0]["verified"], false);
+
+    assert_eq!(set_verified(&app, &[ADMIN], "app-x", true).await, StatusCode::NO_CONTENT);
+    assert_eq!(list(&app, USER).await[0]["verified"], true);
+    let by: Option<String> = conn
+        .query_one(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT verified_by FROM oauth_clients WHERE client_id = 'app-x'",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "verified_by")
+        .unwrap();
+    assert_eq!(by.as_deref(), Some(USER_B));
+
+    for id in ["cms-admin", "unknown"] {
+        assert_eq!(set_verified(&app, &[ADMIN], id, true).await, StatusCode::NOT_FOUND, "{id}");
+    }
+
+    assert_eq!(set_verified(&app, &[ADMIN], "app-x", false).await, StatusCode::NO_CONTENT);
+    assert_eq!(list(&app, USER).await[0]["verified"], false);
 }

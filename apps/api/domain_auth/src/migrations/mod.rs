@@ -138,6 +138,36 @@ impl MigrationTrait for OauthGrantsMigration {
     }
 }
 
+/// Admin approval of a registered client (shown as "verified by your admin" instead of
+/// "not verified"). Set only through the administrator API, never by registration.
+#[derive(Debug, DeriveMigrationName)]
+pub struct OauthClientVerifyMigration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for OauthClientVerifyMigration {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let conn = manager.get_connection();
+        for sql in [
+            "ALTER TABLE oauth_clients ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ",
+            "ALTER TABLE oauth_clients ADD COLUMN IF NOT EXISTS verified_by TEXT",
+        ] {
+            conn.execute_unprepared(sql).await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let conn = manager.get_connection();
+        for sql in [
+            "ALTER TABLE oauth_clients DROP COLUMN IF EXISTS verified_by",
+            "ALTER TABLE oauth_clients DROP COLUMN IF EXISTS verified_at",
+        ] {
+            conn.execute_unprepared(sql).await?;
+        }
+        Ok(())
+    }
+}
+
 /// Descriptor for the OAuth schema. `run` applies every OAuth migration in order, each
 /// idempotent, so the schema stays one descriptor.
 pub const OAUTH_MIGRATION_ID: &str = "m20261214_000001_oauth_tables";
@@ -153,5 +183,6 @@ pub async fn run(conn: &sea_orm::DatabaseConnection) -> Result<(), sea_orm::DbEr
     let manager = SchemaManager::new(conn);
     OauthTablesMigration.up(&manager).await?;
     OauthTokenBindingMigration.up(&manager).await?;
-    OauthGrantsMigration.up(&manager).await
+    OauthGrantsMigration.up(&manager).await?;
+    OauthClientVerifyMigration.up(&manager).await
 }
