@@ -160,7 +160,7 @@ mod tests {
         let space = setup_test_space().await;
         let conn = space.postgres.get_database_connection().await;
         crate::migrations::run(&conn).await.unwrap();
-        std::mem::forget(space);
+        space.keep_until_exit();
         for name in [
             "SUPABASE_INTERNAL_URL",
             "SUPABASE_URL",

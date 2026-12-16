@@ -15,4 +15,5 @@ testcontainers-modules = { version = "0.15.0", features = ["postgres"] }
 supabase-testcontainers-modules = { version = "1.1.0", features = ["auth"] }
 domain_posts = { path = "../domain_posts" }
 anyhow = "1.0.102"
+libc = "0.2"
 tokio-postgres = "0.7.17"

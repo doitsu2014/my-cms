@@ -8,7 +8,7 @@ async fn conn() -> DatabaseConnection {
     let space = setup_test_space().await;
     let db = space.postgres.get_database_connection().await;
     migrations::run(&db).await.expect("oauth migration");
-    std::mem::forget(space);
+    space.keep_until_exit();
     db
 }
 

@@ -187,7 +187,7 @@ mod tests {
         let space = setup_test_space().await;
         let db = space.postgres.get_database_connection().await;
         crate::migrations::run(&db).await.expect("oauth migrations");
-        std::mem::forget(space);
+        space.keep_until_exit();
         db
     }
 
