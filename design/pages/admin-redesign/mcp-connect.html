@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP connect · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="mcp" data-crumbs="MCP connect">
+  <div class="mx-auto max-w-4xl flex flex-col gap-6">
+
+    <!-- Header -->
+    <header class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+      <div class="min-w-0">
+        <h1 class="text-2xl font-bold">MCP connect</h1>
+        <p class="text-base-content/70 mt-1">Let AI apps read and edit your CMS content on your behalf.</p>
+      </div>
+      <a href="authorization.html" class="btn btn-ghost self-start sm:self-auto">
+        View connected apps<i data-icon="arrow-right" class="size-4"></i>
+      </a>
+    </header>
+
+    <!-- Hero: server URL -->
+    <section aria-labelledby="hero-title" class="bg-base-100 rounded-box border border-base-300 p-6 md:p-8">
+      <div class="flex items-start gap-4">
+        <div class="size-12 shrink-0 rounded-box bg-primary/15 text-base-content grid place-items-center">
+          <i data-icon="plug" class="size-6"></i>
+        </div>
+        <div class="min-w-0">
+          <h2 id="hero-title" class="text-lg font-semibold">Connect an app</h2>
+          <p class="text-sm text-base-content/70 mt-1">Paste this URL into any AI app that supports remote MCP servers.</p>
+        </div>
+      </div>
+      <div class="mt-6">
+        <label for="mcp-url" class="block text-sm font-medium mb-2">MCP server URL</label>
+        <div class="join w-full">
+          <input id="mcp-url" type="text" readonly spellcheck="false" class="input join-item flex-1 min-w-0 font-mono" value="https://cms.example.com/mcp">
+          <button type="button" class="btn btn-primary join-item" data-copy-from="mcp-url">
+            <i data-icon="copy" class="size-4"></i>Copy
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Steps -->
+    <section aria-labelledby="steps-title">
+      <h2 id="steps-title" class="sr-only">How it works</h2>
+      <ol class="grid gap-4 md:grid-cols-3 md:gap-8">
+        <li class="relative bg-base-100 rounded-box border border-base-300 p-5">
+          <span class="size-8 rounded-full bg-primary text-primary-content font-bold grid place-items-center" aria-hidden="true">1</span>
+          <h3 class="font-semibold mt-3"><span class="sr-only">Step 1: </span>Add the URL</h3>
+          <p class="text-sm text-base-content/80 mt-1">Add the URL as a remote MCP server in your app.</p>
+          <span class="hidden md:grid absolute top-1/2 -right-7 -translate-y-1/2 size-6 place-items-center text-base-content/50" aria-hidden="true"><i data-icon="arrow-right" class="size-5"></i></span>
+        </li>
+        <li class="relative bg-base-100 rounded-box border border-base-300 p-5">
+          <span class="size-8 rounded-full bg-primary text-primary-content font-bold grid place-items-center" aria-hidden="true">2</span>
+          <h3 class="font-semibold mt-3"><span class="sr-only">Step 2: </span>Sign in and allow</h3>
+          <p class="text-sm text-base-content/80 mt-1">Your app opens a browser window: sign in and click Allow.</p>
+          <span class="hidden md:grid absolute top-1/2 -right-7 -translate-y-1/2 size-6 place-items-center text-base-content/50" aria-hidden="true"><i data-icon="arrow-right" class="size-5"></i></span>
+        </li>
+        <li class="relative bg-base-100 rounded-box border border-base-300 p-5">
+          <span class="size-8 rounded-full bg-primary text-primary-content font-bold grid place-items-center" aria-hidden="true">3</span>
+          <h3 class="font-semibold mt-3"><span class="sr-only">Step 3: </span>You're connected</h3>
+          <p class="text-sm text-base-content/80 mt-1">Done. The app appears under <a href="authorization.html" class="link font-medium">Connected apps</a> on the Authorization page.</p>
+        </li>
+      </ol>
+    </section>
+
+    <!-- Client snippets -->
+    <section aria-labelledby="clients-title" class="bg-base-100 rounded-box border border-base-300">
+      <div class="px-4 sm:px-6 pt-5">
+        <div class="flex items-center gap-2">
+          <i data-icon="terminal" class="size-5 text-base-content/70"></i>
+          <h2 id="clients-title" class="font-semibold text-lg">Set up your app</h2>
+        </div>
+        <p class="text-xs text-base-content/70 mt-1">Snippets are illustrative. Menu names and file paths can differ between app versions.</p>
+      </div>
+
+      <div class="overflow-x-auto px-4 sm:px-6 mt-3">
+        <div role="tablist" aria-label="App" class="tabs tabs-border flex-nowrap">
+          <button type="button" role="tab" id="tab-desktop" aria-controls="panel-desktop" aria-selected="true" tabindex="0" class="tab tab-active whitespace-nowrap">Claude Desktop</button>
+          <button type="button" role="tab" id="tab-code" aria-controls="panel-code" aria-selected="false" tabindex="-1" class="tab whitespace-nowrap">Claude Code</button>
+          <button type="button" role="tab" id="tab-cursor" aria-controls="panel-cursor" aria-selected="false" tabindex="-1" class="tab whitespace-nowrap">Cursor</button>
+          <button type="button" role="tab" id="tab-generic" aria-controls="panel-generic" aria-selected="false" tabindex="-1" class="tab whitespace-nowrap">Generic</button>
+        </div>
+      </div>
+
+      <div class="px-4 sm:px-6 py-5 border-t border-base-300">
+        <div role="tabpanel" id="panel-desktop" aria-labelledby="tab-desktop" tabindex="0" class="flex flex-col gap-3">
+          <p class="text-sm">In Claude Desktop, open <strong>Settings → Connectors → Add custom connector</strong>, then paste the URL.</p>
+          <div class="relative">
+            <pre class="bg-base-200 rounded-box p-4 pr-14 overflow-x-auto text-sm"><code>https://cms.example.com/mcp</code></pre>
+            <button type="button" class="btn btn-ghost btn-sm btn-square absolute top-2 right-2" data-copy-code aria-label="Copy Claude Desktop snippet"><i data-icon="copy" class="size-4"></i></button>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-code" aria-labelledby="tab-code" tabindex="0" hidden class="flex flex-col gap-3">
+          <p class="text-sm">Run this in your terminal:</p>
+          <div class="relative">
+            <pre class="bg-base-200 rounded-box p-4 pr-14 overflow-x-auto text-sm"><code>claude mcp add --transport http my-cms https://cms.example.com/mcp</code></pre>
+            <button type="button" class="btn btn-ghost btn-sm btn-square absolute top-2 right-2" data-copy-code aria-label="Copy Claude Code snippet"><i data-icon="copy" class="size-4"></i></button>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-cursor" aria-labelledby="tab-cursor" tabindex="0" hidden class="flex flex-col gap-3">
+          <p class="text-sm">Add this to <code class="font-mono text-xs bg-base-200 rounded px-1.5 py-0.5">~/.cursor/mcp.json</code>:</p>
+          <div class="relative">
+            <pre class="bg-base-200 rounded-box p-4 pr-14 overflow-x-auto text-sm"><code>{
+  "mcpServers": {
+    "my-cms": {
+      "url": "https://cms.example.com/mcp"
+    }
+  }
+}</code></pre>
+            <button type="button" class="btn btn-ghost btn-sm btn-square absolute top-2 right-2" data-copy-code aria-label="Copy Cursor snippet"><i data-icon="copy" class="size-4"></i></button>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-generic" aria-labelledby="tab-generic" tabindex="0" hidden class="flex flex-col gap-3">
+          <p class="text-sm">Any client that supports remote MCP servers with OAuth:</p>
+          <div class="relative">
+            <pre class="bg-base-200 rounded-box p-4 pr-14 overflow-x-auto text-sm"><code>{
+  "type": "http",
+  "url": "https://cms.example.com/mcp"
+}</code></pre>
+            <button type="button" class="btn btn-ghost btn-sm btn-square absolute top-2 right-2" data-copy-code aria-label="Copy generic snippet"><i data-icon="copy" class="size-4"></i></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Technical details -->
+    <details class="group bg-base-100 rounded-box border border-base-300">
+      <summary class="flex items-center gap-3 px-4 sm:px-6 py-4 cursor-pointer list-none rounded-box [&::-webkit-details-marker]:hidden">
+        <i data-icon="info" class="size-5 text-base-content/70"></i>
+        <span class="flex-1 font-semibold">Technical details</span>
+        <i data-icon="chevron-down" class="size-5 text-base-content/70 transition-transform group-open:rotate-180"></i>
+      </summary>
+      <div class="px-4 sm:px-6 pb-5 pt-4 border-t border-base-300">
+        <p class="text-sm text-base-content/80 leading-relaxed">The MCP server uses the OAuth 2.1 authorization code flow with PKCE. Apps register themselves through dynamic client registration, so there is no client ID or secret to copy. Access tokens are scoped to the signed-in user: an app can only do what your account is allowed to do, and you can revoke it at any time on the <a href="authorization.html" class="link">Authorization</a> page.</p>
+      </div>
+    </details>
+  </div>
+</main>
+
+<script>
+(function () {
+  function copy(btn, text) {
+    try { navigator.clipboard.writeText(text).catch(function () {}); } catch (e) {}
+    if (!btn._icon) btn._icon = btn.querySelector('svg').outerHTML;
+    btn.querySelector('svg').outerHTML = icon('check', 'size-4');
+    clearTimeout(btn._t);
+    btn._t = setTimeout(function () { btn.querySelector('svg').outerHTML = btn._icon; }, 1500);
+    toast('Copied to clipboard');
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-copy-from]');
+    if (b) return copy(b, document.getElementById(b.getAttribute('data-copy-from')).value);
+    b = e.target.closest('[data-copy-code]');
+    if (b) copy(b, b.parentElement.querySelector('code').textContent);
+  });
+
+  // Tabs: automatic activation, roving tabindex, Arrow/Home/End keys
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  function select(tab) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      t.classList.toggle('tab-active', on);
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    });
+  }
+  tabs.forEach(function (t, i) {
+    t.addEventListener('click', function () { select(t); });
+    t.addEventListener('keydown', function (e) {
+      var n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (n === undefined) return;
+      e.preventDefault();
+      var next = tabs[(n + tabs.length) % tabs.length];
+      select(next); next.focus();
+    });
+  });
+})();
+</script>
+</body>
+</html>

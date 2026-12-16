@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body data-layout="none" class="min-h-screen bg-base-200">
+<main class="min-h-screen flex flex-col items-center justify-center gap-4 p-4">
+  <div class="flex flex-wrap items-center justify-center gap-2">
+    <span class="text-sm text-base-content/60">Variant:</span>
+    <div class="tabs tabs-box tabs-sm" role="group" aria-label="Mockup variant">
+      <button type="button" class="tab tab-active" data-variant="standard" aria-pressed="true">Standard</button>
+      <button type="button" class="tab" data-variant="mcp" aria-pressed="false">MCP app connect</button>
+      <button type="button" class="tab" data-variant="signed" aria-pressed="false">Already signed in</button>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 shadow-xl w-full max-w-md">
+    <div class="card-body gap-5">
+      <ul class="steps w-full text-xs" data-show="standard signed">
+        <li class="step step-primary">Sign in</li>
+        <li class="step">Verify access</li>
+        <li class="step">Open admin</li>
+      </ul>
+      <ul class="steps w-full text-xs" data-show="mcp" hidden>
+        <li class="step step-primary">Sign in</li>
+        <li class="step">Review</li>
+        <li class="step">Done</li>
+      </ul>
+
+      <div data-show="standard signed">
+        <h1 class="text-2xl font-bold">Sign in to My CMS</h1>
+        <p class="text-base-content/60">Sign in with your CMS account to open the admin.</p>
+      </div>
+      <div data-show="mcp" hidden>
+        <h1 class="text-2xl font-bold">Connect an app to My CMS</h1>
+        <p class="text-base-content/60">Sign in to review what this app is asking for. Nothing is shared until you allow it.</p>
+      </div>
+
+      <div class="rounded-box border border-base-300 bg-base-200 p-3 flex items-start gap-3" data-show="mcp" hidden>
+        <div class="rounded-field bg-base-100 p-2"><i data-icon="plug" class="size-5"></i></div>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-semibold">Acme Notes Bot</span>
+            <span class="badge badge-warning badge-outline badge-sm">not verified</span>
+          </div>
+          <p class="text-xs text-base-content/60">Name provided by the app</p>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-4" data-show="standard mcp">
+        <div class="flex flex-col gap-1">
+          <label for="email" class="text-sm font-medium">Email</label>
+          <label class="input w-full" id="email-wrap">
+            <i data-icon="mail" class="size-4 opacity-60"></i>
+            <input id="email" type="email" autocomplete="email" placeholder="you@example.com" aria-describedby="email-err">
+          </label>
+          <p id="email-err" class="text-xs text-error" hidden>Enter a valid email address, e.g. you@example.com</p>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="password" class="text-sm font-medium">Password</label>
+          <label class="input w-full">
+            <i data-icon="lock" class="size-4 opacity-60"></i>
+            <input id="password" type="password" autocomplete="current-password" placeholder="••••••••">
+          </label>
+        </div>
+        <button type="button" id="sign-in" class="btn btn-primary w-full">Sign in and continue</button>
+      </div>
+
+      <div class="flex flex-col" data-show="signed" hidden>
+        <button type="button" id="continue" class="btn btn-primary w-full">Continue as admin@example.com</button>
+        <div class="divider">or</div>
+        <button type="button" id="other" class="btn btn-ghost w-full">Use another account</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function setVariant(v) {
+  document.querySelectorAll('[data-variant]').forEach((t) => {
+    const on = t.dataset.variant === v;
+    t.classList.toggle('tab-active', on); t.setAttribute('aria-pressed', String(on));
+  });
+  document.querySelectorAll('[data-show]').forEach((el) => { el.hidden = !el.dataset.show.split(' ').includes(v); });
+}
+function validEmail() {
+  const ok = EMAIL.test($('#email').value.trim());
+  $('#email-wrap').classList.toggle('input-error', !ok);
+  $('#email').setAttribute('aria-invalid', String(!ok));
+  $('#email-err').hidden = ok;
+  return ok;
+}
+function go(btn, label) {
+  btn.disabled = true;
+  btn.innerHTML = `<span class="loading loading-spinner loading-sm"></span>${label}`;
+  setTimeout(() => { location.href = 'dashboard.html'; }, 900);
+}
+
+document.querySelectorAll('[data-variant]').forEach((t) => t.addEventListener('click', () => setVariant(t.dataset.variant)));
+$('#email').addEventListener('blur', () => { if ($('#email').value) validEmail(); });
+$('#email').addEventListener('input', () => { if (!$('#email-err').hidden) validEmail(); });
+$('#sign-in').addEventListener('click', () => {
+  if (!validEmail()) { $('#email').focus(); return; }
+  go($('#sign-in'), 'Signing in…');
+});
+$('#continue').addEventListener('click', () => go($('#continue'), 'Continuing…'));
+$('#other').addEventListener('click', () => { setVariant('standard'); $('#email').focus(); });
+</script>
+</body>
+</html>

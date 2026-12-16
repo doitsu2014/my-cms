@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SEO head assets · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="seo" data-crumbs="SEO head assets" class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">SEO head assets</h1>
+      <p class="text-base-content/60">Manage validated global source for the Ducth website.</p>
+    </div>
+    <a href="seo-head-asset-form.html" class="btn btn-primary"><i data-icon="plus"></i>Add asset</a>
+  </div>
+
+  <div id="table-card" class="card bg-base-100 border border-base-300 shadow-sm">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <thead>
+          <tr class="bg-base-200/50">
+            <th>Label</th>
+            <th>Status</th>
+            <th>Order</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="hover:bg-base-200/40">
+            <td><div class="font-medium">Google Search Console verification</div><div class="text-xs text-base-content/60">Updated 2025-03-14 09:12</div></td>
+            <td><span class="badge badge-sm badge-success">Published</span></td>
+            <td>10</td>
+            <td class="text-right whitespace-nowrap">
+              <a href="seo-head-asset-form.html?edit=1" class="btn btn-ghost btn-sm btn-square" aria-label="Edit Google Search Console verification"><i data-icon="pencil"></i></a>
+              <button type="button" class="btn btn-ghost btn-sm btn-square text-error" data-delete="head asset" data-name="Google Search Console verification" data-id="1" aria-label="Delete Google Search Console verification"><i data-icon="trash"></i></button>
+            </td>
+          </tr>
+          <tr class="hover:bg-base-200/40">
+            <td><div class="font-medium">Organization JSON-LD</div><div class="text-xs text-base-content/60">Updated 2025-03-11 16:45</div></td>
+            <td><span class="badge badge-sm badge-success">Published</span></td>
+            <td>20</td>
+            <td class="text-right whitespace-nowrap">
+              <a href="seo-head-asset-form.html?edit=2" class="btn btn-ghost btn-sm btn-square" aria-label="Edit Organization JSON-LD"><i data-icon="pencil"></i></a>
+              <button type="button" class="btn btn-ghost btn-sm btn-square text-error" data-delete="head asset" data-name="Organization JSON-LD" data-id="2" aria-label="Delete Organization JSON-LD"><i data-icon="trash"></i></button>
+            </td>
+          </tr>
+          <tr class="hover:bg-base-200/40">
+            <td><div class="font-medium">Plausible analytics snippet</div><div class="text-xs text-base-content/60">Updated 2025-02-27 11:03</div></td>
+            <td><span class="badge badge-sm badge-success">Published</span></td>
+            <td>30</td>
+            <td class="text-right whitespace-nowrap">
+              <a href="seo-head-asset-form.html?edit=3" class="btn btn-ghost btn-sm btn-square" aria-label="Edit Plausible analytics snippet"><i data-icon="pencil"></i></a>
+              <button type="button" class="btn btn-ghost btn-sm btn-square text-error" data-delete="head asset" data-name="Plausible analytics snippet" data-id="3" aria-label="Delete Plausible analytics snippet"><i data-icon="trash"></i></button>
+            </td>
+          </tr>
+          <tr class="hover:bg-base-200/40">
+            <td><div class="font-medium">Bing Webmaster verification</div><div class="text-xs text-base-content/60">Updated 2025-01-20 08:37</div></td>
+            <td><span class="badge badge-sm badge-ghost">Disabled</span></td>
+            <td>40</td>
+            <td class="text-right whitespace-nowrap">
+              <a href="seo-head-asset-form.html?edit=4" class="btn btn-ghost btn-sm btn-square" aria-label="Edit Bing Webmaster verification"><i data-icon="pencil"></i></a>
+              <button type="button" class="btn btn-ghost btn-sm btn-square text-error" data-delete="head asset" data-name="Bing Webmaster verification" data-id="4" aria-label="Delete Bing Webmaster verification"><i data-icon="trash"></i></button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="empty" class="card bg-base-200" hidden>
+    <div class="card-body items-center text-center">
+      <h2 class="card-title">No head assets yet</h2>
+      <p class="text-base-content/60">Add a reviewed verification tag, JSON-LD block, or measurement snippet.</p>
+    </div>
+  </div>
+</main>
+
+<script>
+document.addEventListener('row-deleted', () => {
+  const none = !document.querySelector('#table-card tbody tr');
+  document.getElementById('table-card').hidden = none;
+  document.getElementById('empty').hidden = !none;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page gallery · My CMS Admin mockups</title>
+<script src="_layout.js"></script>
+</head>
+<body data-layout="none" class="min-h-screen bg-base-200">
+<main class="mx-auto max-w-6xl px-6 py-10 flex flex-col gap-8">
+  <header class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">My CMS admin — page gallery</h1>
+      <p class="text-base-content/60">Every production admin page as an HTML mockup. Open a card to view the page.</p>
+    </div>
+    <button type="button" id="theme" class="btn btn-ghost btn-sm" aria-label="Toggle theme"><span data-label>Dark theme</span></button>
+  </header>
+  <div id="groups" class="flex flex-col gap-8"></div>
+</main>
+<script>
+const GROUPS = [
+  ['Overview', [
+    ['dashboard.html', 'Dashboard', '/admin', 'Stat strip, quick actions and welcome alert.'],
+  ]],
+  ['Resources', [
+    ['categories.html', 'Categories', '/admin/categories', 'Filterable, sortable list with tags, pagination and delete confirm.'],
+    ['category-form.html', 'Category form', '/admin/categories/create · /edit/:id', 'Basic info, tag chips and per-language translations.'],
+    ['blogs.html', 'Blogs', '/admin/blogs', 'Post list with status, category and copyable slug.'],
+    ['blog-form.html', 'Blog form', '/admin/blogs/create · /edit/:id', 'Main Content panels, Translations tab and the AI Translation modal.'],
+    ['media.html', 'Media', '/admin/media', 'File grid with bulk select plus Upload and Preview modals.'],
+    ['media-buckets.html', 'Media buckets', '/admin/media/buckets', 'Storage buckets with New and Delete Bucket modals.'],
+  ]],
+  ['Administration', [
+    ['users.html', 'Users', '/admin/users', 'Admin and writer accounts with role and status badges.'],
+    ['user-form.html', 'User form', '/admin/users/edit/:id', 'Edit variant with security actions; create differences noted.'],
+    ['seo-head-assets.html', 'SEO head assets', '/admin/seo/head-assets', 'Ordered list of published and disabled head snippets.'],
+    ['seo-head-asset-form.html', 'SEO head asset form', '/admin/seo/head-assets/create · /edit/:id', 'Label, order, publish toggle and monospace head source.'],
+    ['backup.html', 'Backup', '/admin/backup', 'Create backups, track jobs and run a guarded restore.'],
+    ['authorization.html', 'Authorization', '/admin/authorization', 'Connected apps, revoke dialog and fallback credentials.'],
+    ['mcp-connect.html', 'MCP connect', '/admin/mcp', 'Server URL with copy and three connection steps.'],
+  ]],
+  ['Sign-in (no admin layout)', [
+    ['login.html', 'Login', '/admin/login', 'Standard, MCP app connect and already-signed-in variants.'],
+    ['auth-callback.html', 'Auth callback', '/admin/auth/callback', 'Signing in, link expired, offline and signed-in-again states.'],
+  ]],
+  ['Shared', [
+    ['states.html', 'Shared states', '—', 'Skeleton, empty list, delete confirm, permission, session expired, toast.'],
+  ]],
+];
+document.getElementById('groups').innerHTML = GROUPS.map(([g, items]) => `
+  <section class="flex flex-col gap-3">
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-base-content/60">${g}</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      ${items.map(([href, name, route, cap]) => `
+        <a href="${href}" class="card bg-base-100 border border-base-300 shadow-sm hover:border-primary focus-visible:outline-2 focus-visible:outline-primary transition-colors">
+          <div class="card-body gap-2 p-5">
+            <h3 class="card-title text-base">${name}</h3>
+            <code class="block text-xs text-base-content/70 break-all">${route}</code>
+            <p class="text-sm text-base-content/70">${cap}</p>
+          </div>
+        </a>`).join('')}
+    </div>
+  </section>`).join('');
+const btn = document.getElementById('theme');
+const sync = () => { btn.querySelector('[data-label]').textContent = document.documentElement.dataset.theme === 'dark' ? 'Light theme' : 'Dark theme'; };
+btn.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'emerald' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('mycms-theme', next); } catch (e) {}
+  sync();
+});
+sync();
+</script>
+</body>
+</html>

@@ -12,7 +12,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           {/* Main Content */}
           <MainLayout>{children}</MainLayout>
         </div>
-        <div className="drawer-side">
+        <div className="drawer-side z-40">
           <label htmlFor="admin-drawer" aria-label="close sidebar" className="drawer-overlay"></label>
           {/* Left Sidebar - visible on desktop, drawer on mobile */}
           <LeftMenu />

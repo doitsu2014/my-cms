@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backup · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="backup" data-crumbs="Backup" class="flex flex-col gap-4">
+  <div>
+    <h1 class="text-2xl font-bold">Backup</h1>
+    <p class="text-base-content/60">Create a backup or restore from a backup package.</p>
+  </div>
+
+  <div role="status" class="alert alert-success">
+    <i data-icon="check-circle" class="size-5"></i>
+    <span>Backup is ready.</span>
+  </div>
+
+  <!-- Create -->
+  <section class="card bg-base-100 shadow-sm border-t-4 border-primary" aria-labelledby="create-title">
+    <div class="card-body gap-4">
+      <div class="flex items-center gap-3">
+        <div class="rounded-lg bg-primary/10 p-2 text-primary"><i data-icon="database-backup" class="size-5"></i></div>
+        <h2 id="create-title" class="card-title">Create a backup</h2>
+      </div>
+      <fieldset class="flex max-w-xl flex-col gap-2">
+        <legend class="mb-2 text-sm font-medium">Instance</legend>
+        <label class="flex cursor-pointer items-center gap-3 rounded-box border border-base-300 p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+          <input type="radio" name="instance" value="local" class="radio radio-primary radio-sm">
+          <span class="flex-1 text-sm">Local development</span><span class="badge badge-outline badge-sm">local</span>
+        </label>
+        <label class="flex cursor-pointer items-center gap-3 rounded-box border border-base-300 p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+          <input type="radio" name="instance" value="staging" class="radio radio-primary radio-sm">
+          <span class="flex-1 text-sm">Staging</span><span class="badge badge-outline badge-sm">staging</span>
+        </label>
+        <label class="flex cursor-pointer items-center gap-3 rounded-box border border-base-300 p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+          <input type="radio" name="instance" value="production" class="radio radio-primary radio-sm" checked>
+          <span class="flex-1 text-sm">Production</span><span class="badge badge-outline badge-sm">production</span>
+        </label>
+      </fieldset>
+      <div><button type="button" id="create" class="btn btn-primary"><i data-icon="database-backup"></i>Create backup</button></div>
+    </div>
+  </section>
+
+  <!-- Jobs -->
+  <section class="card bg-base-100 border border-base-300 shadow-sm" aria-labelledby="jobs-title">
+    <div class="card-body gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-3">
+          <div class="rounded-lg bg-base-200 p-2"><i data-icon="list-checks" class="size-5"></i></div>
+          <h2 id="jobs-title" class="card-title">Backup jobs</h2>
+        </div>
+        <p class="flex items-center gap-1 text-sm text-base-content/60"><i data-icon="clock" class="size-4"></i>Updating automatically every 2 seconds.</p>
+      </div>
+      <div class="overflow-x-auto rounded-box border border-base-300">
+        <table class="table table-sm table-zebra">
+          <thead>
+            <tr class="bg-base-200/50"><th>Reference</th><th>Status</th><th>Instance</th><th>Created</th></tr>
+          </thead>
+          <tbody id="jobs"></tbody>
+        </table>
+      </div>
+      <div class="grid gap-6 lg:grid-cols-[3fr_2fr]">
+        <div class="min-w-0">
+          <h3 class="mb-2 font-semibold">Backup job details</h3>
+          <dl id="details" class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm"></dl>
+        </div>
+        <div class="flex min-w-0 flex-col gap-3">
+          <h3 class="font-semibold">Components</h3>
+          <ul id="components" class="flex flex-col divide-y divide-base-300 rounded-box border border-base-300 text-sm"></ul>
+          <div><button type="button" id="download" class="btn btn-primary btn-sm"><i data-icon="download"></i>Download</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Restore -->
+  <section class="card bg-base-100 shadow-sm border-t-4 border-error" aria-labelledby="restore-title">
+    <div class="card-body gap-4">
+      <div class="flex items-start gap-3">
+        <div class="rounded-lg bg-error/10 p-2 text-error"><i data-icon="archive-restore" class="size-5"></i></div>
+        <div>
+          <h2 id="restore-title" class="card-title">Restore from a backup package</h2>
+          <p class="text-sm text-base-content/60">Overwrites all data on the selected target instance.</p>
+        </div>
+      </div>
+      <fieldset class="flex max-w-xl flex-col gap-2">
+        <legend class="mb-2 text-sm font-medium">Restore target</legend>
+        <label class="flex cursor-pointer items-center gap-3 rounded-box border border-base-300 p-3 has-[:checked]:border-error has-[:checked]:bg-error/5">
+          <input type="radio" name="target" value="local" class="radio radio-error radio-sm">
+          <span class="flex-1 text-sm">Local development</span><span class="badge badge-outline badge-sm">local</span>
+        </label>
+        <label class="flex cursor-pointer items-center gap-3 rounded-box border border-base-300 p-3 has-[:checked]:border-error has-[:checked]:bg-error/5">
+          <input type="radio" name="target" value="staging" class="radio radio-error radio-sm" checked>
+          <span class="flex-1 text-sm">Staging</span><span class="badge badge-outline badge-sm">staging</span>
+        </label>
+        <label class="flex cursor-not-allowed items-center gap-3 rounded-box border border-base-300 p-3 opacity-60">
+          <input type="radio" name="target" value="production" class="radio radio-error radio-sm" disabled aria-describedby="prod-note">
+          <span class="flex-1 text-sm">Production <span id="prod-note" class="block text-xs text-base-content/70">Restore is disabled for production.</span></span>
+          <span class="badge badge-outline badge-sm">production</span>
+        </label>
+      </fieldset>
+
+      <div class="flex max-w-xl flex-col gap-1">
+        <label for="pkg" class="text-sm font-medium">Backup package (.zip)</label>
+        <input id="pkg" type="file" accept=".zip,application/zip" class="file-input w-full">
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" id="upload" class="btn btn-sm btn-outline"><i data-icon="upload"></i>Upload</button>
+        <button type="button" id="preflight" class="btn btn-sm btn-outline"><i data-icon="shield-check"></i>Preflight</button>
+      </div>
+      <p id="uploaded" class="flex items-center gap-2 text-sm"><i data-icon="check-circle" class="size-4 text-success"></i>Package uploaded. Reference: <code class="rounded bg-base-200 px-2 py-0.5 text-xs">pkg_8c21e0</code></p>
+
+      <div id="pf" class="flex flex-col gap-4 rounded-box border border-base-300 p-4">
+        <div><span class="badge badge-success gap-1"><i data-icon="check" class="size-3"></i>Preflight passed</span></div>
+        <dl class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
+          <div><dt class="text-base-content/60">Source</dt><dd class="font-mono text-xs break-all">bk_2025_0312_a1f9</dd></div>
+          <div><dt class="text-base-content/60">Environment</dt><dd>production</dd></div>
+          <div><dt class="text-base-content/60">Created</dt><dd>2025-03-12 02:00</dd></div>
+          <div><dt class="text-base-content/60">Components</dt><dd>Database, Storage objects, Auth users</dd></div>
+        </dl>
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead><tr class="bg-base-200/50"><th>Item</th><th class="text-right">Current</th><th class="text-right">Incoming</th></tr></thead>
+            <tbody>
+              <tr><td>Auth users</td><td class="text-right">12</td><td class="text-right">14</td></tr>
+              <tr><td>Storage buckets</td><td class="text-right">4</td><td class="text-right">4</td></tr>
+              <tr><td>Storage objects</td><td class="text-right">1,284</td><td class="text-right">1,302</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div role="alert" class="alert alert-warning"><i data-icon="alert-triangle" class="size-5"></i><span>All users will be signed out and must re-enrol MFA.</span></div>
+        <div role="alert" class="alert alert-warning"><i data-icon="alert-triangle" class="size-5"></i><span>The CMS is blocked while the restore runs.</span></div>
+        <div class="flex max-w-md flex-col gap-1">
+          <label for="confirm-id" class="text-sm font-medium">Type the target id to confirm</label>
+          <input id="confirm-id" type="text" class="input w-full font-mono" autocomplete="off" aria-describedby="confirm-hint">
+          <p id="confirm-hint" class="text-xs text-base-content/60">Type <code class="font-semibold">staging</code> to confirm.</p>
+        </div>
+        <div><button type="button" id="restore" class="btn btn-error" disabled><i data-icon="shield-alert"></i>Start restore</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const STATUS = { 'Queued': 'badge-neutral', 'Running': 'badge-info', 'Succeeded': 'badge-success', 'Failed': 'badge-error', 'Incomplete': 'badge-warning', 'Recovery required': 'badge-error' };
+const COMP = { 'Captured': 'badge-success', 'Flagged': 'badge-warning', 'Unavailable': 'badge-ghost' };
+const ALL = ['Database', 'Storage objects', 'Auth users', 'Edge functions'];
+let jobs = [
+  { ref: 'bk_2025_0314_e5d0', status: 'Queued', instance: 'production', created: '2025-03-14 09:42', step: '—', progress: 0, started: '—', finished: '—', reason: '—', warnings: 0, op: 'Backup', corr: 'corr_19b7f402', comps: {} },
+  { ref: 'bk_2025_0314_c7e2', status: 'Running', instance: 'staging', created: '2025-03-14 09:40', step: 'Capturing storage objects', progress: 3, started: '2025-03-14 09:40', finished: '—', reason: '—', warnings: 0, op: 'Backup', corr: 'corr_7f3a2c91', comps: { 'Database': 'Captured', 'Auth users': 'Captured' } },
+  { ref: 'bk_2025_0312_a1f9', status: 'Succeeded', instance: 'production', created: '2025-03-12 02:00', step: 'Packaged', progress: 5, started: '2025-03-12 02:00', finished: '2025-03-12 02:06', reason: '—', warnings: 2, op: 'Backup', corr: 'corr_a1f90c3e', comps: { 'Database': 'Captured', 'Storage objects': 'Captured', 'Auth users': 'Flagged', 'Edge functions': 'Unavailable' } },
+  { ref: 'bk_2025_0311_5e83', status: 'Incomplete', instance: 'staging', created: '2025-03-11 02:00', step: 'Capturing auth users', progress: 4, started: '2025-03-11 02:00', finished: '2025-03-11 02:05', reason: 'Auth export returned a partial page', warnings: 1, op: 'Backup', corr: 'corr_5e83d217', comps: { 'Database': 'Captured', 'Storage objects': 'Captured', 'Auth users': 'Flagged', 'Edge functions': 'Unavailable' } },
+  { ref: 'bk_2025_0310_9b16', status: 'Failed', instance: 'local', created: '2025-03-10 14:18', step: 'Capturing storage objects', progress: 2, started: '2025-03-10 14:18', finished: '2025-03-10 14:19', reason: 'Storage API timed out after 30s', warnings: 0, op: 'Backup', corr: 'corr_9b16e0aa', comps: { 'Database': 'Captured', 'Storage objects': 'Unavailable' } },
+  { ref: 'bk_2025_0308_f42a', status: 'Recovery required', instance: 'staging', created: '2025-03-08 22:51', step: 'Applying database', progress: 1, started: '2025-03-08 22:51', finished: '2025-03-08 22:53', reason: 'Restore interrupted while the database lock was held', warnings: 3, op: 'Restore', corr: 'corr_f42a6b58', comps: { 'Database': 'Flagged' } }
+];
+let selected = 'bk_2025_0312_a1f9';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const badge = (s) => `<span class="badge badge-sm ${STATUS[s]} whitespace-nowrap">${s}</span>`;
+
+function renderJobs() {
+  $('#jobs').innerHTML = jobs.map((j) => {
+    const on = j.ref === selected;
+    return `<tr tabindex="0" data-ref="${j.ref}" aria-selected="${on}" class="cursor-pointer hover:bg-base-200/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary ${on ? '!bg-base-200 outline-2 -outline-offset-2 outline-primary/40' : ''}">
+      <td class="font-mono text-xs whitespace-nowrap">${j.ref}</td>
+      <td>${badge(j.status)}</td>
+      <td><span class="badge badge-outline badge-sm">${j.instance}</span></td>
+      <td class="whitespace-nowrap">${j.created}</td>
+    </tr>`;
+  }).join('');
+  renderDetails();
+}
+function renderDetails() {
+  const j = jobs.find((x) => x.ref === selected) || jobs[0];
+  const rows = [
+    ['Reference', `<span class="font-mono text-xs">${j.ref}</span>`],
+    ['Status', badge(j.status)],
+    ['Reason', esc(j.reason)],
+    ['Step', esc(j.step)],
+    ['Warnings', j.warnings],
+    ['Instance', j.instance],
+    ['Operation', j.op],
+    ['Progress', `${j.progress} of 5`],
+    ['Created', j.created],
+    ['Started', j.started],
+    ['Finished', j.finished],
+    ['Correlation', `<span class="font-mono text-xs break-all">${j.corr}</span>`]
+  ];
+  $('#details').innerHTML = rows.map(([k, v]) => `<dt class="text-base-content/60">${k}</dt><dd class="break-words">${v}</dd>`).join('');
+  const comps = ALL.filter((c) => j.comps[c]);
+  $('#components').innerHTML = comps.length
+    ? comps.map((c) => `<li class="flex items-center justify-between gap-2 px-3 py-2"><span>${c}</span><span class="badge badge-sm ${COMP[j.comps[c]]}">${j.comps[c]}</span></li>`).join('')
+    : '<li class="px-3 py-2 text-base-content/60">No components captured yet.</li>';
+  $('#download').disabled = j.status !== 'Succeeded';
+}
+function select(ref) { selected = ref; renderJobs(); const r = document.querySelector(`[data-ref="${ref}"]`); if (r) r.focus(); }
+function busy(b, ms, done) {
+  const html = b.innerHTML;
+  b.disabled = true; b.innerHTML = '<span class="loading loading-spinner loading-sm"></span>' + b.textContent;
+  setTimeout(() => { b.innerHTML = html; b.disabled = false; done(); }, ms);
+}
+
+$('#jobs').addEventListener('click', (e) => { const r = e.target.closest('[data-ref]'); if (r) select(r.dataset.ref); });
+$('#jobs').addEventListener('keydown', (e) => {
+  const r = e.target.closest('[data-ref]');
+  if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(r.dataset.ref); }
+});
+$('#download').addEventListener('click', () => toast(`Downloading ${selected}.zip`, 'info'));
+
+$('#create').addEventListener('click', function () {
+  const inst = document.querySelector('input[name="instance"]:checked').value;
+  busy(this, 600, () => {
+    const ref = 'bk_2025_0318_' + Math.random().toString(16).slice(2, 6);
+    const now = new Date();
+    const t = `2025-03-18 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    jobs.unshift({ ref, status: 'Queued', instance: inst, created: t, step: '—', progress: 0, started: '—', finished: '—', reason: '—', warnings: 0, op: 'Backup', corr: 'corr_' + Math.random().toString(16).slice(2, 10), comps: {}, live: true });
+    renderJobs();
+    toast(`Backup ${ref} queued`);
+  });
+});
+// simulated polling: only jobs created on this page advance
+setInterval(() => {
+  let changed = false;
+  jobs.filter((j) => j.live).forEach((j) => {
+    changed = true;
+    if (j.status === 'Queued') { j.status = 'Running'; j.started = j.created; j.step = 'Capturing database'; j.progress = 1; }
+    else if (j.progress < 5) { j.progress++; j.step = ['', 'Capturing database', 'Capturing auth users', 'Capturing storage objects', 'Capturing edge functions', 'Packaged'][j.progress]; j.comps[ALL[j.progress - 2]] = j.progress === 5 ? 'Unavailable' : 'Captured'; }
+    else { j.status = 'Succeeded'; j.finished = j.created; j.live = false; }
+  });
+  if (changed) {
+    const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.ref : null;
+    renderJobs();
+    if (focused) { const r = document.querySelector(`[data-ref="${focused}"]`); if (r) r.focus(); }
+  }
+}, 2000);
+
+// restore
+const target = () => document.querySelector('input[name="target"]:checked').value;
+function syncConfirm() {
+  $('#confirm-hint').innerHTML = `Type <code class="font-semibold">${target()}</code> to confirm.`;
+  $('#restore').disabled = $('#confirm-id').value.trim() !== target();
+}
+document.querySelectorAll('input[name="target"]').forEach((r) => r.addEventListener('change', () => { $('#confirm-id').value = ''; syncConfirm(); }));
+$('#confirm-id').addEventListener('input', syncConfirm);
+$('#upload').addEventListener('click', function () {
+  busy(this, 700, () => { $('#uploaded').hidden = false; $('#pf').hidden = true; $('#confirm-id').value = ''; syncConfirm(); toast('Package uploaded'); });
+});
+$('#preflight').addEventListener('click', function () {
+  if ($('#uploaded').hidden) return toast('Upload a backup package first', 'warning');
+  busy(this, 900, () => { $('#pf').hidden = false; toast('Preflight passed'); });
+});
+$('#restore').addEventListener('click', () => toast('Restore started', 'warning'));
+
+renderJobs();
+</script>
+</body>
+</html>

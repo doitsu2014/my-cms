@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blogs · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="blogs" data-crumbs="Blogs" class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">Blogs</h1>
+      <p class="text-base-content/60">Manage your blog posts and articles</p>
+    </div>
+    <a href="blog-form.html" class="btn btn-primary"><i data-icon="plus"></i>New Blog</a>
+  </div>
+
+  <details class="collapse collapse-arrow bg-base-100 border border-base-300 shadow-sm" open>
+    <summary class="collapse-title font-medium flex items-center gap-2"><i data-icon="filter"></i>Filters <span id="filter-badge" class="badge badge-primary badge-sm" hidden></span></summary>
+    <div class="collapse-content">
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="input flex-1 min-w-56">
+          <i data-icon="search" class="size-4 opacity-60"></i>
+          <input id="q" type="search" placeholder="Search by title or slug..." aria-label="Search by title or slug">
+          <button type="button" id="q-clear" class="btn btn-ghost btn-xs btn-circle" aria-label="Clear search" hidden><i data-icon="x" class="size-3"></i></button>
+        </label>
+        <select id="f-status" class="select w-40" aria-label="Status">
+          <option value="">All Status</option><option value="Published">Published</option><option value="Draft">Draft</option>
+        </select>
+        <select id="f-cat" class="select w-48" aria-label="Category">
+          <option value="">All Categories</option><option>Technology</option><option>Web Development</option><option>DevOps</option><option>Databases</option><option>Security</option><option>Tutorials</option>
+        </select>
+        <button type="button" id="f-clear" class="btn btn-outline btn-sm">Clear</button>
+      </div>
+    </div>
+  </details>
+
+  <div class="card bg-base-100 border border-base-300 shadow-sm">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <thead>
+          <tr class="bg-base-200/50">
+            <th><button type="button" class="flex items-center gap-1" data-sort="title">Title <span data-arrow></span></button></th>
+            <th>Slug</th>
+            <th><button type="button" class="flex items-center gap-1" data-sort="cat">Category <span data-arrow></span></button></th>
+            <th>Status</th>
+            <th>Tags</th>
+            <th>Last Modified</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div id="empty" class="flex flex-col items-center gap-3 py-16 text-center" hidden>
+      <div class="rounded-full bg-base-200 p-4"><i data-icon="file-text" class="size-8 opacity-60"></i></div>
+      <h2 class="font-semibold text-lg" id="empty-title">No blogs yet</h2>
+      <p class="text-base-content/60" id="empty-text">Get started by creating your first blog</p>
+      <a href="blog-form.html" class="btn btn-primary btn-sm" id="empty-cta"><i data-icon="plus"></i>Create Blog</a>
+    </div>
+    <div id="pager" class="flex flex-wrap items-center justify-between gap-3 border-t border-base-300 px-4 py-3">
+      <p class="text-sm text-base-content/70" id="pager-text"></p>
+      <div class="join">
+        <button type="button" class="join-item btn btn-sm" disabled>Previous</button>
+        <button type="button" class="join-item btn btn-sm btn-active" aria-current="page">1</button>
+        <button type="button" class="join-item btn btn-sm">2</button>
+        <button type="button" class="join-item btn btn-sm">3</button>
+        <button type="button" class="join-item btn btn-sm btn-disabled" tabindex="-1">...</button>
+        <button type="button" class="join-item btn btn-sm">5</button>
+        <button type="button" class="join-item btn btn-sm">Next</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const TOTAL = 42;
+let data = [
+  { id: '7f3a2c', title: 'Getting Started with Supabase Auth', slug: 'getting-started-with-supabase-auth', cat: 'Security', status: 'Published', tags: ['supabase', 'auth', 'tutorial'], date: '2025-11-28', by: 'writer@example.com' },
+  { id: '91bd04', title: 'Optimizing Postgres Indexes for Read-Heavy Workloads', slug: 'optimizing-postgres-indexes', cat: 'Databases', status: 'Published', tags: ['postgres', 'indexing', 'performance', 'sql'], date: '2025-11-24', by: 'admin@example.com' },
+  { id: 'a2c871', title: 'Deploying Next.js to the Edge', slug: 'deploying-nextjs-to-the-edge', cat: 'Web Development', status: 'Draft', tags: ['nextjs', 'edge'], date: '2025-11-21', by: 'writer@example.com' },
+  { id: '3e19fa', title: 'A Practical Guide to Kubernetes Health Checks', slug: 'kubernetes-health-checks', cat: 'DevOps', status: 'Published', tags: ['kubernetes', 'ci'], date: '2025-11-18', by: 'admin@example.com' },
+  { id: 'c4d2e0', title: 'Row Level Security Patterns That Scale', slug: 'row-level-security-patterns', cat: 'Security', status: 'Published', tags: ['rls', 'postgres', 'supabase'], date: '2025-11-12', by: 'writer@example.com' },
+  { id: '5b8e13', title: 'Writing Accessible Forms with Tailwind CSS', slug: 'accessible-forms-tailwind', cat: 'Web Development', status: 'Draft', tags: ['css', 'a11y'], date: '2025-11-07', by: 'writer@example.com' },
+  { id: 'e07c55', title: 'TypeScript Generics Without the Headache', slug: 'typescript-generics-explained', cat: 'Tutorials', status: 'Published', tags: ['typescript'], date: '2025-10-30', by: 'admin@example.com' },
+  { id: '6fa9b2', title: 'Observability 101: Logs, Metrics and Traces', slug: 'observability-101', cat: 'DevOps', status: 'Draft', tags: [], date: '2025-10-22', by: 'writer@example.com' },
+  { id: 'd81f3a', title: 'What We Learned Migrating to Vite', slug: 'migrating-to-vite', cat: 'Technology', status: 'Published', tags: ['vite', 'tooling', 'javascript', 'build'], date: '2025-10-15', by: 'admin@example.com' },
+  { id: '2a6c9d', title: 'Caching Strategies for REST and GraphQL APIs', slug: 'api-caching-strategies', cat: 'Technology', status: 'Published', tags: ['api', 'caching'], date: '2025-10-03', by: 'writer@example.com' }
+];
+let sort = { key: 'title', dir: 1 };
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+function tags(list) {
+  if (!list.length) return '<span class="text-sm text-base-content/50">No tags</span>';
+  const shown = list.slice(0, 3).map((t) => `<span class="badge badge-ghost badge-sm">${esc(t)}</span>`).join('');
+  return `<div class="flex flex-wrap gap-1">${shown}${list.length > 3 ? `<span class="badge badge-ghost badge-sm">+${list.length - 3}</span>` : ''}</div>`;
+}
+function render() {
+  const q = $('#q').value.trim().toLowerCase(), st = $('#f-status').value, cat = $('#f-cat').value;
+  const active = !!(q || st || cat);
+  const rows = data.filter((b) => (!q || b.title.toLowerCase().includes(q) || b.slug.includes(q)) && (!st || b.status === st) && (!cat || b.cat === cat))
+    .sort((a, b) => a[sort.key].localeCompare(b[sort.key]) * sort.dir);
+  $('#rows').innerHTML = rows.map((b) => `
+    <tr class="hover:bg-base-200/40">
+      <td class="font-medium"><span class="block max-w-64 truncate" title="${esc(b.title)}">${esc(b.title)}</span></td>
+      <td>
+        <div class="group flex items-center gap-1">
+          <code class="rounded bg-base-200 px-2 py-0.5 text-xs block max-w-48 truncate">${esc(b.slug)}</code>
+          <button type="button" class="btn btn-ghost btn-xs btn-square opacity-0 group-hover:opacity-100 focus:opacity-100" data-copy="${esc(b.slug)}" aria-label="Copy slug ${esc(b.slug)}">${icon('copy', 'size-3')}</button>
+        </div>
+      </td>
+      <td class="text-sm whitespace-nowrap">${esc(b.cat)}</td>
+      <td><span class="badge badge-sm ${b.status === 'Published' ? 'badge-success' : 'badge-ghost'}">${b.status}</span></td>
+      <td>${tags(b.tags)}</td>
+      <td class="whitespace-nowrap"><div class="text-sm">${fmt(b.date)}</div><div class="text-xs text-base-content/60">by ${esc(b.by)}</div></td>
+      <td class="text-right whitespace-nowrap">
+        <a href="blog-form.html?edit=${b.id}" class="btn btn-ghost btn-sm btn-square" aria-label="Edit ${esc(b.title)}">${icon('pencil')}</a>
+        <button type="button" class="btn btn-ghost btn-sm btn-square text-error" data-delete="blog" data-name="${esc(b.title)}" data-id="${b.id}" aria-label="Delete ${esc(b.title)}">${icon('trash')}</button>
+      </td>
+    </tr>`).join('');
+  const badge = $('#filter-badge');
+  badge.hidden = !active; badge.textContent = `${rows.length} / ${data.length}`;
+  $('#q-clear').hidden = !q;
+  const none = rows.length === 0;
+  $('#empty').hidden = !none; $('#pager').hidden = none;
+  $('#empty-title').textContent = data.length ? 'No blogs match your filters' : 'No blogs yet';
+  $('#empty-text').textContent = data.length ? 'Try a different search or clear the filters' : 'Get started by creating your first blog';
+  $('#empty-cta').hidden = data.length > 0;
+  $('#pager-text').textContent = active ? `Showing 1 to ${rows.length} of ${rows.length} blogs` : `Showing 1 to ${data.length} of ${TOTAL - (10 - data.length)} blogs`;
+  document.querySelectorAll('[data-sort]').forEach((b) => {
+    const on = b.dataset.sort === sort.key;
+    b.querySelector('[data-arrow]').innerHTML = icon(on ? (sort.dir > 0 ? 'chevron-up' : 'chevron-down') : 'chevrons-up-down', 'size-3 ' + (on ? '' : 'opacity-40'));
+    b.closest('th').setAttribute('aria-sort', on ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none');
+  });
+}
+function skeleton() {
+  $('#rows').innerHTML = Array.from({ length: 5 }, () => `<tr>${['w-48', 'w-32', 'w-20', 'w-16', 'w-28', 'w-28', 'w-16'].map((w) => `<td><div class="skeleton h-4 ${w}"></div></td>`).join('')}</tr>`).join('');
+  $('#pager').hidden = true;
+}
+document.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
+  sort = { key: b.dataset.sort, dir: sort.key === b.dataset.sort ? -sort.dir : 1 }; render();
+}));
+$('#q').addEventListener('input', render);
+$('#f-status').addEventListener('change', render);
+$('#f-cat').addEventListener('change', render);
+$('#q-clear').addEventListener('click', () => { $('#q').value = ''; render(); $('#q').focus(); });
+$('#f-clear').addEventListener('click', () => { $('#q').value = ''; $('#f-status').value = ''; $('#f-cat').value = ''; render(); });
+$('#rows').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-copy]');
+  if (!b) return;
+  navigator.clipboard?.writeText(b.dataset.copy).catch(() => {});
+  toast('Slug copied to clipboard');
+});
+document.addEventListener('row-deleted', () => { data = data.filter((b) => document.querySelector(`[data-delete][data-id="${b.id}"]`)); render(); });
+skeleton();
+setTimeout(render, 600);
+</script>
+</body>
+</html>

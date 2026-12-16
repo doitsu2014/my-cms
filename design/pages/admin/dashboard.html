@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="dashboard" class="flex flex-col gap-6">
+  <h1 class="text-3xl font-bold">Admin Dashboard</h1>
+
+  <div class="stats stats-vertical md:stats-horizontal shadow bg-base-100 border border-base-300 w-full">
+    <div class="stat">
+      <div class="stat-figure text-primary"><i data-icon="layout-grid" class="size-8"></i></div>
+      <div class="stat-title">Total Categories</div>
+      <div class="stat-value text-primary">0</div>
+      <div class="stat-desc">All blog categories</div>
+    </div>
+    <div class="stat">
+      <div class="stat-figure text-secondary"><i data-icon="file-text" class="size-8"></i></div>
+      <div class="stat-title">Total Blogs</div>
+      <div class="stat-value text-secondary">0</div>
+      <div class="stat-desc">All blog posts</div>
+    </div>
+    <div class="stat">
+      <div class="stat-figure text-success"><i data-icon="check-circle" class="size-8"></i></div>
+      <div class="stat-title">Published</div>
+      <div class="stat-value text-success">0</div>
+      <div class="stat-desc">Published posts</div>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 shadow-sm border border-base-300">
+    <div class="card-body">
+      <h2 class="card-title">Quick Actions</h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+        <a href="categories.html" class="btn btn-primary btn-lg">Manage Categories</a>
+        <a href="blogs.html" class="btn btn-secondary btn-lg">Manage Blogs</a>
+      </div>
+    </div>
+  </div>
+
+  <div role="alert" class="alert alert-info">
+    <i data-icon="info" class="size-5"></i>
+    <span>Welcome to the admin panel. Use the left menu to navigate to different sections.</span>
+  </div>
+</main>
+</body>
+</html>

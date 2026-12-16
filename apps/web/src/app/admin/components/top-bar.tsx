@@ -9,7 +9,7 @@ export default function TopBar() {
 
   return (
     <>
-      <div className="navbar bg-base-100 min-h-16 px-0">
+      <div className="navbar bg-base-100 min-h-16 sticky top-0 z-30 -mx-6 px-6 border-b border-base-300">
         {/* Mobile Menu Button & Theme Toggle */}
         <div className="navbar-start">
           <label htmlFor="admin-drawer" className="btn btn-ghost btn-circle lg:hidden">
@@ -63,7 +63,6 @@ export default function TopBar() {
           )}
         </div>
       </div>
-      <div className="divider my-0"></div>
     </>
   );
 }

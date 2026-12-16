@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit User · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="users" data-crumbs="Users|users.html > Edit User" class="flex flex-col gap-4">
+  <div>
+    <h1 class="text-2xl font-bold">Edit User</h1>
+    <p class="text-base-content/60">Update email, role, or ban status for this user</p>
+  </div>
+
+  <div role="note" class="alert alert-info alert-soft text-sm">
+    <i data-icon="info" class="size-5"></i>
+    <span>Create variant: title "Create User" / "Add a new administrator or writer account". It adds a "Credentials" card (Password, min 8 characters, hint "At least 8 characters · share securely after creation") and has no "Security actions" card.</span>
+  </div>
+
+  <!-- Identity -->
+  <div class="card bg-base-100 shadow-lg border-t-4 border-primary">
+    <div class="card-body gap-4">
+      <div class="flex items-start gap-3">
+        <div class="rounded-lg bg-primary/10 text-primary p-2"><i data-icon="user" class="size-5"></i></div>
+        <div>
+          <h2 class="card-title">Identity</h2>
+          <p class="text-sm text-base-content/60">The user's contact details and how they'll be identified in the system</p>
+        </div>
+      </div>
+      <div class="divider my-0"></div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="flex flex-col gap-1 md:col-span-2">
+          <label for="email" class="text-sm font-medium">Email <span class="text-error">*</span></label>
+          <label class="input w-full" id="email-wrap">
+            <i data-icon="mail" class="size-4 opacity-60"></i>
+            <input id="email" type="email" placeholder="user@example.com" value="alice@example.com" required aria-describedby="email-hint email-err">
+          </label>
+          <p id="email-hint" class="text-xs text-base-content/60">Used for sign-in and notifications</p>
+          <p id="email-err" class="label-text-alt text-error text-xs" hidden>Email is required</p>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="full-name" class="text-sm font-medium">Full name</label>
+          <label class="input w-full">
+            <i data-icon="user" class="size-4 opacity-60"></i>
+            <input id="full-name" type="text" maxlength="120" placeholder="Alice Example" value="Alice Example" aria-describedby="name-hint">
+          </label>
+          <p id="name-hint" class="text-xs text-base-content/60">Up to 120 characters</p>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="phone" class="text-sm font-medium">Phone</label>
+          <label class="input w-full">
+            <i data-icon="phone" class="size-4 opacity-60"></i>
+            <input id="phone" type="tel" placeholder="+14155550100" value="+14155550123" aria-describedby="phone-hint">
+          </label>
+          <p id="phone-hint" class="text-xs text-base-content/60">Optional · E.164 format, e.g. +14155550100</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Security actions (edit only) -->
+  <div class="card bg-base-100 shadow-lg border-t-4 border-error">
+    <div class="card-body gap-4">
+      <div class="flex items-start gap-3">
+        <div class="rounded-lg bg-error/10 text-error p-2"><i data-icon="shield-alert" class="size-5"></i></div>
+        <div>
+          <h2 class="card-title">Security actions</h2>
+          <p class="text-sm text-base-content/60">Ban or reset password for this user. Changes take effect on their next sign-in.</p>
+        </div>
+      </div>
+      <div class="divider my-0"></div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="rounded-box border border-base-300 p-4 flex items-center justify-between gap-4">
+          <div class="flex items-start gap-3">
+            <span id="status-icon" class="text-success mt-0.5"><i data-icon="shield-check" class="size-5"></i></span>
+            <div>
+              <label for="banned" class="font-medium cursor-pointer">Account status: <span id="status-label">Active</span></label>
+              <p class="text-xs text-base-content/60">Banned users cannot sign in until reinstated</p>
+            </div>
+          </div>
+          <input id="banned" type="checkbox" class="toggle toggle-error">
+        </div>
+        <div class="rounded-box border border-base-300 p-4 flex items-center justify-between gap-4">
+          <div class="flex items-start gap-3">
+            <span class="text-warning mt-0.5"><i data-icon="key-round" class="size-5"></i></span>
+            <div>
+              <p class="font-medium">Reset password</p>
+              <p class="text-xs text-base-content/60">Force a new password</p>
+            </div>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline btn-warning" data-toast="Password reset email sent to alice@example.com">Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Authorisation -->
+  <div class="card bg-base-100 shadow-lg border-t-4 border-secondary">
+    <div class="card-body gap-4">
+      <div class="flex items-start gap-3">
+        <div class="rounded-lg bg-secondary/10 text-secondary p-2"><i data-icon="shield" class="size-5"></i></div>
+        <div>
+          <h2 class="card-title">Authorisation</h2>
+          <p class="text-sm text-base-content/60">What this user is allowed to do inside the CMS</p>
+        </div>
+      </div>
+      <div class="divider my-0"></div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="flex flex-col gap-1">
+          <label for="role" class="text-sm font-medium">Role <span class="text-error">*</span></label>
+          <select id="role" class="select w-full" aria-describedby="role-hint">
+            <option value="admin">Administrator</option>
+            <option value="writer" selected>Writer</option>
+          </select>
+          <p id="role-hint" class="text-xs text-base-content/60">Administrators can manage users and all content</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+<div data-fab data-cancel="users.html" data-saved="User saved"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+$('#email').addEventListener('blur', (e) => {
+  const bad = !e.target.value.trim();
+  $('#email-wrap').classList.toggle('input-error', bad);
+  e.target.setAttribute('aria-invalid', String(bad));
+  $('#email-err').hidden = !bad;
+});
+$('#banned').addEventListener('change', (e) => {
+  const banned = e.target.checked;
+  $('#status-label').textContent = banned ? 'Banned' : 'Active';
+  const ic = $('#status-icon');
+  ic.className = (banned ? 'text-error' : 'text-success') + ' mt-0.5';
+  ic.innerHTML = icon(banned ? 'shield-alert' : 'shield-check', 'size-5');
+});
+</script>
+</body>
+</html>

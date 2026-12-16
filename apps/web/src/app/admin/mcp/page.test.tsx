@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { toast } from 'sonner';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +18,8 @@ vi.mock('@/auth/AuthContext', () => ({
 vi.mock('@/infrastructure/utilities.auth', () => ({
   getAuthHeaders: async () => ({ Authorization: 'Bearer gotrue', 'Content-Type': 'application/json' }),
 }));
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock('@/config/api.config', () => ({
   getApiUrl: (path: string) => path,
@@ -167,4 +170,67 @@ describe('MCP connect page', () => {
     expect(await navigator.clipboard.readText()).toBe('/mcp');
   });
 
+
+  // AC-29
+  it('ac29_copies_the_server_url_with_a_toast_and_reports_clipboard_failure', async () => {
+    const user = userEvent.setup();
+    vi.mocked(toast.success).mockReset();
+    vi.mocked(toast.error).mockReset();
+    renderPage();
+    expect(screen.getByLabelText('MCP server URL')).toHaveValue('/mcp');
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.click(screen.getByRole('button', { name: 'Copy MCP server URL' }));
+    expect(write).toHaveBeenCalledWith('/mcp');
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Copied'));
+
+    write.mockRejectedValueOnce(new Error('denied'));
+    await user.click(screen.getByRole('button', { name: 'Copy MCP server URL' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    write.mockRestore();
+  });
+
+  // AC-30
+  it('ac30_renders_the_three_production_steps_with_the_authorization_link', () => {
+    renderPage();
+    const steps = screen.getByRole('list', { name: 'Connect steps' });
+    const items = within(steps).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent('Add the URL as a remote MCP server in your app.');
+    expect(items[1]).toHaveTextContent('Your app opens a browser window: sign in and click Allow.');
+    expect(items[2]).toHaveTextContent('Done. The app appears under Connected apps on the Authorization page.');
+    expect(within(steps).getByRole('link', { name: 'Authorization' })).toHaveAttribute('href', '/admin/authorization');
+  });
+
+  // AC-31
+  it('ac31_every_client_tab_uses_the_real_url_and_arrow_keys_move_between_tabs', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const tabs = within(screen.getByRole('tablist', { name: 'Client setup' })).getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Claude Desktop', 'Claude Code', 'Cursor', 'Generic']);
+    for (const tab of tabs) {
+      await user.click(tab);
+      expect(tab).toHaveAttribute('aria-selected', 'true');
+      const panel = screen.getByRole('tabpanel');
+      expect(panel).toHaveTextContent('/mcp');
+      expect(panel.textContent).not.toMatch(/example\.com/);
+    }
+    await user.click(tabs[0]);
+    await user.keyboard('{ArrowRight}');
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+    expect(tabs[1]).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    expect(tabs[0]).toHaveFocus();
+    expect(screen.getByText('Snippets are illustrative. Menu names and file paths can differ between app versions.')).toBeInTheDocument();
+  });
+
+  // AC-32
+  it('ac32_links_to_connected_apps_and_keeps_the_technical_details', () => {
+    renderPage();
+    expect(screen.getByRole('link', { name: 'View connected apps' })).toHaveAttribute('href', '/admin/authorization');
+    expect(screen.getByRole('link', { name: 'View connected apps' })).toHaveClass('min-h-11');
+    const details = screen.getByText('Technical details').closest('details')!;
+    expect(details).toHaveTextContent('/.well-known/oauth-protected-resource/mcp');
+    expect(details).toHaveTextContent(/Upgrade note: the MCP initialize call requires a Bearer token/);
+  });
 });

@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authorization · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="authorization" data-crumbs="Authorization">
+  <div class="mx-auto max-w-4xl flex flex-col gap-6">
+
+    <!-- Header -->
+    <header class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+      <div class="min-w-0">
+        <h1 class="text-2xl font-bold">Authorization</h1>
+        <p class="text-base-content/70 mt-1">Apps and credentials that can act on your CMS on your behalf.</p>
+      </div>
+      <a id="connect-btn" href="mcp-connect.html" class="btn btn-outline self-start sm:self-auto">
+        <i data-icon="plug" class="size-4"></i>Connect an app
+      </a>
+    </header>
+
+    <!-- Connected apps -->
+    <section aria-labelledby="apps-title" class="bg-base-100 rounded-box border border-base-300">
+      <div class="flex items-center gap-2 px-4 sm:px-6 py-4 border-b border-base-300">
+        <h2 id="apps-title" class="font-semibold text-lg">Connected apps</h2>
+        <span id="apps-count" class="badge badge-sm badge-ghost" aria-label="3 apps">3</span>
+      </div>
+      <ul id="apps" class="divide-y divide-base-300"></ul>
+      <div id="apps-empty" hidden class="flex flex-col items-center text-center gap-3 px-6 py-12">
+        <div class="size-12 rounded-full bg-base-200 text-base-content/70 grid place-items-center">
+          <i data-icon="plug" class="size-6"></i>
+        </div>
+        <div>
+          <p class="font-semibold">No connected apps</p>
+          <p class="text-sm text-base-content/70 mt-1">Apps you connect through MCP appear here.</p>
+        </div>
+        <a href="mcp-connect.html" class="btn btn-sm btn-ghost">Go to MCP connect<i data-icon="arrow-right" class="size-4"></i></a>
+      </div>
+    </section>
+
+    <!-- Fallback credentials -->
+    <details id="fallback" class="group bg-base-100 rounded-box border border-base-300">
+      <summary class="flex items-center gap-3 px-4 sm:px-6 py-4 cursor-pointer list-none rounded-box [&::-webkit-details-marker]:hidden">
+        <span class="size-10 shrink-0 rounded-field bg-base-200 text-base-content/80 grid place-items-center">
+          <i data-icon="key-round" class="size-5"></i>
+        </span>
+        <span class="flex-1 min-w-0">
+          <span class="block font-semibold text-lg">Fallback credentials</span>
+          <span class="block text-sm text-base-content/70">For apps without OAuth support</span>
+        </span>
+        <i data-icon="chevron-down" class="size-5 text-base-content/70 transition-transform group-open:rotate-180"></i>
+      </summary>
+
+      <div class="px-4 sm:px-6 pb-6 pt-2 flex flex-col gap-4 border-t border-base-300">
+        <div class="flex flex-col sm:flex-row sm:items-center gap-3 pt-4">
+          <p class="text-sm text-base-content/80 flex-1 flex items-start gap-2">
+            <i data-icon="info" class="size-4 mt-0.5 text-info shrink-0"></i>
+            <span>Short-lived mcp_ credential (TTL 8 hours) for apps that cannot use OAuth. Treat it like a password.</span>
+          </p>
+          <button id="issue" type="button" class="btn btn-primary btn-sm self-start sm:self-auto">
+            <i data-icon="key-round" class="size-4"></i>Issue MCP credential
+          </button>
+        </div>
+
+        <!-- One-time reveal -->
+        <div id="issued" hidden role="region" aria-labelledby="issued-title" class="alert alert-success alert-soft">
+          <div class="w-full flex flex-col gap-3">
+            <div class="flex items-center gap-2">
+              <i data-icon="shield-check" class="size-5"></i>
+              <h3 id="issued-title" class="font-semibold">MCP credential (shown once)</h3>
+            </div>
+            <label for="cred-value" class="sr-only">MCP credential</label>
+            <div class="join w-full">
+              <input id="cred-value" type="text" readonly autocomplete="off" spellcheck="false" class="input join-item flex-1 min-w-0 font-mono bg-base-100 text-base-content" value="">
+              <button id="cred-eye" type="button" class="btn join-item btn-square" aria-label="Hide credential">
+                <i data-icon="eye-off" class="size-4"></i>
+              </button>
+              <button id="cred-copy" type="button" class="btn join-item">
+                <i data-icon="copy" class="size-4"></i>Copy
+              </button>
+            </div>
+            <p class="text-sm flex items-start gap-2">
+              <i data-icon="alert-triangle" class="size-4 mt-0.5 shrink-0"></i>
+              <span>Copy it now — you won't be able to see it again.</span>
+            </p>
+            <div class="flex justify-end">
+              <button id="cred-done" type="button" class="btn btn-sm btn-success">
+                <i data-icon="check" class="size-4"></i>I've copied it
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto rounded-box border border-base-300">
+          <table class="table table-sm">
+            <caption class="sr-only">Fallback credentials</caption>
+            <thead>
+              <tr>
+                <th scope="col">Credential</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="hidden sm:table-cell">Created</th>
+                <th scope="col">Expires</th>
+                <th scope="col" class="text-right"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody id="creds"></tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <!-- Revoke confirm (apps + credentials) -->
+  <dialog id="dlg-revoke" class="modal" aria-labelledby="revoke-title" aria-describedby="revoke-body">
+    <div class="modal-box">
+      <div class="flex items-start gap-4">
+        <div class="size-10 shrink-0 rounded-full bg-error/10 text-error grid place-items-center">
+          <i data-icon="shield-alert" class="size-5"></i>
+        </div>
+        <div class="min-w-0">
+          <h3 id="revoke-title" class="font-bold text-lg"></h3>
+          <p id="revoke-body" class="pt-2 text-sm text-base-content/80"></p>
+        </div>
+      </div>
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button id="revoke-confirm" type="button" class="btn btn-error"><i data-icon="trash" class="size-4"></i>Revoke</button>
+      </div>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button type="submit">close</button></form>
+  </dialog>
+</main>
+
+<script>
+(function () {
+  var apps = [
+    { id: 1, name: 'Claude Desktop', verified: true, connected: '2025-02-14', used: '2025-03-03 16:42' },
+    { id: 2, name: 'Cursor', verified: false, connected: '2025-02-27', used: '2025-03-01 09:05' },
+    { id: 3, name: 'Acme Notes Bot', verified: false, connected: '2025-03-02', used: null }
+  ];
+  var creds = [
+    { id: 1, last4: 'k3Fq', status: 'active', created: '2025-03-02 10:14', expires: '2025-03-02 18:14' },
+    { id: 2, last4: '9wLd', status: 'expired', created: '2025-02-20 08:30', expires: '2025-02-20 16:30' },
+    { id: 3, last4: 'T2vA', status: 'revoked', created: '2025-02-11 13:02', expires: '2025-02-11 21:02' }
+  ];
+  var STATUS = {
+    active: ['badge-success', 'check', 'Active'],
+    expired: ['badge-ghost', 'clock', 'Expired'],
+    revoked: ['badge-error', 'x', 'Revoked']
+  };
+  var $ = function (s) { return document.querySelector(s); };
+  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var credLabel = function (c) { return 'mcp_xxxx…' + c.last4; };
+  var pending = null;
+
+  function renderApps() {
+    $('#apps').innerHTML = apps.map(function (a) {
+      var badge = a.verified
+        ? '<span class="badge badge-sm badge-success badge-outline gap-1 text-base-content [&_svg]:text-success">' + icon('shield-check', 'size-3') + 'verified by your admin</span>'
+        : '<span class="badge badge-sm badge-warning badge-outline gap-1 text-base-content [&_svg]:text-warning">' + icon('alert-triangle', 'size-3') + 'not verified</span>';
+      return '<li class="flex flex-col sm:flex-row sm:items-center gap-3 px-4 sm:px-6 py-4">' +
+        '<div class="flex items-start gap-3 flex-1 min-w-0">' +
+          '<div class="size-10 shrink-0 rounded-field bg-base-200 border border-base-300 grid place-items-center font-bold" aria-hidden="true">' + esc(a.name.charAt(0)) + '</div>' +
+          '<div class="min-w-0">' +
+            '<div class="flex flex-wrap items-center gap-x-2 gap-y-1"><span class="font-medium">' + esc(a.name) + '</span>' + badge + '</div>' +
+            '<p class="text-sm text-base-content/70 mt-1">Connected ' + a.connected + ' · Last used ' + (a.used || 'Never') + '</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="flex flex-wrap gap-2 pl-13 sm:pl-0 sm:shrink-0">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-approve="' + a.id + '" aria-label="' + (a.verified ? 'Remove approval for ' : 'Approve ') + esc(a.name) + '">' + (a.verified ? 'Remove approval' : 'Approve') + '</button>' +
+          '<button type="button" class="btn btn-outline btn-error btn-sm" data-revoke="' + a.id + '" aria-label="Revoke ' + esc(a.name) + '">Revoke</button>' +
+        '</div>' +
+      '</li>';
+    }).join('');
+    $('#apps-empty').hidden = apps.length > 0;
+    $('#apps').hidden = apps.length === 0;
+    $('#apps-count').textContent = apps.length;
+    $('#apps-count').setAttribute('aria-label', apps.length + (apps.length === 1 ? ' app' : ' apps'));
+  }
+
+  function renderCreds() {
+    $('#creds').innerHTML = creds.map(function (c) {
+      var s = STATUS[c.status];
+      return '<tr>' +
+        '<td><code class="font-mono text-sm whitespace-nowrap">' + esc(credLabel(c)) + '</code></td>' +
+        '<td><span class="badge badge-sm ' + s[0] + ' gap-1 whitespace-nowrap">' + icon(s[1], 'size-3') + s[2] + '</span></td>' +
+        '<td class="hidden sm:table-cell whitespace-nowrap text-base-content/80">' + c.created + '</td>' +
+        '<td class="whitespace-nowrap text-base-content/80">' + c.expires + '</td>' +
+        '<td class="text-right">' + (c.status === 'active'
+          ? '<button type="button" class="btn btn-outline btn-sm" data-cred="' + c.id + '" aria-label="Revoke credential ' + esc(credLabel(c)) + '">Revoke</button>'
+          : '<span class="sr-only">No actions</span>') + '</td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  // ---- revoke confirm (shared) ----
+  var dlg = $('#dlg-revoke');
+  function askRevoke(opener, item, kind) {
+    pending = { item: item, kind: kind };
+    if (kind === 'app') {
+      $('#revoke-title').textContent = 'Revoke access for ' + item.name + '?';
+      $('#revoke-body').textContent = 'The app loses access right away and must be connected again to use your CMS.';
+    } else {
+      $('#revoke-title').textContent = 'Revoke credential ' + credLabel(item) + '?';
+      $('#revoke-body').textContent = 'Apps using this credential lose access right away. You can issue a new one at any time.';
+    }
+    dlg._opener = opener; // Cancel / Esc returns focus here (handled by the shell)
+    dlg.showModal();
+  }
+  dlg.addEventListener('close', function () { pending = null; });
+
+  $('#revoke-confirm').addEventListener('click', function () {
+    var p = pending;
+    dlg._opener = null; // we place focus ourselves
+    dlg.close();
+    if (!p) return;
+    if (p.kind === 'app') {
+      var idx = apps.indexOf(p.item);
+      apps.splice(idx, 1);
+      renderApps();
+      toast('Access revoked for ' + p.item.name);
+      var next = document.querySelectorAll('#apps [data-revoke]')[idx];
+      (next || $('#connect-btn')).focus();
+    } else {
+      p.item.status = 'revoked';
+      renderCreds();
+      toast('Credential revoked');
+      $('#issue').focus();
+    }
+  });
+
+  $('#apps').addEventListener('click', function (e) {
+    var ap = e.target.closest('[data-approve]');
+    if (ap) {
+      var a = apps.find(function (x) { return x.id === +ap.dataset.approve; });
+      a.verified = !a.verified;
+      renderApps();
+      toast(a.verified ? a.name + ' approved' : 'Approval removed for ' + a.name);
+      $('[data-approve="' + a.id + '"]').focus();
+      return;
+    }
+    var rv = e.target.closest('[data-revoke]');
+    if (rv) askRevoke(rv, apps.find(function (x) { return x.id === +rv.dataset.revoke; }), 'app');
+  });
+
+  $('#creds').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-cred]');
+    if (b) askRevoke(b, creds.find(function (c) { return c.id === +b.dataset.cred; }), 'cred');
+  });
+
+  // ---- issue + one-time reveal ----
+  var input = $('#cred-value'), eye = $('#cred-eye');
+  function setMasked(masked) {
+    input.type = masked ? 'password' : 'text';
+    eye.setAttribute('aria-label', masked ? 'Show credential' : 'Hide credential');
+    eye.innerHTML = icon(masked ? 'eye' : 'eye-off', 'size-4');
+  }
+
+  $('#issue').addEventListener('click', function () {
+    var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', last4 = '';
+    for (var i = 0; i < 4; i++) last4 += chars.charAt(Math.floor(Math.random() * chars.length));
+    creds.unshift({ id: Date.now(), last4: last4, status: 'active', created: '2025-03-04 09:30', expires: '2025-03-04 17:30' });
+    renderCreds();
+    input.value = 'mcp_xxxxxxxxxxxxxxxxxxxx' + last4; // illustrative value
+    setMasked(false);
+    $('#issued').hidden = false;
+    input.focus(); input.select();
+    toast('MCP credential issued');
+  });
+
+  eye.addEventListener('click', function () { setMasked(input.type === 'text'); });
+
+  $('#cred-copy').addEventListener('click', function () {
+    var btn = this;
+    try { navigator.clipboard.writeText(input.value).catch(function () {}); } catch (e) {}
+    if (!btn._icon) btn._icon = btn.querySelector('svg').outerHTML;
+    btn.querySelector('svg').outerHTML = icon('check', 'size-4');
+    clearTimeout(btn._t);
+    btn._t = setTimeout(function () { btn.querySelector('svg').outerHTML = btn._icon; }, 1500);
+    toast('Copied to clipboard');
+  });
+
+  $('#cred-done').addEventListener('click', function () {
+    input.value = ''; // gone for good: there is no way to reveal it again
+    setMasked(false);
+    $('#issued').hidden = true;
+    $('#issue').focus();
+    toast("Credential hidden. It can't be shown again.", 'info');
+  });
+
+  renderApps();
+  renderCreds();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP connect · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="mcp">
+  <div class="mx-auto w-full max-w-3xl flex flex-col gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">MCP connect</h1>
+      <p class="text-base-content/60">Let AI apps read and edit your CMS content on your behalf.</p>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300 shadow-sm">
+      <div class="card-body gap-5">
+        <h2 class="card-title"><i data-icon="plug" class="size-5 text-primary"></i>Connect an app</h2>
+
+        <div class="flex flex-col gap-1">
+          <label for="mcp-url" class="text-sm font-medium">MCP server URL</label>
+          <div class="join w-full">
+            <input id="mcp-url" type="text" readonly class="input join-item flex-1 min-w-0 font-mono" value="https://cms.example.com/mcp">
+            <button type="button" class="btn join-item" data-toast="Copied to clipboard"><i data-icon="copy"></i>Copy</button>
+          </div>
+        </div>
+
+        <ol class="flex flex-col gap-3">
+          <li class="flex items-start gap-3">
+            <span class="flex size-7 flex-none items-center justify-center rounded-full bg-primary text-primary-content text-sm font-semibold" aria-hidden="true">1</span>
+            <p class="pt-0.5">Add the URL as a remote MCP server in your app.</p>
+          </li>
+          <li class="flex items-start gap-3">
+            <span class="flex size-7 flex-none items-center justify-center rounded-full bg-primary text-primary-content text-sm font-semibold" aria-hidden="true">2</span>
+            <p class="pt-0.5">Your app opens a browser window: sign in and click Allow.</p>
+          </li>
+          <li class="flex items-start gap-3">
+            <span class="flex size-7 flex-none items-center justify-center rounded-full bg-primary text-primary-content text-sm font-semibold" aria-hidden="true">3</span>
+            <p class="pt-0.5">Done. The app appears under <a href="authorization.html" class="link link-primary font-semibold">Connected apps</a> on the Authorization page.</p>
+          </li>
+        </ol>
+
+        <details class="collapse collapse-arrow border border-base-300 bg-base-200/50">
+          <summary class="collapse-title text-sm font-medium flex items-center gap-2"><i data-icon="info" class="size-4"></i>Technical details</summary>
+          <div class="collapse-content text-sm text-base-content/70">
+            <p>The MCP server uses the OAuth 2.1 authorization code flow with PKCE. Apps register themselves through dynamic client registration, so there is no client ID or secret to copy. Access tokens are scoped to the signed-in user: an app can only do what your account is allowed to do, and you can revoke it at any time on the Authorization page.</p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+</main>
+</body>
+</html>

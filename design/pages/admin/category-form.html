@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create Category · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="categories" data-crumbs="Categories|categories.html > Create Category" class="flex flex-col gap-4">
+  <div>
+    <h1 class="text-2xl font-bold">Create Category</h1>
+    <p class="text-base-content/60">Add a new category to organize your content</p>
+  </div>
+
+  <div role="note" class="alert alert-info alert-soft text-sm">
+    <i data-icon="info" class="size-5"></i>
+    <span>Edit variant: title "Edit Category" / "Update category details and translations". Fields are pre-filled with the saved values; everything else is the same.</span>
+  </div>
+
+  <!-- Basic Information -->
+  <div class="card bg-base-100 shadow-lg border-t-4 border-primary">
+    <div class="card-body gap-4">
+      <div class="flex items-start gap-3">
+        <div class="rounded-lg bg-primary/10 text-primary p-2"><i data-icon="folder" class="size-5"></i></div>
+        <div>
+          <h2 class="card-title">Basic Information</h2>
+          <p class="text-sm text-base-content/60">Set the display name and type for this category</p>
+        </div>
+      </div>
+      <div class="divider my-0"></div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="flex flex-col gap-1">
+          <label for="name" class="text-sm font-medium">Display Name <span class="text-error">*</span></label>
+          <input id="name" type="text" class="input w-full" placeholder="e.g., Technology" required aria-describedby="name-err">
+          <p id="name-err" class="label-text-alt text-error text-xs" hidden>Display name is required</p>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="type" class="text-sm font-medium">Category Type <span class="text-error">*</span></label>
+          <select id="type" class="select w-full" required>
+            <option value="Blog" selected>Blog</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tags -->
+  <div class="card bg-base-100 shadow-lg border-t-4 border-accent">
+    <div class="card-body gap-4">
+      <div class="flex items-start gap-3">
+        <div class="rounded-lg bg-accent/10 text-accent p-2"><i data-icon="tag" class="size-5"></i></div>
+        <div>
+          <h2 class="card-title">Tags <span class="badge badge-accent badge-outline badge-sm">Optional</span></h2>
+          <p class="text-sm text-base-content/60">Add tags to help organize and filter categories</p>
+        </div>
+      </div>
+      <div class="divider my-0"></div>
+      <div class="flex flex-col gap-1">
+        <label for="tag-input" class="text-sm font-medium">Tags</label>
+        <div class="input w-full h-auto min-h-10 flex flex-wrap items-center gap-1 py-1.5">
+          <span id="tag-chips" class="contents"></span>
+          <input id="tag-input" type="text" class="flex-1 min-w-32" placeholder="Type a tag...">
+        </div>
+        <p class="text-xs text-base-content/60">Press Enter to add a tag</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Translations -->
+  <div class="card bg-base-100 shadow-lg border-t-4 border-secondary">
+    <div class="card-body gap-4">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="flex items-start gap-3">
+          <div class="rounded-lg bg-secondary/10 text-secondary p-2"><i data-icon="globe" class="size-5"></i></div>
+          <div>
+            <h2 class="card-title">Translations</h2>
+            <p class="text-sm text-base-content/60">Add translations for different languages</p>
+          </div>
+        </div>
+        <button type="button" id="add-lang" class="btn btn-sm btn-secondary btn-outline"><i data-icon="plus"></i>Add Language</button>
+      </div>
+      <div class="divider my-0"></div>
+      <div id="tr-tabs" role="tablist" class="tabs tabs-box w-fit max-w-full overflow-x-auto"></div>
+      <div id="tr-panel" role="tabpanel"></div>
+      <div id="tr-empty" class="flex flex-col items-center gap-3 rounded-box border-2 border-dashed border-base-300 py-10 text-center" hidden>
+        <i data-icon="globe" class="size-8 opacity-40"></i>
+        <p class="text-base-content/60">No translations added yet</p>
+        <button type="button" id="add-first" class="btn btn-sm btn-secondary"><i data-icon="plus"></i>Add first translation</button>
+      </div>
+    </div>
+  </div>
+</main>
+<div data-fab data-cancel="categories.html" data-saved="Category saved"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// validate on blur
+$('#name').addEventListener('blur', (e) => {
+  const bad = !e.target.value.trim();
+  e.target.classList.toggle('input-error', bad);
+  e.target.setAttribute('aria-invalid', String(bad));
+  $('#name-err').hidden = !bad;
+});
+
+// tags chip input
+let tagList = ['tech', 'software'];
+function renderTags() {
+  $('#tag-chips').innerHTML = tagList.map((t, i) => `<span class="badge badge-accent badge-outline gap-1">${esc(t)}<button type="button" class="cursor-pointer" data-rm="${i}" aria-label="Remove tag ${esc(t)}">${icon('x', 'size-3')}</button></span>`).join('');
+}
+$('#tag-input').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const v = e.target.value.trim().toLowerCase();
+  if (v && !tagList.includes(v)) tagList.push(v);
+  e.target.value = ''; renderTags();
+});
+$('#tag-chips').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-rm]');
+  if (b) { tagList.splice(+b.dataset.rm, 1); renderTags(); $('#tag-input').focus(); }
+});
+
+// translations
+const LANGS = [['vi', 'Vietnamese'], ['ja', 'Japanese'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
+let tr = [{ code: 'vi', name: 'Công nghệ' }];
+let current = 0;
+function renderTr() {
+  const none = tr.length === 0;
+  $('#tr-empty').hidden = !none; $('#tr-tabs').hidden = none; $('#tr-panel').hidden = none;
+  $('#add-lang').disabled = tr.length >= LANGS.length;
+  if (none) return;
+  current = Math.min(current, tr.length - 1);
+  $('#tr-tabs').innerHTML = tr.map((t, i) => `<button type="button" role="tab" class="tab ${i === current ? 'tab-active' : ''}" aria-selected="${i === current}" data-tab="${i}">${t.code.toUpperCase()}</button>`).join('');
+  const t = tr[current];
+  const opts = LANGS.filter(([c]) => c === t.code || !tr.some((x) => x.code === c))
+    .map(([c, n]) => `<option value="${c}" ${c === t.code ? 'selected' : ''}>${n} (${c})</option>`).join('');
+  $('#tr-panel').innerHTML = `
+    <div class="rounded-box border border-base-300 p-4 flex flex-col gap-4">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="font-semibold">Translation #${current + 1}</h3>
+        <button type="button" class="btn btn-ghost btn-sm text-error" id="tr-remove">${icon('trash')}Remove</button>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="flex flex-col gap-1">
+          <label for="tr-lang" class="text-sm font-medium">Language <span class="text-error">*</span></label>
+          <select id="tr-lang" class="select w-full">${opts}</select>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="tr-name" class="text-sm font-medium">Translated Name <span class="text-error">*</span></label>
+          <input id="tr-name" type="text" class="input w-full" placeholder="Translated category name" value="${esc(t.name)}">
+        </div>
+      </div>
+    </div>`;
+}
+function addLang() {
+  const free = LANGS.find(([c]) => !tr.some((x) => x.code === c));
+  if (!free) return;
+  tr.push({ code: free[0], name: '' }); current = tr.length - 1; renderTr();
+}
+$('#add-lang').addEventListener('click', addLang);
+$('#add-first').addEventListener('click', addLang);
+$('#tr-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) { current = +b.dataset.tab; renderTr(); } });
+$('#tr-panel').addEventListener('click', (e) => {
+  if (e.target.closest('#tr-remove')) { tr.splice(current, 1); current = Math.max(0, current - 1); renderTr(); }
+});
+$('#tr-panel').addEventListener('change', (e) => { if (e.target.id === 'tr-lang') { tr[current].code = e.target.value; renderTr(); } });
+$('#tr-panel').addEventListener('input', (e) => { if (e.target.id === 'tr-name') tr[current].name = e.target.value; });
+
+renderTags();
+renderTr();
+</script>
+</body>
+</html>

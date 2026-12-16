@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Users · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="users" data-crumbs="Users" class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">Users</h1>
+      <p class="text-base-content/60">Manage administrator and writer accounts</p>
+    </div>
+    <a href="user-form.html" class="btn btn-primary"><i data-icon="plus"></i>New User</a>
+  </div>
+
+  <details class="collapse collapse-arrow bg-base-100 border border-base-300 shadow-sm" open>
+    <summary class="collapse-title font-medium flex items-center gap-2"><i data-icon="filter"></i>Filters <span id="filter-badge" class="badge badge-primary badge-sm" hidden></span></summary>
+    <div class="collapse-content">
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="input flex-1 min-w-56">
+          <i data-icon="search" class="size-4 opacity-60"></i>
+          <input id="q" type="search" placeholder="Search by email..." aria-label="Search by email">
+          <button type="button" id="q-clear" class="btn btn-ghost btn-xs btn-circle" aria-label="Clear search" hidden><i data-icon="x" class="size-3"></i></button>
+        </label>
+        <select id="f-role" class="select w-44" aria-label="Role">
+          <option value="">All Roles</option><option value="Administrator">Administrator</option><option value="Writer">Writer</option>
+        </select>
+        <button type="button" id="f-clear" class="btn btn-outline btn-sm">Clear</button>
+      </div>
+    </div>
+  </details>
+
+  <div class="card bg-base-100 border border-base-300 shadow-sm">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <thead>
+          <tr class="bg-base-200/50">
+            <th><button type="button" class="flex items-center gap-1" data-sort="email">Email <span data-arrow></span></button></th>
+            <th><button type="button" class="flex items-center gap-1" data-sort="name">Full name <span data-arrow></span></button></th>
+            <th>Phone</th>
+            <th><button type="button" class="flex items-center gap-1" data-sort="role">Role <span data-arrow></span></button></th>
+            <th>Status</th>
+            <th><button type="button" class="flex items-center gap-1" data-sort="created">Created <span data-arrow></span></button></th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div id="empty" class="flex flex-col items-center gap-3 py-16 text-center" hidden>
+      <div class="rounded-full bg-base-200 p-4"><i data-icon="users" class="size-8 opacity-60"></i></div>
+      <h2 class="font-semibold text-lg" id="empty-title">No users yet</h2>
+      <p class="text-base-content/60" id="empty-text">Get started by creating your first user</p>
+      <a href="user-form.html" class="btn btn-primary btn-sm" id="empty-cta"><i data-icon="plus"></i>Create User</a>
+    </div>
+    <div id="pager" class="flex flex-wrap items-center justify-between gap-3 border-t border-base-300 px-4 py-3">
+      <p class="text-sm text-base-content/70" id="pager-text"></p>
+      <div class="join">
+        <button type="button" class="join-item btn btn-sm" disabled>Previous</button>
+        <button type="button" class="join-item btn btn-sm btn-active" aria-current="page">1</button>
+        <button type="button" class="join-item btn btn-sm">2</button>
+        <button type="button" class="join-item btn btn-sm">3</button>
+        <button type="button" class="join-item btn btn-sm btn-disabled" tabindex="-1">...</button>
+        <button type="button" class="join-item btn btn-sm">5</button>
+        <button type="button" class="join-item btn btn-sm">Next</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const TOTAL = 42;
+const ME = 'admin@example.com';
+let data = [
+  { id: 1, email: 'admin@example.com', name: 'Admin User', phone: '+14155550100', role: 'Administrator', status: 'Active', created: '2025-01-08' },
+  { id: 2, email: 'writer@example.com', name: 'Wendy Writer', phone: '+14155550111', role: 'Writer', status: 'Active', created: '2025-02-14' },
+  { id: 3, email: 'alice@example.com', name: 'Alice Example', phone: '+14155550123', role: 'Writer', status: 'Active', created: '2025-03-02' },
+  { id: 4, email: 'bob@example.com', name: 'Bob Example', phone: '', role: 'Writer', status: 'Banned', created: '2025-03-19' },
+  { id: 5, email: 'carol.ops@example.com', name: 'Carol Nguyen', phone: '+84901234567', role: 'Administrator', status: 'Active', created: '2025-04-07' },
+  { id: 6, email: 'dan@example.com', name: 'Dan Tran', phone: '+14155550142', role: 'Writer', status: 'Active', created: '2025-05-21' },
+  { id: 7, email: 'erin@example.com', name: 'Erin Example', phone: '', role: 'Writer', status: 'Active', created: '2025-06-30' },
+  { id: 8, email: 'frank@example.com', name: 'Frank Example', phone: '+14155550177', role: 'Writer', status: 'Banned', created: '2025-08-11' },
+  { id: 9, email: 'grace@example.com', name: 'Grace Le', phone: '+84987654321', role: 'Administrator', status: 'Active', created: '2025-09-25' },
+  { id: 10, email: 'henry@example.com', name: '', phone: '', role: 'Writer', status: 'Active', created: '2025-11-03' }
+];
+let sort = { key: 'email', dir: 1 };
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const dash = '<span class="text-base-content/40">—</span>';
+
+function render() {
+  const q = $('#q').value.trim().toLowerCase(), role = $('#f-role').value;
+  const active = !!(q || role);
+  const rows = data.filter((u) => (!q || u.email.includes(q)) && (!role || u.role === role))
+    .sort((a, b) => a[sort.key].localeCompare(b[sort.key]) * sort.dir);
+  $('#rows').innerHTML = rows.map((u) => {
+    const me = u.email === ME;
+    const del = me
+      ? `<span title="You cannot delete your own account"><button type="button" class="btn btn-ghost btn-sm btn-square text-error" disabled aria-disabled="true" aria-label="Delete ${esc(u.email)} (you cannot delete your own account)">${icon('trash')}</button></span>`
+      : `<button type="button" class="btn btn-ghost btn-sm btn-square text-error" data-delete="user" data-name="${esc(u.email)}" data-id="${u.id}" aria-label="Delete ${esc(u.email)}">${icon('trash')}</button>`;
+    return `
+    <tr class="hover:bg-base-200/40" data-uid="${u.id}">
+      <td class="font-medium whitespace-nowrap">${esc(u.email)}${me ? ' <span class="badge badge-outline badge-sm ml-1">You</span>' : ''}</td>
+      <td class="text-sm">${u.name ? esc(u.name) : dash}</td>
+      <td class="text-sm font-mono whitespace-nowrap">${u.phone ? esc(u.phone) : dash}</td>
+      <td><span class="badge badge-sm ${u.role === 'Administrator' ? 'badge-primary' : 'badge-secondary'}">${u.role}</span></td>
+      <td><span class="badge badge-sm ${u.status === 'Active' ? 'badge-success' : 'badge-error'}">${u.status}</span></td>
+      <td class="text-sm whitespace-nowrap">${fmt(u.created)}</td>
+      <td class="text-right whitespace-nowrap">
+        <a href="user-form.html?edit=${u.id}" class="btn btn-ghost btn-sm btn-square" aria-label="Edit ${esc(u.email)}">${icon('pencil')}</a>
+        ${del}
+      </td>
+    </tr>`;
+  }).join('');
+  const badge = $('#filter-badge');
+  badge.hidden = !active; badge.textContent = `${rows.length} / ${data.length}`;
+  $('#q-clear').hidden = !q;
+  const none = rows.length === 0;
+  $('#empty').hidden = !none; $('#pager').hidden = none;
+  $('#empty-title').textContent = data.length ? 'No users match your filters' : 'No users yet';
+  $('#empty-text').textContent = data.length ? 'Try a different search or clear the filters' : 'Get started by creating your first user';
+  $('#empty-cta').hidden = data.length > 0;
+  $('#pager-text').textContent = active ? `Showing 1 to ${rows.length} of ${rows.length} users` : `Showing 1 to ${data.length} of ${TOTAL - (10 - data.length)} users`;
+  document.querySelectorAll('[data-sort]').forEach((b) => {
+    const on = b.dataset.sort === sort.key;
+    b.querySelector('[data-arrow]').innerHTML = icon(on ? (sort.dir > 0 ? 'chevron-up' : 'chevron-down') : 'chevrons-up-down', 'size-3 ' + (on ? '' : 'opacity-40'));
+    b.closest('th').setAttribute('aria-sort', on ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none');
+  });
+}
+function skeleton() {
+  $('#rows').innerHTML = Array.from({ length: 5 }, () => `<tr>${['w-44', 'w-28', 'w-28', 'w-24', 'w-14', 'w-24', 'w-16'].map((w) => `<td><div class="skeleton h-4 ${w}"></div></td>`).join('')}</tr>`).join('');
+  $('#pager').hidden = true;
+}
+document.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
+  sort = { key: b.dataset.sort, dir: sort.key === b.dataset.sort ? -sort.dir : 1 }; render();
+}));
+$('#q').addEventListener('input', render);
+$('#f-role').addEventListener('change', render);
+$('#q-clear').addEventListener('click', () => { $('#q').value = ''; render(); $('#q').focus(); });
+$('#f-clear').addEventListener('click', () => { $('#q').value = ''; $('#f-role').value = ''; render(); });
+document.addEventListener('row-deleted', () => { data = data.filter((u) => u.email === ME || document.querySelector(`[data-delete][data-id="${u.id}"]`)); render(); });
+skeleton();
+setTimeout(render, 600);
+</script>
+</body>
+</html>

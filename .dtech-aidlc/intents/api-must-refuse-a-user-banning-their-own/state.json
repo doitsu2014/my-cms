@@ -1,0 +1,37 @@
+{
+  "id": "api-must-refuse-a-user-banning-their-own",
+  "title": "API must refuse a user banning their own account (self-ban only blocked in admin UI)",
+  "parent": "modernize-the-admin-site-following-up-de",
+  "created": "2026-12-16T10:30:16.496Z",
+  "stage": "plan",
+  "stages": {
+    "plan": {
+      "status": "pending"
+    },
+    "design": {
+      "status": "pending"
+    },
+    "build": {
+      "status": "pending"
+    },
+    "test": {
+      "status": "pending"
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-16T10:30:16.497Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    }
+  ]
+}

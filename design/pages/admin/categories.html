@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Categories · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="categories" data-crumbs="Categories" class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">Categories</h1>
+      <p class="text-base-content/60">Manage your blog categories and organization</p>
+    </div>
+    <a href="category-form.html" class="btn btn-primary"><i data-icon="plus"></i>New Category</a>
+  </div>
+
+  <details class="collapse collapse-arrow bg-base-100 border border-base-300 shadow-sm" open>
+    <summary class="collapse-title font-medium flex items-center gap-2"><i data-icon="filter"></i>Filters <span id="filter-badge" class="badge badge-primary badge-sm" hidden></span></summary>
+    <div class="collapse-content">
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="input flex-1 min-w-56">
+          <i data-icon="search" class="size-4 opacity-60"></i>
+          <input id="q" type="search" placeholder="Search by name or slug..." aria-label="Search by name or slug">
+          <button type="button" id="q-clear" class="btn btn-ghost btn-xs btn-circle" aria-label="Clear search" hidden><i data-icon="x" class="size-3"></i></button>
+        </label>
+        <select id="f-type" class="select w-44" aria-label="Type">
+          <option value="">All Types</option><option value="Blog">Blog</option><option value="Other">Other</option>
+        </select>
+        <button type="button" id="f-clear" class="btn btn-outline btn-sm">Clear</button>
+      </div>
+    </div>
+  </details>
+
+  <div class="card bg-base-100 border border-base-300 shadow-sm">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <thead>
+          <tr class="bg-base-200/50">
+            <th><button type="button" class="flex items-center gap-1" data-sort="name">Name <span data-arrow></span></button></th>
+            <th><button type="button" class="flex items-center gap-1" data-sort="slug">Slug <span data-arrow></span></button></th>
+            <th><button type="button" class="flex items-center gap-1" data-sort="type">Type <span data-arrow></span></button></th>
+            <th>Created By</th>
+            <th>Tags</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div id="empty" class="flex flex-col items-center gap-3 py-16 text-center" hidden>
+      <div class="rounded-full bg-base-200 p-4"><i data-icon="folder" class="size-8 opacity-60"></i></div>
+      <h2 class="font-semibold text-lg" id="empty-title">No categories yet</h2>
+      <p class="text-base-content/60" id="empty-text">Get started by creating your first category</p>
+      <a href="category-form.html" class="btn btn-primary btn-sm" id="empty-cta"><i data-icon="plus"></i>Create Category</a>
+    </div>
+    <div id="pager" class="flex flex-wrap items-center justify-between gap-3 border-t border-base-300 px-4 py-3">
+      <p class="text-sm text-base-content/70" id="pager-text"></p>
+      <div class="join">
+        <button type="button" class="join-item btn btn-sm" disabled>Previous</button>
+        <button type="button" class="join-item btn btn-sm btn-active" aria-current="page">1</button>
+        <button type="button" class="join-item btn btn-sm">2</button>
+        <button type="button" class="join-item btn btn-sm">3</button>
+        <button type="button" class="join-item btn btn-sm btn-disabled" tabindex="-1">...</button>
+        <button type="button" class="join-item btn btn-sm">5</button>
+        <button type="button" class="join-item btn btn-sm">Next</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const TOTAL = 42;
+let data = [
+  { id: 1, name: 'Technology', slug: 'technology', type: 'Blog', by: 'admin@example.com', tags: ['tech', 'news', 'software', 'trends', 'ai'] },
+  { id: 2, name: 'Web Development', slug: 'web-development', type: 'Blog', by: 'admin@example.com', tags: ['javascript', 'css', 'html'] },
+  { id: 3, name: 'DevOps', slug: 'devops', type: 'Blog', by: 'writer@example.com', tags: ['ci', 'kubernetes'] },
+  { id: 4, name: 'Databases', slug: 'databases', type: 'Blog', by: 'admin@example.com', tags: ['postgres', 'sql', 'indexing', 'supabase'] },
+  { id: 5, name: 'Product Updates', slug: 'product-updates', type: 'Other', by: 'admin@example.com', tags: [] },
+  { id: 6, name: 'Security', slug: 'security', type: 'Blog', by: 'writer@example.com', tags: ['auth', 'oauth'] },
+  { id: 7, name: 'Tutorials', slug: 'tutorials', type: 'Blog', by: 'admin@example.com', tags: ['beginner', 'how-to'] },
+  { id: 8, name: 'Case Studies', slug: 'case-studies', type: 'Other', by: 'writer@example.com', tags: ['customers'] },
+  { id: 9, name: 'Open Source', slug: 'open-source', type: 'Blog', by: 'admin@example.com', tags: ['github', 'community', 'licenses'] },
+  { id: 10, name: 'Announcements', slug: 'announcements', type: 'Other', by: 'admin@example.com', tags: [] }
+];
+let sort = { key: 'name', dir: 1 };
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function tags(list) {
+  if (!list.length) return '<span class="text-sm text-base-content/50">No tags</span>';
+  const shown = list.slice(0, 3).map((t) => `<span class="badge badge-ghost badge-sm">${esc(t)}</span>`).join('');
+  return `<div class="flex flex-wrap gap-1">${shown}${list.length > 3 ? `<span class="badge badge-ghost badge-sm">+${list.length - 3}</span>` : ''}</div>`;
+}
+function render() {
+  const q = $('#q').value.trim().toLowerCase(), type = $('#f-type').value;
+  const active = !!(q || type);
+  const rows = data.filter((c) => (!q || c.name.toLowerCase().includes(q) || c.slug.includes(q)) && (!type || c.type === type))
+    .sort((a, b) => a[sort.key].localeCompare(b[sort.key]) * sort.dir);
+  $('#rows').innerHTML = rows.map((c) => `
+    <tr class="hover:bg-base-200/40">
+      <td class="font-medium">${esc(c.name)}</td>
+      <td><code class="rounded bg-base-200 px-2 py-0.5 text-xs">${esc(c.slug)}</code></td>
+      <td><span class="badge badge-sm ${c.type === 'Blog' ? 'badge-primary' : 'badge-secondary'}">${c.type}</span></td>
+      <td class="text-sm">${esc(c.by)}</td>
+      <td>${tags(c.tags)}</td>
+      <td class="text-right whitespace-nowrap">
+        <a href="category-form.html?edit=${c.id}" class="btn btn-ghost btn-sm btn-square" aria-label="Edit ${esc(c.name)}">${icon('pencil')}</a>
+        <button type="button" class="btn btn-ghost btn-sm btn-square text-error" data-delete="category" data-name="${esc(c.name)}" data-id="${c.id}" aria-label="Delete ${esc(c.name)}">${icon('trash')}</button>
+      </td>
+    </tr>`).join('');
+  const badge = $('#filter-badge');
+  badge.hidden = !active; badge.textContent = `${rows.length} / ${data.length}`;
+  $('#q-clear').hidden = !q;
+  const none = rows.length === 0;
+  $('#empty').hidden = !none; $('#pager').hidden = none;
+  $('#empty-title').textContent = data.length ? 'No categories match your filters' : 'No categories yet';
+  $('#empty-text').textContent = data.length ? 'Try a different search or clear the filters' : 'Get started by creating your first category';
+  $('#empty-cta').hidden = data.length > 0;
+  $('#pager-text').textContent = active ? `Showing 1 to ${rows.length} of ${rows.length} categories` : `Showing 1 to ${data.length} of ${TOTAL - (10 - data.length)} categories`;
+  document.querySelectorAll('[data-sort]').forEach((b) => {
+    const on = b.dataset.sort === sort.key;
+    b.querySelector('[data-arrow]').innerHTML = icon(on ? (sort.dir > 0 ? 'chevron-up' : 'chevron-down') : 'chevrons-up-down', 'size-3 ' + (on ? '' : 'opacity-40'));
+    b.closest('th').setAttribute('aria-sort', on ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none');
+  });
+}
+function skeleton() {
+  $('#rows').innerHTML = Array.from({ length: 5 }, () => `<tr>${['w-32', 'w-24', 'w-14', 'w-36', 'w-28', 'w-16'].map((w) => `<td><div class="skeleton h-4 ${w}"></div></td>`).join('')}</tr>`).join('');
+  $('#pager').hidden = true;
+}
+document.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
+  sort = { key: b.dataset.sort, dir: sort.key === b.dataset.sort ? -sort.dir : 1 }; render();
+}));
+$('#q').addEventListener('input', render);
+$('#f-type').addEventListener('change', render);
+$('#q-clear').addEventListener('click', () => { $('#q').value = ''; render(); $('#q').focus(); });
+$('#f-clear').addEventListener('click', () => { $('#q').value = ''; $('#f-type').value = ''; render(); });
+document.addEventListener('row-deleted', () => { data = data.filter((c) => document.querySelector(`[data-delete][data-id="${c.id}"]`)); render(); });
+skeleton();
+setTimeout(render, 600);
+</script>
+</body>
+</html>

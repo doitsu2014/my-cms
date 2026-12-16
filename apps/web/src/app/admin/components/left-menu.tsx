@@ -12,7 +12,7 @@ export default function LeftMenu() {
   const userAvatar = userInfo?.picture;
 
   return (
-    <aside className="bg-base-200 min-h-full w-64 p-4 flex flex-col">
+    <aside className="bg-base-200 min-h-full w-64 p-4 flex flex-col border-r border-base-300">
       {/* User Profile Card */}
       <div className="card bg-base-100 shadow-md mb-4">
         <div className="card-body p-4">
