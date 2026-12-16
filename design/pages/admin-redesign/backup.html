@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backup · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="backup" data-crumbs="Backup" class="flex flex-col gap-6 min-w-0">
+
+  <!-- Page header -->
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div class="min-w-0">
+      <div class="flex flex-wrap items-center gap-2">
+        <h1 class="text-2xl font-bold">Backup</h1>
+        <span class="badge badge-sm badge-ghost gap-1"><i data-icon="lock" class="size-3"></i>Admins only</span>
+      </div>
+      <p class="text-sm text-base-content/70 mt-1">Create a backup or restore from a backup package.</p>
+    </div>
+    <button type="button" id="open-create" class="btn btn-primary" data-open="dlg-create"><i data-icon="database-backup" class="size-4"></i>Create backup</button>
+  </div>
+
+  <!-- Status summary -->
+  <section aria-label="Backup status" class="flex flex-col gap-3">
+    <div class="bg-base-100 rounded-box border border-base-300 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 divide-base-300">
+      <div class="p-4 flex flex-col gap-1.5 sm:border-b lg:border-b-0 sm:border-r border-base-300">
+        <span class="text-xs font-medium uppercase tracking-wide text-base-content/60 flex items-center gap-1.5"><i data-icon="activity" class="size-3.5"></i>Health</span>
+        <div id="health-badge"></div>
+        <span id="health-text" class="text-xs text-base-content/70"></span>
+      </div>
+      <div class="p-4 flex flex-col gap-1.5 sm:border-b lg:border-b-0 lg:border-r border-base-300 min-w-0">
+        <span class="text-xs font-medium uppercase tracking-wide text-base-content/60 flex items-center gap-1.5"><i data-icon="history" class="size-3.5"></i>Last successful backup</span>
+        <span id="last-date" class="text-lg font-semibold tabular-nums"></span>
+        <span id="last-ref" class="text-xs font-mono text-base-content/70 od-truncate"></span>
+      </div>
+      <div class="p-4 flex flex-col gap-1.5 sm:border-r border-base-300">
+        <span class="text-xs font-medium uppercase tracking-wide text-base-content/60 flex items-center gap-1.5"><i data-icon="server" class="size-3.5"></i>Instances</span>
+        <span class="text-lg font-semibold">3</span>
+        <span class="flex flex-wrap gap-1"><span class="badge badge-outline badge-xs">local</span><span class="badge badge-outline badge-xs">staging</span><span class="badge badge-outline badge-xs">production</span></span>
+      </div>
+      <div class="p-4 flex flex-col gap-1.5">
+        <span class="text-xs font-medium uppercase tracking-wide text-base-content/60 flex items-center gap-1.5"><i data-icon="list-checks" class="size-3.5"></i>Jobs in last 7 days</span>
+        <span id="jobs-count" class="text-lg font-semibold tabular-nums"></span>
+        <span id="jobs-breakdown" class="text-xs text-base-content/70"></span>
+      </div>
+    </div>
+    <div id="health-alert" role="status" aria-live="polite"></div>
+  </section>
+
+  <!-- Tabs -->
+  <div class="flex flex-col gap-4">
+    <div role="tablist" aria-label="Backup sections" class="tabs tabs-border">
+      <button type="button" role="tab" id="tab-backups" class="tab gap-2 tab-active" aria-selected="true" aria-controls="panel-backups"><i data-icon="list-checks" class="size-4"></i>Backups</button>
+      <button type="button" role="tab" id="tab-restore" class="tab gap-2" aria-selected="false" aria-controls="panel-restore" tabindex="-1"><i data-icon="archive-restore" class="size-4"></i>Restore</button>
+    </div>
+
+    <!-- Backups panel -->
+    <section id="panel-backups" role="tabpanel" aria-labelledby="tab-backups" class="bg-base-100 rounded-box border border-base-300">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-base-300">
+        <h2 class="font-semibold">Backup jobs</h2>
+        <p class="flex items-center gap-2 text-xs text-base-content/70">
+          <span class="relative flex size-2" aria-hidden="true"><span class="absolute inline-flex size-full rounded-full bg-success opacity-75 motion-safe:animate-ping"></span><span class="relative inline-flex size-2 rounded-full bg-success"></span></span>
+          Updating automatically every 2 seconds.
+        </p>
+      </div>
+      <div id="jobs-host"></div>
+    </section>
+
+    <!-- Restore panel -->
+    <section id="panel-restore" role="tabpanel" aria-labelledby="tab-restore" class="bg-base-100 rounded-box border border-base-300" hidden>
+      <div class="px-4 py-3 border-b border-base-300 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="font-semibold">Restore from a backup package</h2>
+          <p class="text-xs text-base-content/70">Overwrites all data on the selected target instance.</p>
+        </div>
+        <span id="step-count" class="text-xs text-base-content/60 tabular-nums"></span>
+      </div>
+
+      <div class="p-4 md:p-6 flex flex-col gap-6">
+        <ul class="steps steps-vertical md:steps-horizontal w-full text-sm" aria-label="Restore progress">
+          <li class="step" data-step-ind="1">Choose target</li>
+          <li class="step" data-step-ind="2">Upload package</li>
+          <li class="step" data-step-ind="3">Preflight review</li>
+          <li class="step" data-step-ind="4">Confirm</li>
+        </ul>
+
+        <!-- Step 1 -->
+        <div data-panel="1" class="flex flex-col gap-4">
+          <h3 class="font-semibold focus:outline-none" tabindex="-1">1. Choose target</h3>
+          <fieldset class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <legend class="text-sm text-base-content/70 mb-2">Restore target</legend>
+            <label class="flex gap-3 p-4 rounded-box border border-base-300 cursor-pointer hover:bg-base-200/60 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+              <input type="radio" name="target" value="local" class="radio radio-sm radio-primary mt-0.5">
+              <span class="flex flex-col gap-1.5 min-w-0"><span class="font-medium">Local development</span><span class="badge badge-outline badge-sm">local</span></span>
+            </label>
+            <label class="flex gap-3 p-4 rounded-box border border-base-300 cursor-pointer hover:bg-base-200/60 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+              <input type="radio" name="target" value="staging" class="radio radio-sm radio-primary mt-0.5" checked>
+              <span class="flex flex-col gap-1.5 min-w-0"><span class="font-medium">Staging</span><span class="badge badge-outline badge-sm">staging</span></span>
+            </label>
+            <label class="flex gap-3 p-4 rounded-box border border-dashed border-base-300 bg-base-200/60 cursor-not-allowed">
+              <input type="radio" name="target" value="production" class="radio radio-sm mt-0.5" disabled aria-describedby="prod-note">
+              <span class="flex flex-col gap-1.5 min-w-0"><span class="font-medium text-base-content/70">Production</span><span class="badge badge-outline badge-sm opacity-70">production</span>
+                <span id="prod-note" class="text-xs text-base-content/70 flex items-center gap-1"><i data-icon="lock" class="size-3"></i>Restore is disabled for production.</span></span>
+            </label>
+          </fieldset>
+        </div>
+
+        <!-- Step 2 -->
+        <div data-panel="2" class="flex flex-col gap-4" hidden>
+          <h3 class="font-semibold focus:outline-none" tabindex="-1">2. Upload package</h3>
+          <div class="flex flex-col sm:flex-row sm:items-end gap-3">
+            <div class="flex flex-col gap-1.5 flex-1 min-w-0">
+              <label for="pkg" class="text-sm font-medium">Backup package (.zip)</label>
+              <input id="pkg" type="file" accept=".zip,application/zip" class="file-input w-full">
+            </div>
+            <button type="button" id="upload" class="btn btn-outline" disabled><i data-icon="upload" class="size-4"></i>Upload</button>
+          </div>
+          <p id="pkg-hint" class="text-xs text-base-content/70">Choose a .zip package exported from a backup job.</p>
+          <div id="uploaded" role="status" class="alert alert-success" hidden>
+            <i data-icon="check-circle" class="size-5"></i>
+            <span>Package uploaded. Reference: <code class="font-mono">pkg_8c21e0</code></span>
+          </div>
+        </div>
+
+        <!-- Step 3 -->
+        <div data-panel="3" class="flex flex-col gap-4" hidden>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h3 class="font-semibold focus:outline-none" tabindex="-1">3. Preflight review</h3>
+            <button type="button" id="preflight" class="btn btn-outline btn-sm"><i data-icon="shield-check" class="size-4"></i>Run preflight</button>
+          </div>
+          <div id="pf-host" aria-live="polite"></div>
+        </div>
+
+        <!-- Step 4 -->
+        <div data-panel="4" class="flex flex-col gap-4" hidden>
+          <h3 class="font-semibold focus:outline-none" tabindex="-1">4. Confirm</h3>
+          <div class="border-2 border-error rounded-box bg-error/5 p-6 flex flex-col gap-5">
+            <div class="flex items-start gap-3">
+              <i data-icon="shield-alert" class="size-6 text-error mt-0.5"></i>
+              <div>
+                <p class="font-semibold">Overwrites all data on the selected target instance.</p>
+                <p class="text-sm text-base-content/70">This cannot be undone. The CMS is blocked while the restore runs.</p>
+              </div>
+            </div>
+            <dl class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+              <div class="bg-base-100 rounded-box border border-base-300 p-3"><dt class="text-xs text-base-content/60">Target</dt><dd id="recap-target" class="mt-1"></dd></div>
+              <div class="bg-base-100 rounded-box border border-base-300 p-3"><dt class="text-xs text-base-content/60">Package</dt><dd class="mt-1 font-mono">pkg_8c21e0</dd></div>
+              <div class="bg-base-100 rounded-box border border-base-300 p-3"><dt class="text-xs text-base-content/60">Preflight</dt><dd id="recap-pf" class="mt-1"></dd></div>
+            </dl>
+            <div class="flex flex-col gap-1.5">
+              <label for="confirm-id" class="text-sm font-medium">Type the target id to confirm</label>
+              <input id="confirm-id" type="text" class="input w-full sm:max-w-xs font-mono" autocomplete="off" spellcheck="false" aria-describedby="confirm-hint">
+              <p id="confirm-hint" class="text-xs text-base-content/70"></p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              <button type="button" id="restore" class="btn btn-error" disabled><i data-icon="shield-alert" class="size-4"></i>Start restore</button>
+              <span id="restore-why" class="text-xs text-base-content/70"></span>
+            </div>
+            <div id="restore-running" role="status" class="alert alert-info" hidden>
+              <span class="loading loading-spinner loading-sm"></span>
+              <span id="restore-running-text"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-3 pt-4 border-t border-base-300">
+          <button type="button" id="step-back" class="btn btn-ghost"><i data-icon="chevron-left" class="size-4"></i>Back</button>
+          <button type="button" id="step-next" class="btn btn-primary">Continue<i data-icon="chevron-right" class="size-4"></i></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Mockup-only review controls -->
+  <aside aria-label="Mockup controls" class="mt-4 rounded-box border border-dashed border-base-300 bg-base-200/60 p-4 flex flex-col sm:flex-row sm:items-end gap-4 text-sm">
+    <span class="badge badge-ghost badge-sm self-start">Mockup only</span>
+    <label class="flex flex-col gap-1">
+      <span class="text-xs text-base-content/70">Preview banner state</span>
+      <select id="mock-health" class="select select-sm w-48">
+        <option value="ready">Ready</option>
+        <option value="degraded">Degraded</option>
+        <option value="disabled">Disabled</option>
+      </select>
+    </label>
+    <label class="flex flex-col gap-1">
+      <span class="text-xs text-base-content/70">Preview jobs table state</span>
+      <select id="mock-jobs" class="select select-sm w-48">
+        <option value="data">Populated</option>
+        <option value="loading">Loading</option>
+        <option value="empty">Empty</option>
+        <option value="error">Error</option>
+      </select>
+    </label>
+  </aside>
+</main>
+
+<!-- Create backup modal -->
+<dialog id="dlg-create" class="modal" aria-labelledby="dlg-create-title">
+  <div class="modal-box max-w-md">
+    <h3 id="dlg-create-title" class="font-bold text-lg flex items-center gap-2"><i data-icon="database-backup" class="size-5 text-primary"></i>Create a backup</h3>
+    <fieldset class="mt-4 flex flex-col gap-2">
+      <legend class="text-sm font-medium mb-2">Instance</legend>
+      <label class="flex items-center gap-3 p-3 rounded-box border border-base-300 cursor-pointer hover:bg-base-200/60 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+        <input type="radio" name="instance" value="local" class="radio radio-sm radio-primary"><span class="flex-1">Local development</span><span class="badge badge-outline badge-sm">local</span>
+      </label>
+      <label class="flex items-center gap-3 p-3 rounded-box border border-base-300 cursor-pointer hover:bg-base-200/60 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+        <input type="radio" name="instance" value="staging" class="radio radio-sm radio-primary"><span class="flex-1">Staging</span><span class="badge badge-outline badge-sm">staging</span>
+      </label>
+      <label class="flex items-center gap-3 p-3 rounded-box border border-base-300 cursor-pointer hover:bg-base-200/60 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+        <input type="radio" name="instance" value="production" class="radio radio-sm radio-primary" checked><span class="flex-1">Production</span><span class="badge badge-outline badge-sm">production</span>
+      </label>
+    </fieldset>
+    <div class="modal-action">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button type="button" id="create" class="btn btn-primary"><i data-icon="database-backup" class="size-4"></i>Create backup</button>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button type="submit" tabindex="-1">close</button></form>
+</dialog>
+
+<!-- Job detail drawer -->
+<dialog id="dlg-job" class="sheet bg-base-100 text-base-content" aria-labelledby="job-title">
+  <header class="flex items-start justify-between gap-3 px-5 py-4 border-b border-base-300">
+    <div class="min-w-0 flex flex-col gap-1.5">
+      <span class="text-xs text-base-content/60">Backup job</span>
+      <h2 id="job-title" class="font-mono font-semibold od-truncate"></h2>
+      <div id="job-badge"></div>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm btn-circle" data-close aria-label="Close"><i data-icon="x" class="size-4"></i></button>
+  </header>
+  <div id="job-body" class="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-6"></div>
+  <footer class="px-5 py-3 border-t border-base-300 flex flex-wrap items-center justify-end gap-3">
+    <span id="dl-why" class="text-xs text-base-content/70 mr-auto"></span>
+    <button type="button" class="btn btn-ghost" data-close>Close</button>
+    <button type="button" id="download" class="btn btn-primary" aria-describedby="dl-why"><i data-icon="download" class="size-4"></i>Download</button>
+  </footer>
+</dialog>
+
+<script>
+// ---------- data (illustrative) ----------
+const STATUS = {
+  'Queued': ['badge-neutral', 'clock'],
+  'Running': ['badge-info', null],
+  'Succeeded': ['badge-success', 'check'],
+  'Failed': ['badge-error', 'x-circle'],
+  'Incomplete': ['badge-warning', 'alert-triangle'],
+  'Recovery required': ['badge-error', 'shield-alert']
+};
+const COMP = { 'Captured': ['badge-success', 'check-circle'], 'Flagged': ['badge-warning', 'alert-triangle'], 'Unavailable': ['badge-ghost', 'ban'] };
+const COMP_ICON = { 'Database': 'database', 'Storage objects': 'folder', 'Auth users': 'users', 'Edge functions': 'code' };
+const ALL = ['Database', 'Storage objects', 'Auth users', 'Edge functions'];
+const STEPS = ['Queue', 'Snapshot database', 'Capture auth users', 'Capture storage', 'Package & checksum'];
+const RSTEPS = ['Queue', 'Apply database', 'Restore auth users', 'Restore storage', 'Unlock CMS'];
+// at = index of the step the job is on / stopped at
+let jobs = [
+  { ref: 'bk_2025_0314_e5d0', status: 'Queued', instance: 'production', created: '2025-03-14 09:42', dur: '—', at: 0, step: '—', started: '—', finished: '—', reason: '—', warnings: 0, op: 'Backup', corr: 'corr_19b7f402', comps: {} },
+  { ref: 'bk_2025_0314_c7e2', status: 'Running', instance: 'staging', created: '2025-03-14 09:40', dur: '2m 10s', at: 3, step: 'Capturing storage objects', started: '2025-03-14 09:40', finished: '—', reason: '—', warnings: 0, op: 'Backup', corr: 'corr_7f3a2c91', comps: { 'Database': 'Captured', 'Auth users': 'Captured' } },
+  { ref: 'bk_2025_0313_0d4b', status: 'Succeeded', instance: 'local', created: '2025-03-13 16:05', dur: '3m 41s', at: 4, step: 'Packaged', started: '2025-03-13 16:05', finished: '2025-03-13 16:08', reason: '—', warnings: 0, op: 'Backup', corr: 'corr_0d4b88e1', comps: { 'Database': 'Captured', 'Storage objects': 'Captured', 'Auth users': 'Captured', 'Edge functions': 'Unavailable' } },
+  { ref: 'bk_2025_0312_a1f9', status: 'Succeeded', instance: 'production', created: '2025-03-12 02:00', dur: '6m 02s', at: 4, step: 'Packaged', started: '2025-03-12 02:00', finished: '2025-03-12 02:06', reason: '—', warnings: 2, op: 'Backup', corr: 'corr_a1f90c3e', comps: { 'Database': 'Captured', 'Storage objects': 'Captured', 'Auth users': 'Flagged', 'Edge functions': 'Unavailable' } },
+  { ref: 'bk_2025_0311_5e83', status: 'Incomplete', instance: 'staging', created: '2025-03-11 02:00', dur: '5m 14s', at: 2, step: 'Capturing auth users', started: '2025-03-11 02:00', finished: '2025-03-11 02:05', reason: 'Auth export returned a partial page', warnings: 1, op: 'Backup', corr: 'corr_5e83d217', comps: { 'Database': 'Captured', 'Storage objects': 'Captured', 'Auth users': 'Flagged', 'Edge functions': 'Unavailable' } },
+  { ref: 'bk_2025_0310_9b16', status: 'Failed', instance: 'local', created: '2025-03-10 14:18', dur: '1m 03s', at: 3, step: 'Capturing storage objects', started: '2025-03-10 14:18', finished: '2025-03-10 14:19', reason: 'Storage API timed out after 30s', warnings: 0, op: 'Backup', corr: 'corr_9b16e0aa', comps: { 'Database': 'Captured', 'Storage objects': 'Unavailable' } },
+  { ref: 'bk_2025_0308_f42a', status: 'Recovery required', instance: 'staging', created: '2025-03-08 22:51', dur: '2m 18s', at: 1, step: 'Applying database', started: '2025-03-08 22:51', finished: '2025-03-08 22:53', reason: 'Restore interrupted while the database lock was held', warnings: 3, op: 'Restore', corr: 'corr_f42a6b58', comps: { 'Database': 'Flagged' } }
+];
+const $ = (s) => document.querySelector(s);
+const env = (e) => `<span class="badge badge-outline badge-sm">${e}</span>`;
+const badge = (s) => {
+  const [cls, ic] = STATUS[s];
+  const lead = ic ? icon(ic, 'size-3') : '<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>';
+  return `<span class="badge badge-sm ${cls} gap-1 whitespace-nowrap">${lead}${s}</span>`;
+};
+
+// ---------- step state ----------
+function stepState(j, i) {
+  switch (j.status) {
+    case 'Succeeded': return 'done';
+    case 'Queued': return i === 0 ? 'current' : 'pending';
+    case 'Running': return i < j.at ? 'done' : i === j.at ? 'current' : 'pending';
+    case 'Incomplete': return i === j.at ? 'warn' : 'done';
+    default: return i < j.at ? 'done' : i === j.at ? 'failed' : 'skipped';
+  }
+}
+const doneCount = (j) => [0, 1, 2, 3, 4].filter((i) => stepState(j, i) === 'done').length;
+
+// ---------- summary + health ----------
+const HEALTH = {
+  ready: ['badge-success', 'check-circle', 'Ready', 'Backup is ready.', ''],
+  degraded: ['badge-warning', 'alert-triangle', 'Degraded', 'Backup is degraded.', 'Storage API latency is above the threshold, so backups may take longer or finish incomplete.'],
+  disabled: ['badge-error', 'x-circle', 'Disabled', 'Backup is disabled.', 'The backup service is not configured for this deployment. Contact your platform administrator.']
+};
+let health = 'ready';
+function renderHealth() {
+  const [cls, ic, label, text, reason] = HEALTH[health];
+  $('#health-badge').innerHTML = `<span class="badge ${cls} gap-1">${icon(ic, 'size-3.5')}${label}</span>`;
+  $('#health-text').textContent = text;
+  $('#health-alert').innerHTML = health === 'ready' ? '' :
+    `<div class="alert ${health === 'degraded' ? 'alert-warning' : 'alert-error'}">${icon(ic, 'size-5')}<div><p class="font-medium">${text}</p><p class="text-sm">${reason}</p></div></div>`;
+  const off = health === 'disabled';
+  $('#open-create').disabled = off;
+  $('#open-create').title = off ? 'Backup is disabled.' : '';
+}
+function renderSummary() {
+  const last = jobs.find((j) => j.status === 'Succeeded');
+  $('#last-date').textContent = last ? last.finished : '—';
+  $('#last-ref').textContent = last ? last.ref : 'No successful backup yet';
+  $('#jobs-count').textContent = jobs.length;
+  const ok = jobs.filter((j) => j.status === 'Succeeded').length;
+  const bad = jobs.filter((j) => ['Failed', 'Incomplete', 'Recovery required'].includes(j.status)).length;
+  $('#jobs-breakdown').textContent = `${ok} succeeded · ${bad} need attention`;
+}
+
+// ---------- jobs table ----------
+let tableState = 'data';
+function renderJobs() {
+  const host = $('#jobs-host');
+  const list = tableState === 'empty' ? [] : jobs;
+  if (tableState === 'loading') {
+    host.innerHTML = `<div class="p-4 flex flex-col gap-3" aria-busy="true" aria-label="Loading backup jobs">${'<div class="flex gap-4"><div class="skeleton h-4 w-40"></div><div class="skeleton h-4 w-20"></div><div class="skeleton h-4 w-16"></div><div class="skeleton h-4 flex-1"></div></div>'.repeat(5)}</div>`;
+    return;
+  }
+  if (tableState === 'error') {
+    host.innerHTML = `<div class="p-6"><div role="alert" class="alert alert-error">${icon('alert-circle', 'size-5')}<div><p class="font-medium">Couldn't load backup jobs.</p><p class="text-sm">The request timed out. Check your connection and try again.</p></div><button type="button" class="btn btn-sm" id="jobs-retry">${icon('refresh', 'size-4')}Retry</button></div></div>`;
+    $('#jobs-retry').onclick = () => { tableState = 'loading'; renderJobs(); setTimeout(() => { tableState = 'data'; $('#mock-jobs').value = 'data'; renderJobs(); }, 900); };
+    return;
+  }
+  if (!list.length) {
+    host.innerHTML = `<div class="flex flex-col items-center text-center gap-3 px-6 py-14">
+      <div class="rounded-full bg-base-200 p-3">${icon('database-backup', 'size-6 text-base-content/60')}</div>
+      <div><p class="font-semibold">No backups yet</p><p class="text-sm text-base-content/70">Create a backup to capture the database, storage and auth users of an instance.</p></div>
+      <button type="button" class="btn btn-primary btn-sm" data-open="dlg-create">${icon('database-backup', 'size-4')}Create backup</button></div>`;
+    return;
+  }
+  host.innerHTML = `<div class="overflow-x-auto"><table class="table table-sm">
+    <thead><tr class="text-xs"><th>Reference</th><th>Status</th><th>Instance</th><th>Created</th><th class="hidden sm:table-cell">Duration</th><th class="w-8"><span class="sr-only">Open</span></th></tr></thead>
+    <tbody>${list.map((j) => `<tr tabindex="0" data-ref="${j.ref}" aria-label="Open details for ${j.ref}" class="cursor-pointer hover:bg-base-200/60 focus-visible:bg-base-200/60 ${j.ref === openRef ? 'bg-base-200/60' : ''}">
+      <td class="font-mono whitespace-nowrap">${j.ref}</td>
+      <td>${badge(j.status)}</td>
+      <td>${env(j.instance)}</td>
+      <td class="whitespace-nowrap tabular-nums text-base-content/80">${j.created}</td>
+      <td class="hidden sm:table-cell whitespace-nowrap tabular-nums text-base-content/70">${j.status === 'Running' ? 'In progress' : j.dur}</td>
+      <td class="text-base-content/50">${icon('chevron-right', 'size-4')}</td></tr>`).join('')}</tbody></table></div>`;
+}
+$('#jobs-host').addEventListener('click', (e) => { const r = e.target.closest('[data-ref]'); if (r) openJob(r.dataset.ref, r); });
+$('#jobs-host').addEventListener('keydown', (e) => {
+  const r = e.target.closest('[data-ref]');
+  if (!r) return;
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openJob(r.dataset.ref, r); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = e.key === 'ArrowDown' ? r.nextElementSibling : r.previousElementSibling; if (n) n.focus(); }
+});
+
+// ---------- job drawer ----------
+let openRef = null;
+const STEP_UI = {
+  done: ['check-circle', 'text-success', 'Done'],
+  current: [null, 'text-info', 'In progress'],
+  pending: ['circle', 'text-base-content/30', 'Pending'],
+  failed: ['x-circle', 'text-error', 'Failed'],
+  warn: ['alert-triangle', 'text-warning', 'Completed with gaps'],
+  skipped: ['circle', 'text-base-content/30', 'Skipped']
+};
+function openJob(ref, opener) {
+  openRef = ref;
+  const d = $('#dlg-job');
+  d._opener = opener || document.activeElement;
+  renderJob();
+  renderJobs();
+  if (!d.open) d.showModal();
+}
+$('#dlg-job').addEventListener('close', () => {
+  const ref = openRef; openRef = null; renderJobs();
+  const r = document.querySelector(`[data-ref="${ref}"]`); if (r) r.focus();
+});
+function renderJob() {
+  const j = jobs.find((x) => x.ref === openRef);
+  if (!j) return;
+  const steps = j.op === 'Restore' ? RSTEPS : STEPS;
+  const done = doneCount(j);
+  const barCls = { Succeeded: 'progress-success', Failed: 'progress-error', 'Recovery required': 'progress-error', Incomplete: 'progress-warning' }[j.status] || 'progress-info';
+  $('#job-title').textContent = j.ref;
+  $('#job-badge').innerHTML = badge(j.status);
+  const timeline = steps.map((s, i) => {
+    const st = stepState(j, i), [ic, color, label] = STEP_UI[st];
+    const mark = ic ? icon(ic, 'size-5 ' + color) : `<span class="loading loading-spinner loading-sm ${color}" aria-hidden="true"></span>`;
+    return `<li class="flex gap-3">
+      <div class="flex flex-col items-center">${mark}${i < steps.length - 1 ? `<span class="w-px flex-1 min-h-4 my-1 ${st === 'done' ? 'bg-success' : 'bg-base-300'}"></span>` : ''}</div>
+      <div class="pb-3 flex-1 flex flex-wrap items-baseline justify-between gap-x-3"><span class="text-sm ${st === 'pending' || st === 'skipped' ? 'text-base-content/60' : 'font-medium'}">${s}</span><span class="text-xs ${st === 'failed' ? 'text-error' : 'text-base-content/60'}">${label}</span></div></li>`;
+  }).join('');
+  const comps = ALL.filter((c) => j.comps[c]);
+  const compHtml = comps.length
+    ? `<ul class="divide-y divide-base-300 rounded-box border border-base-300">${comps.map((c) => { const [cls, ic] = COMP[j.comps[c]]; return `<li class="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span class="flex items-center gap-2">${icon(COMP_ICON[c], 'size-4 text-base-content/60')}${c}</span><span class="badge badge-sm ${cls} gap-1">${icon(ic, 'size-3')}${j.comps[c]}</span></li>`; }).join('')}</ul>`
+    : `<p class="text-sm text-base-content/70 rounded-box border border-dashed border-base-300 p-3">No components captured yet.</p>`;
+  const rows = [
+    ['Reference', `<span class="font-mono">${j.ref}</span>`], ['Status', badge(j.status)], ['Reason', j.reason], ['Step', j.step],
+    ['Warnings', j.warnings], ['Instance', env(j.instance)], ['Operation', j.op], ['Created', j.created],
+    ['Started', j.started], ['Finished', j.finished], ['Correlation', `<span class="font-mono">${j.corr}</span>`]
+  ];
+  $('#job-body').innerHTML = `
+    <section aria-labelledby="pg-h" class="flex flex-col gap-2">
+      <div class="flex items-center justify-between"><h3 id="pg-h" class="text-sm font-semibold">Progress</h3><span class="text-sm tabular-nums text-base-content/70">${done} of 5</span></div>
+      <progress class="progress ${barCls} w-full" value="${done}" max="5" aria-label="Progress ${done} of 5"></progress>
+    </section>
+    <section aria-labelledby="st-h"><h3 id="st-h" class="text-sm font-semibold mb-3">Steps</h3><ol>${timeline}</ol></section>
+    <section aria-labelledby="cp-h"><h3 id="cp-h" class="text-sm font-semibold mb-2">Components</h3>${compHtml}</section>
+    <section aria-labelledby="dt-h"><h3 id="dt-h" class="text-sm font-semibold mb-2">Details</h3>
+      <dl class="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-sm bg-base-200/60 rounded-box p-3">${rows.map(([k, v]) => `<dt class="text-base-content/60">${k}</dt><dd class="min-w-0 break-words">${v}</dd>`).join('')}</dl>
+    </section>`;
+  const ok = j.status === 'Succeeded' && j.op === 'Backup';
+  $('#download').disabled = !ok;
+  $('#dl-why').textContent = ok ? '' : 'Download is available once the backup has succeeded.';
+}
+$('#download').addEventListener('click', () => toast(`Downloading ${openRef}.zip`, 'info'));
+
+// ---------- create backup ----------
+function busy(b, ms, done) {
+  const html = b.innerHTML;
+  b.disabled = true; b.innerHTML = '<span class="loading loading-spinner loading-sm"></span>' + b.textContent;
+  setTimeout(() => { b.innerHTML = html; b.disabled = false; done(); }, ms);
+}
+function refresh() { renderJobs(); renderSummary(); if (openRef) renderJob(); }
+$('#create').addEventListener('click', function () {
+  const inst = document.querySelector('input[name="instance"]:checked').value;
+  busy(this, 600, () => {
+    const ref = 'bk_2025_0315_' + Math.random().toString(16).slice(2, 6);
+    const now = new Date(), hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const j = { ref, status: 'Queued', instance: inst, created: '2025-03-15 ' + hm, dur: '—', at: 0, step: '—', started: '—', finished: '—', reason: '—', warnings: 0, op: 'Backup', corr: 'corr_' + Math.random().toString(16).slice(2, 10), comps: {} };
+    jobs.unshift(j);
+    $('#dlg-create').close();
+    tableState = 'data'; $('#mock-jobs').value = 'data';
+    selectTab('tab-backups', false);
+    refresh();
+    toast(`Backup ${ref} queued`);
+    // simulated lifecycle: Queued -> Running (steps) -> Succeeded over ~6s
+    const capture = [null, 'Database', 'Auth users', 'Storage objects', 'Edge functions'];
+    const label = ['', 'Capturing database', 'Capturing auth users', 'Capturing storage objects', 'Packaging'];
+    let tick = 0;
+    const timer = setInterval(() => {
+      tick++;
+      if (tick < 5) {
+        if (tick > 1) j.comps[capture[tick - 1]] = 'Captured';
+        j.status = 'Running'; j.at = tick; j.step = label[tick]; j.started = j.created;
+      } else {
+        j.comps['Edge functions'] = 'Unavailable';
+        j.status = 'Succeeded'; j.at = 4; j.step = 'Packaged'; j.finished = j.created; j.dur = '0m 06s';
+        clearInterval(timer);
+        toast(`Backup ${ref} succeeded`);
+      }
+      refresh();
+    }, 1200);
+  });
+});
+
+// ---------- tabs ----------
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+function selectTab(id, focus) {
+  tabs.forEach((t) => {
+    const on = t.id === id;
+    t.classList.toggle('tab-active', on);
+    t.setAttribute('aria-selected', on);
+    t.tabIndex = on ? 0 : -1;
+    document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    if (on && focus) t.focus();
+  });
+}
+tabs.forEach((t, i) => {
+  t.addEventListener('click', () => selectTab(t.id, false));
+  t.addEventListener('keydown', (e) => {
+    const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (k) { e.preventDefault(); selectTab(tabs[(i + k + tabs.length) % tabs.length].id, true); }
+    if (e.key === 'Home') { e.preventDefault(); selectTab(tabs[0].id, true); }
+    if (e.key === 'End') { e.preventDefault(); selectTab(tabs[tabs.length - 1].id, true); }
+  });
+});
+
+// ---------- restore wizard ----------
+const R = { step: 1, uploaded: false, pf: 'idle', running: false };
+const target = () => (document.querySelector('input[name="target"]:checked') || {}).value;
+const canRestore = () => R.pf === 'passed' && !!target() && target() !== 'production' && $('#confirm-id').value === target() && !R.running;
+function canContinue() {
+  if (R.step === 1) return !!target() && target() !== 'production';
+  if (R.step === 2) return R.uploaded;
+  if (R.step === 3) return R.pf === 'passed';
+  return false;
+}
+function renderWizard(focusHeading) {
+  document.querySelectorAll('[data-panel]').forEach((p) => { p.hidden = +p.dataset.panel !== R.step; });
+  document.querySelectorAll('[data-step-ind]').forEach((li) => {
+    const n = +li.dataset.stepInd;
+    li.classList.toggle('step-primary', n <= R.step);
+    if (n === R.step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+  });
+  $('#step-count').textContent = `Step ${R.step} of 4`;
+  $('#step-back').disabled = R.step === 1 || R.running;
+  $('#step-next').hidden = R.step === 4;
+  $('#step-next').disabled = !canContinue();
+  renderPreflight();
+  renderConfirm();
+  if (focusHeading) document.querySelector(`[data-panel="${R.step}"] h3`).focus();
+}
+function renderPreflight() {
+  const host = $('#pf-host');
+  $('#preflight').disabled = R.pf === 'running';
+  if (R.pf === 'idle') {
+    host.innerHTML = `<div class="flex items-center gap-3 rounded-box border border-dashed border-base-300 p-4 text-sm text-base-content/70">${icon('info', 'size-5')}<span>Run preflight to compare package <code class="font-mono">pkg_8c21e0</code> with the <strong>${target()}</strong> instance.</span></div>`;
+    return;
+  }
+  if (R.pf === 'running') {
+    host.innerHTML = `<div class="flex flex-col gap-3 rounded-box border border-base-300 p-4" aria-busy="true"><span class="flex items-center gap-2 text-sm"><span class="loading loading-spinner loading-sm"></span>Running preflight…</span><div class="skeleton h-4 w-2/3"></div><div class="skeleton h-4 w-1/2"></div><div class="skeleton h-20 w-full"></div></div>`;
+    return;
+  }
+  const diff = [['Auth users', '12', '14', '+2'], ['Storage buckets', '4', '4', ''], ['Storage objects', '1,284', '1,302', '+18']];
+  host.innerHTML = `<div class="flex flex-col gap-4">
+    <span class="badge badge-success gap-1 self-start">${icon('check', 'size-3.5')}Preflight passed</span>
+    <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+      <div class="bg-base-200/60 rounded-box p-3"><dt class="text-xs text-base-content/60">Source</dt><dd class="font-mono mt-1 break-all">bk_2025_0312_a1f9</dd></div>
+      <div class="bg-base-200/60 rounded-box p-3"><dt class="text-xs text-base-content/60">Environment</dt><dd class="mt-1">${env('production')}</dd></div>
+      <div class="bg-base-200/60 rounded-box p-3"><dt class="text-xs text-base-content/60">Created</dt><dd class="mt-1 tabular-nums">2025-03-12 02:00</dd></div>
+      <div class="bg-base-200/60 rounded-box p-3"><dt class="text-xs text-base-content/60">Components</dt><dd class="mt-1">Database, Storage objects, Auth users</dd></div>
+    </dl>
+    <div class="overflow-x-auto rounded-box border border-base-300"><table class="table table-sm">
+      <thead><tr><th>Item</th><th class="text-right">Current</th><th class="text-right">Incoming</th><th class="text-right">Change</th></tr></thead>
+      <tbody>${diff.map(([k, c, n, d]) => `<tr><td>${k}</td><td class="text-right tabular-nums">${c}</td><td class="text-right tabular-nums">${n}</td><td class="text-right tabular-nums">${d ? `<span class="font-medium">${d}</span>` : '<span class="text-base-content/60">No change</span>'}</td></tr>`).join('')}</tbody></table></div>
+    <div role="alert" class="alert alert-warning">${icon('alert-triangle', 'size-5')}<span>All users will be signed out and must re-enrol MFA.</span></div>
+    <div role="alert" class="alert alert-warning">${icon('alert-triangle', 'size-5')}<span>The CMS is blocked while the restore runs.</span></div></div>`;
+}
+function renderConfirm() {
+  const t = target() || '—';
+  $('#recap-target').innerHTML = env(t);
+  $('#recap-pf').innerHTML = R.pf === 'passed' ? `<span class="badge badge-success badge-sm gap-1">${icon('check', 'size-3')}Passed</span>` : '<span class="badge badge-ghost badge-sm">Not run</span>';
+  $('#confirm-hint').innerHTML = `Type <code class="font-mono font-semibold">${t}</code> to confirm.`;
+  const v = $('#confirm-id').value;
+  $('#confirm-id').classList.toggle('input-success', v === t);
+  $('#confirm-id').classList.toggle('input-error', v !== '' && v !== t);
+  $('#confirm-id').disabled = R.running;
+  $('#restore').disabled = !canRestore();
+  $('#restore-why').textContent = R.running ? '' : R.pf !== 'passed' ? 'Preflight must pass first.' : v !== t ? 'Enter the target id exactly.' : '';
+}
+function resetFrom(what) {
+  // changing target or package invalidates preflight and typed confirmation
+  if (what === 'package') R.uploaded = false;
+  R.pf = 'idle';
+  $('#confirm-id').value = '';
+}
+document.querySelectorAll('input[name="target"]').forEach((r) => r.addEventListener('change', () => { resetFrom('target'); renderWizard(false); }));
+$('#pkg').addEventListener('change', () => {
+  resetFrom('package');
+  $('#uploaded').hidden = true;
+  $('#upload').disabled = !$('#pkg').files.length;
+  renderWizard(false);
+});
+$('#upload').addEventListener('click', function () {
+  busy(this, 800, () => { R.uploaded = true; $('#uploaded').hidden = false; this.disabled = true; renderWizard(false); toast('Package uploaded'); });
+});
+$('#preflight').addEventListener('click', () => {
+  R.pf = 'running'; renderWizard(false);
+  setTimeout(() => { R.pf = 'passed'; renderWizard(false); toast('Preflight passed'); }, 1100);
+});
+$('#confirm-id').addEventListener('input', renderConfirm);
+$('#step-next').addEventListener('click', () => { if (canContinue()) { R.step++; renderWizard(true); } });
+$('#step-back').addEventListener('click', () => { if (R.step > 1) { R.step--; renderWizard(true); } });
+$('#restore').addEventListener('click', () => {
+  if (!canRestore()) return;
+  R.running = true;
+  $('#restore-running-text').textContent = `Restore started on ${target()} from pkg_8c21e0. The CMS is blocked while the restore runs.`;
+  $('#restore-running').hidden = false;
+  document.querySelectorAll('input[name="target"]').forEach((r) => { r.disabled = true; });
+  renderWizard(false);
+  toast('Restore started', 'warning');
+});
+
+// ---------- mockup controls ----------
+$('#mock-health').addEventListener('change', (e) => { health = e.target.value; renderHealth(); });
+$('#mock-jobs').addEventListener('change', (e) => { tableState = e.target.value; renderJobs(); });
+
+renderHealth();
+renderSummary();
+renderJobs();
+renderWizard(false);
+</script>
+</body>
+</html>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit SEO head asset · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="seo" data-crumbs="SEO head assets|seo-head-assets.html > Edit asset" class="flex flex-col gap-4">
+  <div>
+    <h1 class="text-2xl font-bold">Edit SEO head asset</h1>
+    <p class="text-base-content/60">Replace the complete source and publication state.</p>
+  </div>
+
+  <div role="note" class="alert alert-info alert-soft text-sm">
+    <i data-icon="info" class="size-5"></i>
+    <span>Create variant uses the title “Add SEO head asset” and subtitle “Add reviewed head-safe source for the public website.” with the same fields.</span>
+  </div>
+
+  <div class="flex max-w-3xl flex-col gap-4">
+    <div class="flex flex-col gap-1">
+      <label for="label" class="text-sm font-medium">Label <span class="text-error">*</span></label>
+      <input id="label" type="text" class="input w-full" value="Organization JSON-LD" required aria-describedby="label-err">
+      <p id="label-err" class="label-text-alt text-error text-xs" hidden>Label is required</p>
+    </div>
+    <div class="flex flex-col gap-1">
+      <label for="order" class="text-sm font-medium">Sort order</label>
+      <input id="order" type="number" class="input w-40" value="20">
+    </div>
+    <label class="flex items-center gap-3 text-sm font-medium cursor-pointer">
+      <input id="publish" type="checkbox" class="toggle toggle-primary" checked>
+      Publish this asset
+    </label>
+    <div class="flex flex-col gap-1">
+      <label for="source" class="text-sm font-medium">Head source</label>
+      <textarea id="source" class="textarea w-full min-h-64 font-mono text-sm" spellcheck="false" aria-describedby="source-hint">&lt;script type="application/ld+json"&gt;
+{
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  "name": "Example Inc.",
+  "url": "https://example.com",
+  "logo": "https://example.com/static/logo-512.png",
+  "sameAs": [
+    "https://github.com/example",
+    "https://www.linkedin.com/company/example"
+  ]
+}
+&lt;/script&gt;</textarea>
+      <p id="source-hint" class="text-xs text-base-content/60">Stored as inert text in this screen. It is validated before publication.</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" id="save" class="btn btn-primary">Save asset</button>
+      <a href="seo-head-assets.html" class="btn btn-ghost">Cancel</a>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+function labelError() {
+  const bad = !$('#label').value.trim();
+  $('#label-err').hidden = !bad;
+  $('#label').classList.toggle('input-error', bad);
+  $('#label').setAttribute('aria-invalid', String(bad));
+  return bad;
+}
+$('#label').addEventListener('blur', labelError);
+$('#save').addEventListener('click', function () {
+  if (labelError()) { $('#label').focus(); return; }
+  const b = this;
+  b.disabled = true; b.innerHTML = '<span class="loading loading-spinner loading-sm"></span>Save asset';
+  setTimeout(() => { b.disabled = false; b.textContent = 'Save asset'; toast('Head asset saved'); }, 700);
+});
+</script>
+</body>
+</html>

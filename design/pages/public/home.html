@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đức Trần — A quiet notebook</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+Display:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="_shared.css">
+<script src="_shared.js"></script>
+<style>
+  .home-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--space-7) var(--space-6); }
+  .home-grid > .post-card--lead { grid-column: span 7; }
+  .home-grid > .post-card--compact { grid-column: span 5; }
+  .home-grid > .post-card--standard { grid-column: span 4; }
+  .home-grid > .post-card--wide { grid-column: span 12; }
+
+  .cat-strip-head { display: flex; justify-content: space-between; align-items: end; gap: var(--space-5); flex-wrap: wrap; margin-bottom: var(--space-6); }
+  .cat-strip-head > div { display: grid; gap: var(--space-3); }
+  .cat-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); border-top: 1px solid var(--border); }
+  .cat-cell {
+    display: grid; gap: var(--space-2); align-content: start; padding: var(--space-5) var(--space-5) var(--space-5) 0;
+    text-decoration: none; color: var(--fg); border-bottom: 1px solid var(--border);
+  }
+  .cat-cell__count { font: 700 32px/1 var(--font-display); }
+  .cat-cell__name { font: 600 18px/1.25 var(--font-display); transition: color var(--ease); }
+  .cat-cell:hover .cat-cell__name { color: var(--accent); }
+  .cat-cell__slug { font: 400 12px/1.4 var(--font-mono); color: var(--muted); }
+
+  .cta { display: grid; gap: var(--space-5); justify-items: start; max-width: 760px; }
+  .cta .lead { color: var(--muted); }
+
+  @media (max-width: 1023px) {
+    .home-grid { grid-template-columns: minmax(0, 1fr); }
+    .home-grid > * { grid-column: 1 / -1 !important; }
+  }
+</style>
+</head>
+<body data-page="home">
+<div data-site-header></div>
+
+<main id="main">
+  <!-- 1. Recent articles -->
+  <section class="site-section" aria-labelledby="recent-h">
+    <div class="container">
+      <div class="section-head">
+        <div class="section-head__left">
+          <span class="eyebrow">Writing index</span>
+          <h2 class="display-h2" id="recent-h">Recent articles</h2>
+        </div>
+        <p class="section-head__right muted">Notes on software, systems, and the work around them.</p>
+      </div>
+
+      <div class="home-grid">
+        <!-- #1 lead -->
+        <article class="post-card post-card--lead">
+          <a class="post-card__media" href="post-detail.html" tabindex="-1" aria-hidden="true"><span class="art art--rings" style="--ratio:5/3"></span></a>
+          <div class="post-card__body">
+            <div class="meta-row"><a class="category-label" href="category-detail.html">FinTech Architecture</a><span class="post-meta"><time datetime="2025-03-14">March 14, 2025</time></span></div>
+            <h3 class="post-card__title"><a href="post-detail.html">Idempotency keys are a contract, not a feature</a></h3>
+            <p class="post-card__excerpt">Retries are inevitable in payment flows. What matters is whether the second request means the same thing as the first — and who gets to decide.</p>
+            <a class="text-link" href="post-detail.html">Read article</a>
+          </div>
+        </article>
+
+        <!-- #2 compact -->
+        <article class="post-card post-card--compact">
+          <a class="post-card__media" href="post-detail.html" tabindex="-1" aria-hidden="true"><span class="art art--gradient" style="--ratio:4/3"></span></a>
+          <div class="post-card__body">
+            <div class="meta-row"><a class="category-label" href="category-detail.html">Engineering Practice</a><span class="post-meta"><time datetime="2025-03-02">March 2, 2025</time></span></div>
+            <h3 class="post-card__title"><a href="post-detail.html">Reading a system before changing it</a></h3>
+            <a class="text-link" href="post-detail.html">Read article</a>
+          </div>
+        </article>
+
+        <!-- #3–5 standard -->
+        <article class="post-card post-card--standard">
+          <a class="post-card__media" href="post-detail.html" tabindex="-1" aria-hidden="true"><span class="art art--rects" style="--ratio:4/3"></span></a>
+          <div class="post-card__body">
+            <div class="meta-row"><a class="category-label" href="category-detail.html">Distributed Systems</a><span class="post-meta"><time datetime="2025-02-20">February 20, 2025</time></span></div>
+            <h3 class="post-card__title"><a href="post-detail.html">The outbox pattern in practice with PostgreSQL and .NET</a></h3>
+            <p class="post-card__excerpt">Publishing events from the same transaction that changes state, without a distributed transaction or a prayer.</p>
+            <a class="text-link" href="post-detail.html">Read article</a>
+          </div>
+        </article>
+        <article class="post-card post-card--standard">
+          <a class="post-card__media" href="post-detail.html" tabindex="-1" aria-hidden="true"><span class="art art--skew" style="--ratio:4/3"></span></a>
+          <div class="post-card__body">
+            <div class="meta-row"><a class="category-label" href="category-detail.html">Cloud-Native</a><span class="post-meta"><time datetime="2025-02-08">February 8, 2025</time></span></div>
+            <h3 class="post-card__title"><a href="post-detail.html">Making deploys boring on Kubernetes</a></h3>
+            <p class="post-card__excerpt">Readiness probes, surge budgets, and the small rituals that turn a release into a non-event.</p>
+            <a class="text-link" href="post-detail.html">Read article</a>
+          </div>
+        </article>
+        <article class="post-card post-card--standard">
+          <a class="post-card__media" href="post-detail.html" tabindex="-1" aria-hidden="true"><span class="art art--rings" style="--ratio:4/3"></span></a>
+          <div class="post-card__body">
+            <div class="meta-row"><a class="category-label" href="category-detail.html">FinTech Architecture</a><span class="post-meta"><time datetime="2025-01-27">January 27, 2025</time></span></div>
+            <h3 class="post-card__title"><a href="post-detail.html">Reconciliation jobs that finance teams trust</a></h3>
+            <p class="post-card__excerpt">A nightly job is only useful if its mismatches are explainable. Designing breaks, tolerances, and audit trails.</p>
+            <a class="text-link" href="post-detail.html">Read article</a>
+          </div>
+        </article>
+
+        <!-- #6 wide -->
+        <article class="post-card post-card--wide">
+          <a class="post-card__media" href="post-detail.html" tabindex="-1" aria-hidden="true"><span class="art art--gradient" style="--ratio:16/10"></span></a>
+          <div class="post-card__body">
+            <div class="meta-row"><a class="category-label" href="category-detail.html">Distributed Systems</a><span class="post-meta"><time datetime="2025-01-12">January 12, 2025</time></span></div>
+            <h3 class="post-card__title"><a href="post-detail.html">What we learned migrating a payment gateway off a vendor SDK</a></h3>
+            <p class="post-card__excerpt">Strangling a closed-source integration one endpoint at a time: contract tests, shadow traffic, and the week everything matched.</p>
+            <a class="text-link" href="post-detail.html">Read article</a>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Categories strip -->
+  <section class="site-section tone-paper" aria-labelledby="cats-h">
+    <div class="container">
+      <div class="cat-strip-head">
+        <div>
+          <span class="eyebrow">Index</span>
+          <h2 class="display-h2" id="cats-h">Categories</h2>
+        </div>
+        <a class="text-link" href="categories.html">View all</a>
+      </div>
+      <div class="cat-strip">
+        <a class="cat-cell" href="category-detail.html"><span class="cat-cell__count">04<span class="dot-accent">.</span></span><span class="cat-cell__name">Distributed Systems</span><span class="cat-cell__slug">/distributed-systems</span></a>
+        <a class="cat-cell" href="category-detail.html"><span class="cat-cell__count">03<span class="dot-accent">.</span></span><span class="cat-cell__name">Cloud-Native</span><span class="cat-cell__slug">/cloud-native</span></a>
+        <a class="cat-cell" href="category-detail.html"><span class="cat-cell__count">03<span class="dot-accent">.</span></span><span class="cat-cell__name">FinTech Architecture</span><span class="cat-cell__slug">/fintech-architecture</span></a>
+        <a class="cat-cell" href="category-detail.html"><span class="cat-cell__count">02<span class="dot-accent">.</span></span><span class="cat-cell__name">Engineering Practice</span><span class="cat-cell__slug">/engineering-practice</span></a>
+        <a class="cat-cell" href="category-detail.html"><span class="cat-cell__count">00<span class="dot-accent">.</span></span><span class="cat-cell__name">Notes</span><span class="cat-cell__slug">/notes</span></a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Contact CTA -->
+  <section class="site-section tone-ink" aria-labelledby="cta-h">
+    <div class="container cta">
+      <span class="eyebrow">Get in touch</span>
+      <h2 class="display-h2" id="cta-h">Open to conversations.</h2>
+      <p class="lead">I respond to thoughtful messages about cloud-native platforms, FinTech architecture, distributed systems, and engineering team modernization. Replies usually within a couple of days.</p>
+      <a class="button button--accent" href="about.html#contact">Get in touch →</a>
+    </div>
+  </section>
+</main>
+
+<div data-site-footer></div>
+</body>
+</html>

@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="en" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My-CMS — Design System Reference</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+Display:wght@400;600&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* =========================================================
+   A. ADMIN — DaisyUI v5 stock themes (emerald / dark)
+   ========================================================= */
+.admin {
+  --color-base-100: oklch(100% 0 0);
+  --color-base-200: oklch(93% 0 0);
+  --color-base-300: oklch(86% 0 0);
+  --color-base-content: oklch(35.519% 0.032 262.988);
+  --color-primary: oklch(76.662% 0.135 153.45);
+  --color-primary-content: oklch(33.387% 0.04 162.24);
+  --color-secondary: oklch(61.302% 0.202 261.294);
+  --color-secondary-content: oklch(100% 0 0);
+  --color-accent: oklch(72.772% 0.149 33.2);
+  --color-accent-content: oklch(0% 0 0);
+  --color-neutral: oklch(35.519% 0.032 262.988);
+  --color-neutral-content: oklch(98.462% 0.001 247.838);
+  --color-info: oklch(72.06% 0.191 231.6);
+  --color-info-content: oklch(0% 0 0);
+  --color-success: oklch(64.8% 0.15 160);
+  --color-success-content: oklch(0% 0 0);
+  --color-warning: oklch(84.71% 0.199 83.87);
+  --color-warning-content: oklch(0% 0 0);
+  --color-error: oklch(71.76% 0.221 22.18);
+  --color-error-content: oklch(0% 0 0);
+  --radius-selector: 1rem;
+  --radius-field: .5rem;
+  --radius-box: 1rem;
+  --border: 1px;
+  --hairline: color-mix(in oklch, var(--color-base-content) 10%, transparent);
+  font-family: 'Roboto', Inter, Avenir, Helvetica, Arial, sans-serif;
+  color: var(--color-base-content);
+  background: var(--color-base-100);
+}
+[data-mode="dark"] .admin {
+  --color-base-100: oklch(25.33% 0.016 252.42);
+  --color-base-200: oklch(23.26% 0.014 253.1);
+  --color-base-300: oklch(21.15% 0.012 254.09);
+  --color-base-content: oklch(97.807% 0.029 256.847);
+  --color-primary: oklch(58% 0.233 277.117);
+  --color-primary-content: oklch(96% 0.018 272.314);
+  --color-secondary: oklch(65% 0.241 354.308);
+  --color-secondary-content: oklch(94% 0.028 342.258);
+  --color-accent: oklch(77% 0.152 181.912);
+  --color-accent-content: oklch(38% 0.063 188.416);
+  --color-neutral: oklch(14% 0.005 285.823);
+  --color-neutral-content: oklch(92% 0.004 286.32);
+  --color-info: oklch(74% 0.16 232.661);
+  --color-info-content: oklch(29% 0.066 243.157);
+  --color-success: oklch(76% 0.177 163.223);
+  --color-success-content: oklch(37% 0.077 168.94);
+  --color-warning: oklch(82% 0.189 84.429);
+  --color-warning-content: oklch(41% 0.112 45.904);
+  --color-error: oklch(71% 0.194 13.428);
+  --color-error-content: oklch(27% 0.105 12.094);
+  --radius-selector: .5rem;
+  --radius-field: .25rem;
+  --radius-box: .5rem;
+}
+
+/* =========================================================
+   B. READER SITE — custom properties
+   ========================================================= */
+.site {
+  --bg: oklch(92% 0.032 70);
+  --surface: oklch(97% 0.015 70);
+  --fg: oklch(18% 0.055 260);
+  --muted: oklch(42% 0.022 260);
+  --border: oklch(82% 0.022 78);
+  --accent: oklch(50% 0.22 28);
+  --accent-ink: oklch(95% 0.05 30);
+  --ink-deep: oklch(12% 0.055 260);
+  --ink-ground: oklch(12% 0.055 260);
+  --on-ink: oklch(95% 0.018 85);
+  --success: oklch(46% 0.14 155);
+  --warn: oklch(72% 0.15 72);
+  --danger: oklch(54% 0.22 25);
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
+  --space-6: 32px; --space-7: 48px; --space-8: 64px; --space-9: 96px; --space-10: 128px;
+  --container: 1240px;
+  --gutter: clamp(20px, 4vw, 48px);
+  --font-display: 'Noto Serif Display', Georgia, serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --ease: 160ms ease-out;
+  font-family: var(--font-body);
+  color: var(--fg);
+  background: var(--bg);
+}
+[data-mode="dark"] .site {
+  --bg: oklch(13% 0.028 260);
+  --surface: oklch(17% 0.032 260);
+  --fg: oklch(95% 0.018 85);
+  --muted: oklch(68% 0.015 252);
+  --border: oklch(28% 0.022 252);
+  --accent: oklch(66% 0.19 28);
+  --accent-ink: oklch(25% 0.075 28);
+  --ink-deep: oklch(98% 0.012 85);
+  --ink-ground: oklch(9% 0.024 260);
+}
+
+/* =========================================================
+   Reference page chrome (neutral; derives from admin base tokens)
+   ========================================================= */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; font: 16px/1.6 'Roboto', Inter, Helvetica, Arial, sans-serif; }
+body.admin { min-height: 100vh; }
+.doc { display: grid; grid-template-columns: 240px minmax(0, 1fr); max-width: 1440px; margin: 0 auto; }
+.doc-nav { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto; padding: 24px 16px; border-right: 1px solid var(--hairline); }
+.doc-nav h2 { font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; margin: 24px 8px 8px; opacity: .75; }
+.doc-nav a { display: block; padding: 6px 8px; border-radius: .5rem; color: inherit; text-decoration: none; font-size: .875rem; }
+.doc-nav a:hover { background: var(--color-base-200); }
+.doc-main { padding: 32px clamp(16px, 4vw, 48px) 96px; min-width: 0; }
+.doc-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-bottom: 24px; border-bottom: 1px solid var(--hairline); }
+.doc-head h1 { margin: 0; font-size: 2rem; font-weight: 700; line-height: 1.2; }
+.doc-head p { margin: 4px 0 0; max-width: 68ch; }
+.surface-title { margin: 64px 0 8px; font-size: 1.5rem; font-weight: 700; }
+.surface-sub { margin: 0 0 24px; max-width: 70ch; }
+.doc section { scroll-margin-top: 16px; }
+.doc h3 { font-size: 1.125rem; margin: 40px 0 12px; }
+.doc h4 { font-size: .8125rem; text-transform: uppercase; letter-spacing: .06em; margin: 20px 0 8px; opacity: .8; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.stack { display: grid; gap: 16px; }
+.grid2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.note { font-size: .875rem; opacity: .85; max-width: 70ch; }
+code, .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: .8125em; }
+.mode-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid var(--hairline); border-radius: .5rem; background: var(--color-base-200); color: inherit; font: 600 .875rem/1 inherit; cursor: pointer; }
+.mode-toggle:focus-visible, .doc-nav a:focus-visible { outline: 2px solid var(--color-base-content); outline-offset: 2px; }
+.swatches { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.swatch { border: 1px solid var(--hairline); border-radius: .5rem; overflow: hidden; background: var(--color-base-100); }
+.swatch .chip { height: 64px; display: flex; align-items: flex-end; padding: 8px; font-size: .75rem; font-weight: 600; }
+.swatch .meta { padding: 8px 10px; font-size: .75rem; line-height: 1.5; }
+.swatch .meta b { display: block; font-size: .8125rem; }
+.swatch .meta code { display: block; opacity: .8; font-size: .6875rem; word-break: break-all; }
+.frame { border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden; }
+.scroll-x { overflow-x: auto; }
+
+/* =========================================================
+   DaisyUI v5 component approximations (admin)
+   ========================================================= */
+.admin .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 2.5rem; min-height: 2.5rem; padding: 0 1rem; font: 600 .875rem/1 inherit; border-radius: var(--radius-field); border: var(--border) solid color-mix(in oklch, var(--color-base-200) 70%, black 5%); background: var(--color-base-200); color: var(--color-base-content); cursor: pointer; transition: background-color .2s ease-out, border-color .2s ease-out, transform .1s; text-decoration: none; }
+.admin .btn:hover { background: color-mix(in oklch, var(--color-base-200) 90%, black); }
+.admin .btn:active { transform: translateY(.5px) scale(.98); }
+.admin .btn:focus-visible { outline: 2px solid var(--btn-c, var(--color-base-content)); outline-offset: 2px; }
+.admin .btn-xs { height: 1.5rem; min-height: 1.5rem; padding: 0 .5rem; font-size: .6875rem; }
+.admin .btn-sm { height: 2rem; min-height: 2rem; padding: 0 .75rem; font-size: .75rem; }
+.admin .btn-primary   { --btn-c: var(--color-primary);   background: var(--color-primary);   border-color: var(--color-primary);   color: var(--color-primary-content); }
+.admin .btn-secondary { --btn-c: var(--color-secondary); background: var(--color-secondary); border-color: var(--color-secondary); color: var(--color-secondary-content); }
+.admin .btn-success   { --btn-c: var(--color-success);   background: var(--color-success);   border-color: var(--color-success);   color: var(--color-success-content); }
+.admin .btn-warning   { --btn-c: var(--color-warning);   background: var(--color-warning);   border-color: var(--color-warning);   color: var(--color-warning-content); }
+.admin .btn-error     { --btn-c: var(--color-error);     background: var(--color-error);     border-color: var(--color-error);     color: var(--color-error-content); }
+.admin .btn-primary:hover   { background: color-mix(in oklch, var(--color-primary) 90%, black); }
+.admin .btn-secondary:hover { background: color-mix(in oklch, var(--color-secondary) 90%, black); }
+.admin .btn-success:hover   { background: color-mix(in oklch, var(--color-success) 90%, black); }
+.admin .btn-warning:hover   { background: color-mix(in oklch, var(--color-warning) 90%, black); }
+.admin .btn-error:hover     { background: color-mix(in oklch, var(--color-error) 90%, black); }
+.admin .btn-ghost { background: transparent; border-color: transparent; }
+.admin .btn-ghost:hover { background: var(--color-base-200); }
+.admin .btn-outline { background: transparent; border-color: currentColor; }
+.admin .btn-outline:hover { background: var(--color-base-content); color: var(--color-base-100); }
+.admin .btn-circle { width: 2.5rem; padding: 0; border-radius: 999px; }
+.admin .btn-circle.btn-sm { width: 2rem; }
+.admin .btn-circle.btn-xs { width: 1.5rem; }
+.admin .btn[disabled] { opacity: .5; cursor: not-allowed; }
+
+.admin .input, .admin .select, .admin .textarea { font: inherit; font-size: .875rem; color: var(--color-base-content); background: var(--color-base-100); border: var(--border) solid color-mix(in oklch, var(--color-base-content) 20%, transparent); border-radius: var(--radius-field); }
+.admin .input, .admin .select { height: 2.5rem; padding: 0 .75rem; }
+.admin .textarea { padding: .5rem .75rem; min-height: 5rem; line-height: 1.5; resize: vertical; }
+.admin .input:focus, .admin .select:focus, .admin .textarea:focus { outline: 2px solid color-mix(in oklch, var(--color-base-content) 20%, transparent); outline-offset: 2px; }
+.admin .input-error { border-color: var(--color-error); }
+.admin .w-full { width: 100%; }
+.admin .field { display: grid; gap: 4px; }
+.admin .label { font-size: .8125rem; font-weight: 500; }
+.admin .helper { font-size: .75rem; opacity: .8; }
+.admin .helper-error { font-size: .75rem; color: color-mix(in oklch, var(--color-error) 70%, var(--color-base-content)); }
+
+.admin .checkbox { appearance: none; width: 1.25rem; height: 1.25rem; border: var(--border) solid color-mix(in oklch, var(--color-base-content) 30%, transparent); border-radius: calc(var(--radius-selector) / 3); background: var(--color-base-100); display: inline-grid; place-content: center; cursor: pointer; margin: 0; }
+.admin .checkbox:checked { background: var(--color-base-content); border-color: var(--color-base-content); }
+.admin .checkbox:checked::after { content: ""; width: .35rem; height: .65rem; border: solid var(--color-base-100); border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+.admin .checkbox:focus-visible { outline: 2px solid var(--color-base-content); outline-offset: 2px; }
+.admin .check-row { display: inline-flex; gap: 8px; align-items: center; font-size: .875rem; min-height: 44px; cursor: pointer; }
+
+.admin .loading-spinner { display: inline-block; width: 1.25rem; height: 1.25rem; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .75s linear infinite; }
+.admin .loading-sm { width: 1rem; height: 1rem; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.admin .alert { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; padding: .75rem 1rem; border-radius: var(--radius-box); border: var(--border) solid var(--hairline); background: var(--color-base-200); font-size: .875rem; }
+.admin .alert svg { width: 20px; height: 20px; margin-top: 1px; }
+.admin .alert-info    { background: var(--color-info);    color: var(--color-info-content);    border-color: var(--color-info); }
+.admin .alert-success { background: var(--color-success); color: var(--color-success-content); border-color: var(--color-success); }
+.admin .alert-warning { background: var(--color-warning); color: var(--color-warning-content); border-color: var(--color-warning); }
+.admin .alert-error   { background: var(--color-error);   color: var(--color-error-content);   border-color: var(--color-error); }
+
+.admin .badge { display: inline-flex; align-items: center; height: 1.5rem; padding: 0 .625rem; font-size: .875rem; border-radius: var(--radius-selector); border: var(--border) solid var(--hairline); background: var(--color-base-100); }
+.admin .badge-sm { height: 1.25rem; padding: 0 .5rem; font-size: .75rem; }
+.admin .badge-ghost { background: var(--color-base-200); border-color: var(--color-base-200); }
+.admin .badge-primary { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-primary-content); }
+.admin .badge-secondary { background: var(--color-secondary); border-color: var(--color-secondary); color: var(--color-secondary-content); }
+.admin .badge-outline { background: transparent; border-color: currentColor; }
+
+.admin .table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.admin .table th { text-align: left; font-size: .75rem; font-weight: 600; opacity: .7; padding: .75rem 1rem; border-bottom: 1px solid var(--hairline); }
+.admin .table td { padding: .75rem 1rem; vertical-align: middle; }
+.admin .table-zebra tbody tr:nth-child(even) { background: var(--color-base-200); }
+.admin .table .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.admin .card { background: var(--color-base-100); border: var(--border) solid var(--hairline); border-radius: var(--radius-box); box-shadow: 0 1px 2px color-mix(in oklch, black 6%, transparent); }
+.admin .card-body { padding: 1.5rem; display: grid; gap: .5rem; }
+.admin .card-title { font-size: 1.125rem; font-weight: 600; margin: 0; }
+.admin .card-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+.admin .skeleton { border-radius: var(--radius-box); background: linear-gradient(90deg, var(--color-base-300) 40%, var(--color-base-200) 50%, var(--color-base-300) 60%) 0 0 / 300% 100%; animation: shimmer 1.6s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+.admin .toast-demo { position: relative; min-height: 160px; background: var(--color-base-200); border-radius: var(--radius-box); }
+.admin .toast { position: absolute; right: 16px; bottom: 16px; display: grid; gap: 8px; width: min(340px, calc(100% - 32px)); }
+
+.admin .modal-demo { position: relative; padding: 48px 16px; border-radius: var(--radius-box); background: color-mix(in oklch, black 40%, transparent); display: grid; place-items: center; }
+.admin .modal-box { width: min(420px, 100%); background: var(--color-base-100); border-radius: var(--radius-box); padding: 1.5rem; box-shadow: 0 24px 48px color-mix(in oklch, black 25%, transparent); }
+.admin .modal-box h3 { margin: 0 0 8px; font-size: 1.125rem; }
+.admin .modal-box p { margin: 0; font-size: .875rem; }
+.admin .modal-action { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+
+.admin .breadcrumbs ul { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; font-size: .875rem; }
+.admin .breadcrumbs li + li::before { content: "/"; opacity: .4; margin-right: 8px; }
+.admin .breadcrumbs a { color: inherit; text-decoration: none; }
+.admin .breadcrumbs a:hover { text-decoration: underline; }
+
+/* App shell */
+.shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 520px; background: var(--color-base-100); }
+.shell .menu { background: var(--color-base-200); padding: 12px 8px; display: grid; align-content: start; gap: 2px; }
+.shell .menu .brand { font-weight: 700; padding: 8px 12px 16px; font-size: 1rem; }
+.shell .menu-title { font-size: .6875rem; text-transform: uppercase; letter-spacing: .06em; opacity: .6; padding: 12px 12px 4px; }
+.shell .menu a { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: var(--radius-field); color: inherit; text-decoration: none; font-size: .875rem; }
+.shell .menu a:hover { background: color-mix(in oklch, var(--color-base-content) 8%, transparent); }
+.shell .menu a.menu-active { background: var(--color-neutral); color: var(--color-neutral-content); }
+.shell .menu svg { width: 16px; height: 16px; flex: none; }
+.shell .navbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--color-base-300); min-height: 56px; }
+.shell .content { padding: 16px 24px 24px; display: grid; gap: 16px; align-content: start; }
+.shell .page-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.shell .page-head h2 { margin: 0; font-size: 1.5rem; font-weight: 600; }
+.avatar-sm { width: 32px; height: 32px; border-radius: 50%; background: var(--color-neutral); color: var(--color-neutral-content); display: inline-grid; place-items: center; font-size: .75rem; font-weight: 700; }
+
+/* =========================================================
+   Reader-site components
+   ========================================================= */
+.site-frame { padding: var(--space-7) var(--gutter); background: var(--bg); color: var(--fg); }
+.site h3, .site h4 { color: var(--fg); }
+.site .note { color: var(--muted); opacity: 1; }
+.site .swatch { background: var(--surface); border-color: var(--border); }
+.site .button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 10px 18px; border: 1px solid var(--ink-deep); border-radius: 4px; background: var(--ink-deep); color: var(--bg); font: 600 15px/1.2 var(--font-body); cursor: pointer; text-decoration: none; transition: background-color var(--ease), color var(--ease), border-color var(--ease); }
+.site .button:hover { background: color-mix(in oklch, var(--ink-deep) 85%, var(--bg)); }
+.site .button--ghost { background: transparent; color: var(--ink-deep); }
+.site .button--ghost:hover { background: var(--surface); }
+.site :is(.button, .theme-toggle, .lang-switch button, .drawer a, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.site .theme-toggle { width: 44px; height: 44px; display: inline-grid; place-items: center; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--fg); cursor: pointer; transition: background-color var(--ease), border-color var(--ease); }
+.site .theme-toggle:hover { background: var(--surface); border-color: var(--fg); }
+.site .theme-toggle svg { width: 20px; height: 20px; }
+.site .lang-switch { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: 999px; }
+.site .lang-switch button { min-width: 44px; min-height: 40px; padding: 0 var(--space-3); border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: 600 12px/1 var(--font-body); letter-spacing: .04em; cursor: pointer; transition: background-color var(--ease), color var(--ease); }
+.site .lang-switch button[aria-pressed="true"] { background: var(--ink-deep); color: var(--bg); }
+.site .eyebrow { display: inline-flex; align-items: center; gap: var(--space-2); font: 600 12px/1.2 var(--font-body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.site .eyebrow::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.site .wordmark { display: inline-flex; align-items: center; gap: var(--space-3); color: var(--fg); text-decoration: none; font: 600 22px/1 var(--font-display); }
+.site .wordmark .av { width: 36px; height: 36px; border-radius: 50%; background: var(--ink-deep); color: var(--bg); display: inline-grid; place-items: center; font: 600 14px/1 var(--font-body); }
+.site .site-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; padding: var(--space-4) 0; border-bottom: 1px solid var(--border); }
+.site .tag { display: inline-block; padding: 2px var(--space-2); border-radius: 2px; background: var(--accent-ink); color: var(--fg); font: 500 12px/1.5 var(--font-mono); }
+.site .scale { display: grid; gap: var(--space-2); }
+.site .scale-row { display: grid; grid-template-columns: 110px 56px minmax(0, 1fr); gap: var(--space-3); align-items: center; font: 400 13px/1.4 var(--font-mono); color: var(--muted); }
+.site .scale-bar { height: 12px; background: var(--accent); border-radius: 2px; }
+.site .radii { display: flex; flex-wrap: wrap; gap: var(--space-5); }
+.site .radius-demo { display: grid; gap: var(--space-2); justify-items: center; font: 400 12px/1.4 var(--font-mono); color: var(--muted); }
+.site .radius-demo span:first-child { width: 72px; height: 72px; background: var(--surface); border: 1px solid var(--fg); }
+.site .type-sample { display: grid; gap: var(--space-4); padding: var(--space-5); background: var(--surface); border: 1px solid var(--border); border-radius: 4px; }
+.site .type-sample .lbl { font: 400 12px/1.4 var(--font-mono); color: var(--muted); }
+.site .ink-band { background: var(--ink-ground); color: var(--on-ink); padding: var(--space-6); border-radius: 4px; }
+.site .ink-band p { margin: 0; max-width: 60ch; }
+.site .status-row { display: flex; flex-wrap: wrap; gap: var(--space-4); font-size: 14px; }
+.site .status-row span { display: inline-flex; align-items: center; gap: var(--space-2); }
+.site .status-row i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.site .drawer-demo { display: flex; justify-content: flex-end; min-height: 420px; background: color-mix(in oklch, var(--ink-ground) 30%, var(--bg)); border-radius: 4px; overflow: hidden; }
+.site .drawer { width: 100%; max-width: 360px; background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 32px color-mix(in oklch, var(--ink-ground) 18%, transparent); padding: var(--space-4) var(--space-5); display: grid; align-content: start; gap: var(--space-2); }
+.site .drawer-top { display: flex; justify-content: space-between; align-items: center; padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); margin-bottom: var(--space-2); }
+.site .drawer a { display: flex; align-items: center; min-height: 44px; color: var(--fg); text-decoration: none; font: 500 17px/1.3 var(--font-body); border-bottom: 1px solid var(--border); }
+.site .drawer a:hover { color: var(--accent); }
+
+/* =========================================================
+   Shared prose contract (packages/editor-prose)
+   ========================================================= */
+.prose { max-width: 68ch; font-size: 17px; line-height: 1.7; }
+.prose > * + * { margin-top: 1em; }
+.prose h2 { font-size: 1.6em; line-height: 1.25; margin: 1.6em 0 .6em; }
+.prose h3 { font-size: 1.25em; line-height: 1.35; margin: 1.4em 0 .4em; }
+.prose p { margin: 0; }
+.prose ul { padding-left: 1.4em; margin-bottom: 0; }
+.prose li + li { margin-top: .35em; }
+.prose blockquote { margin: 1.4em 0; padding-left: 1em; font-style: italic; }
+.prose pre { padding: 1em 1.2em; border-radius: 4px; overflow-x: auto; font-size: .85em; line-height: 1.6; }
+.prose code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: .88em; }
+.prose :not(pre) > code { padding: .1em .35em; border-radius: 2px; }
+.prose a { text-underline-offset: 3px; }
+/* surface colour mapping — structure above is shared */
+.admin .prose-admin { color: var(--color-base-content); }
+.admin .prose-admin h2, .admin .prose-admin h3 { font-family: inherit; font-weight: 700; }
+.admin .prose-admin blockquote { border-left: 3px solid var(--color-base-300); }
+.admin .prose-admin pre { background: var(--color-neutral); color: var(--color-neutral-content); }
+.admin .prose-admin :not(pre) > code { background: var(--color-base-200); }
+.admin .prose-admin a { color: inherit; }
+.site .prose-site { color: var(--fg); font-family: var(--font-body); }
+.site .prose-site h2, .site .prose-site h3 { font-family: var(--font-display); font-weight: 600; }
+.site .prose-site blockquote { border-left: 3px solid var(--border); color: var(--muted); }
+.site .prose-site pre { background: var(--ink-ground); color: var(--on-ink); }
+.site .prose-site :not(pre) > code { background: var(--accent-ink); }
+.site .prose-site a { color: var(--accent); }
+.prose-pair { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.prose-pair > div { padding: 24px; border-radius: 12px; border: 1px solid var(--hairline); min-width: 0; }
+
+/* =========================================================
+   Responsive / motion / print
+   ========================================================= */
+@media (max-width: 900px) {
+  .doc { grid-template-columns: 1fr; }
+  .doc-nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--hairline); display: flex; flex-wrap: wrap; gap: 4px; padding: 12px 16px; }
+  .doc-nav h2 { width: 100%; margin: 8px 8px 0; }
+  .shell { grid-template-columns: 1fr; }
+  .shell .menu { grid-auto-flow: column; overflow-x: auto; }
+  .shell .menu .brand, .shell .menu-title { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  html { scroll-behavior: auto; }
+}
+@media print {
+  .doc { display: block; }
+  .doc-nav, .mode-toggle { display: none; }
+  section, .frame, .swatch, .card, .prose-pair > div { break-inside: avoid; }
+  h3 { break-after: avoid; }
+  .surface-title { break-before: page; }
+}
+</style>
+</head>
+<body class="admin">
+<div class="doc">
+  <nav class="doc-nav" aria-label="Contents">
+    <h2>A · Admin app</h2>
+    <a href="#a-colors">Color tokens</a>
+    <a href="#a-type">Typography</a>
+    <a href="#a-buttons">Buttons</a>
+    <a href="#a-forms">Form controls</a>
+    <a href="#a-feedback">Feedback</a>
+    <a href="#a-data">Data display</a>
+    <a href="#a-modal">Modal</a>
+    <a href="#a-layout">Layout shell</a>
+    <h2>B · Reader site</h2>
+    <a href="#b-colors">Color tokens</a>
+    <a href="#b-type">Typography</a>
+    <a href="#b-space">Spacing &amp; radii</a>
+    <a href="#b-components">Components</a>
+    <a href="#b-drawer">Mobile drawer</a>
+    <h2>Shared</h2>
+    <a href="#s-prose">Prose contract</a>
+    <a href="#s-a11y">Accessibility</a>
+  </nav>
+
+  <main class="doc-main">
+    <header class="doc-head">
+      <div>
+        <h1>My-CMS Design System</h1>
+        <p>Reference for the two existing surfaces of My-CMS: the admin app and the public reader site. Spec lives in <code>DESIGN.md</code>.</p>
+      </div>
+      <button class="mode-toggle" id="modeToggle" type="button" aria-pressed="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <span id="modeLabel">Dark mode</span>
+      </button>
+    </header>
+
+    <!-- ===================== A. ADMIN ===================== -->
+    <h2 class="surface-title">A · Admin app <span class="mono" style="font-weight:400;opacity:.7">apps/web</span></h2>
+    <p class="surface-sub">Tailwind CSS v4 + DaisyUI v5. Themes: <code>emerald</code> (light, default) and <code>dark</code>. Components below are style approximations using the same theme variables. In the app, use the real DaisyUI classes shown in each label.</p>
+
+    <section id="a-colors">
+      <h3>Color tokens</h3>
+      <div class="swatches" id="adminSwatches"></div>
+      <p class="note" style="margin-top:12px">Hairlines and tints come from the theme, e.g. <code>color-mix(in oklch, var(--color-base-content) 10%, transparent)</code>. Never use hex or raw Tailwind palette colors.</p>
+    </section>
+
+    <section id="a-type">
+      <h3>Typography</h3>
+      <div class="card"><div class="card-body">
+        <div style="font-size:1.5rem;font-weight:600">Page title — text-2xl / 600</div>
+        <div class="card-title">Card title — text-lg / 600</div>
+        <div style="font-size:1rem">Body — Roboto 16px. 'Roboto', Inter, Avenir, Helvetica, Arial, sans-serif.</div>
+        <div style="font-size:.875rem;opacity:.85">Dense UI / tables — text-sm 14px</div>
+        <div style="font-size:.75rem;opacity:.8">Helper / meta — text-xs 12px</div>
+      </div></div>
+    </section>
+
+    <section id="a-buttons">
+      <h3>Buttons <span class="mono" style="font-weight:400;opacity:.7">btn</span></h3>
+      <h4>Variants</h4>
+      <div class="row">
+        <button class="btn btn-primary">Publish</button>
+        <button class="btn btn-secondary">Secondary</button>
+        <button class="btn">Default</button>
+        <button class="btn btn-outline">Outline</button>
+        <button class="btn btn-ghost">Ghost</button>
+        <button class="btn btn-success">Success</button>
+        <button class="btn btn-warning">Warning</button>
+        <button class="btn btn-error">Delete</button>
+      </div>
+      <h4>Sizes — default · sm · xs</h4>
+      <div class="row">
+        <button class="btn btn-primary">Save</button>
+        <button class="btn btn-primary btn-sm">Save</button>
+        <button class="btn btn-primary btn-xs">Save</button>
+        <button class="btn btn-ghost btn-sm">Edit</button>
+        <button class="btn btn-ghost btn-xs">Edit</button>
+      </div>
+      <h4>Circle (icon-only) · loading</h4>
+      <div class="row">
+        <button class="btn btn-circle btn-ghost" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        <button class="btn btn-circle btn-sm" aria-label="Add"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="btn btn-circle btn-xs btn-ghost" aria-label="More"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+        <button class="btn btn-primary" disabled><span class="loading-spinner loading-sm" aria-hidden="true"></span>Saving…</button>
+      </div>
+      <p class="note">One <code>btn-primary</code> per view. <code>btn-xs</code>/<code>btn-sm</code> only inside tables and toolbars; standalone actions use default size.</p>
+    </section>
+
+    <section id="a-forms">
+      <h3>Form controls</h3>
+      <div class="grid2">
+        <div class="field">
+          <label class="label" for="f-title">Title <span class="mono">input input-bordered</span></label>
+          <input class="input w-full" id="f-title" value="Getting started with My-CMS">
+        </div>
+        <div class="field">
+          <label class="label" for="f-slug">Slug (error state)</label>
+          <input class="input input-error w-full" id="f-slug" value="getting started" aria-describedby="slug-err" aria-invalid="true">
+          <span class="helper-error" id="slug-err">Slug may only contain lowercase letters, numbers and hyphens.</span>
+        </div>
+        <div class="field">
+          <label class="label" for="f-status">Status <span class="mono">select select-bordered</span></label>
+          <select class="select w-full" id="f-status"><option>Draft</option><option>Published</option><option>Scheduled</option></select>
+        </div>
+        <div class="field">
+          <label class="label" for="f-ex">Excerpt <span class="mono">textarea textarea-bordered</span></label>
+          <textarea class="textarea w-full" id="f-ex">Short summary shown in listings and meta description.</textarea>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <label class="check-row"><input type="checkbox" class="checkbox" checked> Allow comments</label>
+        <label class="check-row"><input type="checkbox" class="checkbox"> Feature on homepage</label>
+      </div>
+    </section>
+
+    <section id="a-feedback">
+      <h3>Feedback — alert · toast · loading · skeleton</h3>
+      <div class="stack">
+        <div class="alert alert-info" role="status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span><strong>Info:</strong> Drafts are autosaved every 30 seconds.</span></div>
+        <div class="alert alert-success" role="status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span><strong>Success:</strong> Post published.</span></div>
+        <div class="alert alert-warning" role="status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3 2 21h20L12 3z"/><path d="M12 10v4M12 17h.01"/></svg><span><strong>Warning:</strong> This page has unsaved changes.</span></div>
+        <div class="alert alert-error" role="alert"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg><span><strong>Error:</strong> Upload failed — file exceeds the size limit.</span></div>
+      </div>
+      <h4>Toast <span class="mono" style="text-transform:none">toast toast-end › alert</span></h4>
+      <div class="toast-demo">
+        <div class="toast">
+          <div class="alert alert-success"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span>Changes saved.</span></div>
+        </div>
+      </div>
+      <h4>Loading spinner (sm) · Skeleton</h4>
+      <div class="row" style="align-items:flex-start;gap:24px">
+        <span class="loading-spinner loading-sm" role="status" aria-label="Loading"></span>
+        <span class="loading-spinner" role="status" aria-label="Loading"></span>
+        <div style="display:grid;gap:8px;flex:1;min-width:220px" aria-hidden="true">
+          <div class="skeleton" style="height:16px;width:60%"></div>
+          <div class="skeleton" style="height:16px;width:90%"></div>
+          <div class="skeleton" style="height:16px;width:75%"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="a-data">
+      <h3>Data display — table · badge · card</h3>
+      <div class="frame scroll-x">
+        <table class="table table-zebra">
+          <thead><tr><th scope="col"><input type="checkbox" class="checkbox" aria-label="Select all"></th><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Tags</th><th scope="col">Updated</th><th scope="col"><span class="sr" style="position:absolute;clip:rect(0 0 0 0)">Actions</span></th></tr></thead>
+          <tbody>
+            <tr><td><input type="checkbox" class="checkbox" aria-label="Select row"></td><td>Getting started with My-CMS</td><td><span class="badge badge-sm badge-primary">Published</span></td><td><span class="badge badge-sm badge-outline">guide</span></td><td class="num">2026-12-14</td><td><button class="btn btn-ghost btn-xs">Edit</button></td></tr>
+            <tr><td><input type="checkbox" class="checkbox" aria-label="Select row"></td><td>Writing with the block editor</td><td><span class="badge badge-sm badge-ghost">Draft</span></td><td><span class="badge badge-sm badge-outline">editor</span></td><td class="num">2026-12-12</td><td><button class="btn btn-ghost btn-xs">Edit</button></td></tr>
+            <tr><td><input type="checkbox" class="checkbox" aria-label="Select row"></td><td>Self-hosting checklist</td><td><span class="badge badge-sm badge-secondary">Scheduled</span></td><td><span class="badge badge-sm badge-outline">ops</span></td><td class="num">2026-12-09</td><td><button class="btn btn-ghost btn-xs">Edit</button></td></tr>
+            <tr><td><input type="checkbox" class="checkbox" aria-label="Select row"></td><td>Placeholder post title</td><td><span class="badge badge-sm badge-ghost">Draft</span></td><td><span class="badge badge-sm badge-outline">example</span></td><td class="num">2026-12-01</td><td><button class="btn btn-ghost btn-xs">Edit</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h4>Badges</h4>
+      <div class="row">
+        <span class="badge">badge</span><span class="badge badge-sm">badge-sm</span><span class="badge badge-sm badge-ghost">ghost</span><span class="badge badge-sm badge-primary">primary</span><span class="badge badge-sm badge-secondary">secondary</span><span class="badge badge-sm badge-outline">outline</span>
+      </div>
+      <h4>Card <span class="mono" style="text-transform:none">card › card-body › card-title</span></h4>
+      <div class="grid2">
+        <div class="card"><div class="card-body"><h4 class="card-title" style="text-transform:none;letter-spacing:0;opacity:1;margin:0">Drafts</h4><p style="margin:0;font-size:.875rem">Placeholder count — wire to real data.</p><div class="card-actions"><button class="btn btn-sm btn-ghost">View all</button></div></div></div>
+        <div class="card"><div class="card-body"><h4 class="card-title" style="text-transform:none;letter-spacing:0;opacity:1;margin:0">Site settings</h4><p style="margin:0;font-size:.875rem">Title, locale, default theme.</p><div class="card-actions"><button class="btn btn-sm btn-primary">Open</button></div></div></div>
+      </div>
+    </section>
+
+    <section id="a-modal">
+      <h3>Modal <span class="mono" style="font-weight:400;opacity:.7">dialog.modal › modal-box › modal-action</span></h3>
+      <div class="modal-demo">
+        <div class="modal-box" role="dialog" aria-labelledby="m-title" aria-modal="false">
+          <h3 id="m-title">Delete this post?</h3>
+          <p>“Self-hosting checklist” will be moved to trash. You can restore it within 30 days.</p>
+          <div class="modal-action"><button class="btn btn-ghost">Cancel</button><button class="btn btn-error">Delete</button></div>
+        </div>
+      </div>
+      <p class="note" style="margin-top:12px">Static preview. In the app, a <code>&lt;form method="dialog" class="modal-backdrop"&gt;</code> closes on backdrop click.</p>
+    </section>
+
+    <section id="a-layout">
+      <h3>Layout shell — left menu · top bar · breadcrumbs · content</h3>
+      <div class="frame">
+        <div class="shell">
+          <nav class="menu" aria-label="Admin">
+            <div class="brand">My-CMS</div>
+            <a href="#a-layout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Dashboard</a>
+            <div class="menu-title">Content</div>
+            <a href="#a-layout" class="menu-active" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>Posts</a>
+            <a href="#a-layout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>Pages</a>
+            <a href="#a-layout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>Media</a>
+            <div class="menu-title">System</div>
+            <a href="#a-layout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a>
+          </nav>
+          <div>
+            <div class="navbar">
+              <span style="font-weight:600;font-size:.9375rem">ducth.dev</span>
+              <div class="row" style="gap:8px">
+                <button class="btn btn-ghost btn-circle btn-sm" aria-label="Toggle theme"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+                <span class="avatar-sm" aria-label="Signed-in user">DT</span>
+              </div>
+            </div>
+            <div class="content">
+              <nav class="breadcrumbs" aria-label="Breadcrumb"><ul><li><a href="#a-layout">Home</a></li><li><a href="#a-layout">Content</a></li><li aria-current="page">Posts</li></ul></nav>
+              <div class="page-head">
+                <h2>Posts</h2>
+                <button class="btn btn-primary">New post</button>
+              </div>
+              <div class="row">
+                <input class="input" style="height:2rem;font-size:.75rem;flex:1;min-width:160px" placeholder="Search posts" aria-label="Search posts">
+                <select class="select" style="height:2rem;font-size:.75rem" aria-label="Filter by status"><option>All statuses</option><option>Draft</option><option>Published</option></select>
+              </div>
+              <div class="scroll-x" style="border:1px solid var(--hairline);border-radius:var(--radius-box)">
+                <table class="table table-zebra">
+                  <thead><tr><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Updated</th></tr></thead>
+                  <tbody>
+                    <tr><td>Getting started with My-CMS</td><td><span class="badge badge-sm badge-primary">Published</span></td><td class="num">2026-12-14</td></tr>
+                    <tr><td>Writing with the block editor</td><td><span class="badge badge-sm badge-ghost">Draft</span></td><td class="num">2026-12-12</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== B. READER SITE ===================== -->
+    <h2 class="surface-title">B · Public reader site <span class="mono" style="font-weight:400;opacity:.7">apps/ducth-dev-website</span></h2>
+    <p class="surface-sub">Custom CSS variables in OKLCH. Editorial look. Everything inside the frame below uses only the <code>--var</code> tokens.</p>
+
+    <div class="site frame">
+      <div class="site-frame">
+        <section id="b-colors">
+          <h3 style="margin-top:0">Color tokens</h3>
+          <div class="swatches" id="siteSwatches"></div>
+          <p class="note" style="margin-top:12px"><code>--on-ink</code>, <code>--success</code>, <code>--warn</code> and <code>--danger</code> have no dark override in the codebase, so they keep their light values.</p>
+          <h4>Ink band (--ink-ground / --on-ink) · status colors</h4>
+          <div class="ink-band"><p>An always-dark band for footers or feature blocks. Text uses <code style="color:inherit">--on-ink</code>.</p></div>
+          <div class="status-row" style="margin-top:16px">
+            <span><i style="background:var(--success)"></i>Success</span>
+            <span><i style="background:var(--warn)"></i>Warn</span>
+            <span><i style="background:var(--danger)"></i>Danger</span>
+          </div>
+        </section>
+
+        <section id="b-type">
+          <h3>Typography</h3>
+          <div class="type-sample">
+            <div><div class="lbl">--font-display · Noto Serif Display</div><div style="font:600 clamp(32px,4vw,48px)/1.1 var(--font-display)">Notes on building a quiet CMS</div></div>
+            <div><div class="lbl">--font-body · Inter</div><p style="margin:0;max-width:68ch;font-size:17px;line-height:1.7">Body copy is set in Inter at a comfortable reading size, with line length held near 68 characters so long articles stay easy to follow.</p></div>
+            <div><div class="lbl">--font-mono · JetBrains Mono</div><div style="font:400 14px/1.6 var(--font-mono)">const post = await cms.posts.get("hello-world");</div></div>
+          </div>
+        </section>
+
+        <section id="b-space">
+          <h3>Spacing scale</h3>
+          <div class="scale" id="spaceScale"></div>
+          <p class="note" style="margin-top:12px"><code>--container: 1240px</code> · <code>--gutter: clamp(20px, 4vw, 48px)</code></p>
+          <h3>Radii</h3>
+          <div class="radii">
+            <div class="radius-demo"><span style="border-radius:2px"></span><span>2px · marks</span></div>
+            <div class="radius-demo"><span style="border-radius:4px"></span><span>4px · buttons</span></div>
+            <div class="radius-demo"><span style="border-radius:999px;height:36px;margin:18px 0"></span><span>999px · pill</span></div>
+            <div class="radius-demo"><span style="border-radius:50%"></span><span>50% · avatar/dot</span></div>
+          </div>
+        </section>
+
+        <section id="b-components">
+          <h3>Components</h3>
+          <h4>Site header — wordmark · language pill · theme toggle</h4>
+          <div class="site-header">
+            <a class="wordmark" href="#b-components"><span class="av" aria-hidden="true">D</span>ducth.dev</a>
+            <div class="row" style="gap:12px">
+              <div class="lang-switch" role="group" aria-label="Language">
+                <button type="button" aria-pressed="true">EN</button>
+                <button type="button" aria-pressed="false">VI</button>
+              </div>
+              <button class="theme-toggle" type="button" id="siteToggle" aria-label="Toggle dark mode" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+              </button>
+            </div>
+          </div>
+          <h4>Eyebrow · buttons · tag</h4>
+          <div class="stack">
+            <span class="eyebrow">Essay · December 2026</span>
+            <div class="row">
+              <a class="button" href="#b-components">Read the article</a>
+              <a class="button button--ghost" href="#b-components">All posts</a>
+              <span class="tag">tiptap</span>
+            </div>
+          </div>
+          <p class="note" style="margin-top:12px">.button: min-height 44px · padding 10px 18px · 1px solid --ink-deep · radius 4px · bg --ink-deep · color --bg · weight 600. Transitions 160ms ease-out.</p>
+        </section>
+
+        <section id="b-drawer">
+          <h3>Mobile navigation drawer</h3>
+          <div class="drawer-demo">
+            <nav class="drawer" aria-label="Mobile">
+              <div class="drawer-top">
+                <a class="wordmark" href="#b-drawer" style="border:0;font-size:18px"><span class="av" aria-hidden="true">D</span>ducth.dev</a>
+                <button class="theme-toggle" type="button" aria-label="Close menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+              </div>
+              <a href="#b-drawer">Writing</a>
+              <a href="#b-drawer">Projects</a>
+              <a href="#b-drawer">About</a>
+              <a href="#b-drawer">RSS</a>
+            </nav>
+          </div>
+          <p class="note" style="margin-top:12px">max-width 360px · border-left 1px --border · soft shadow · --surface ground.</p>
+        </section>
+      </div>
+    </div>
+
+    <!-- ===================== SHARED ===================== -->
+    <h2 class="surface-title">Shared rules</h2>
+    <section id="s-prose">
+      <h3>Article rendering contract <span class="mono" style="font-weight:400;opacity:.7">packages/editor-prose</span></h3>
+      <p class="note">The same TipTap content renders with shared structure (sizes, spacing, nodes). Only the color mapping differs per surface.</p>
+      <div class="prose-pair">
+        <div class="admin"><h4 style="margin-top:0">Admin editor (prose)</h4><article class="prose prose-admin" id="proseA"></article></div>
+        <div class="site" style="background:var(--bg)"><h4 style="margin-top:0">Reader site</h4><article class="prose prose-site" id="proseB"></article></div>
+      </div>
+    </section>
+
+    <section id="s-a11y">
+      <h3>Accessibility</h3>
+      <ul style="max-width:70ch;padding-left:1.2em">
+        <li>WCAG AA contrast: 4.5:1 for body text, 3:1 for large text and UI graphics. Check both themes.</li>
+        <li>44px minimum touch target (reader site everywhere; admin standalone actions).</li>
+        <li>Visible focus: DaisyUI outline (admin), 2px <code>--accent</code> outline + 2px offset (reader).</li>
+        <li>Respect <code>prefers-color-scheme</code> on first load; this page does too.</li>
+        <li>Never color alone: status badges and alerts always carry text and icons.</li>
+      </ul>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var mq = window.matchMedia('(prefers-color-scheme: dark)');
+  function setMode(dark) {
+    root.dataset.mode = dark ? 'dark' : 'light';
+    document.getElementById('modeLabel').textContent = dark ? 'Light mode' : 'Dark mode';
+    document.getElementById('modeToggle').setAttribute('aria-pressed', String(dark));
+    document.getElementById('siteToggle').setAttribute('aria-pressed', String(dark));
+  }
+  setMode(mq.matches);
+  function flip() { setMode(root.dataset.mode !== 'dark'); }
+  document.getElementById('modeToggle').addEventListener('click', flip);
+  document.getElementById('siteToggle').addEventListener('click', flip);
+
+  document.querySelectorAll('.lang-switch button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      b.parentNode.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+    });
+  });
+
+  // [token, light, dark, text-on token]
+  var admin = [
+    ['primary', 'oklch(76.662% 0.135 153.45)', 'oklch(58% 0.233 277.117)', 'primary-content'],
+    ['secondary', 'oklch(61.302% 0.202 261.294)', 'oklch(65% 0.241 354.308)', 'secondary-content'],
+    ['accent', 'oklch(72.772% 0.149 33.2)', 'oklch(77% 0.152 181.912)', 'accent-content'],
+    ['neutral', 'oklch(35.519% 0.032 262.988)', 'oklch(14% 0.005 285.823)', 'neutral-content'],
+    ['base-100', 'oklch(100% 0 0)', 'oklch(25.33% 0.016 252.42)', 'base-content'],
+    ['base-200', 'oklch(93% 0 0)', 'oklch(23.26% 0.014 253.1)', 'base-content'],
+    ['base-300', 'oklch(86% 0 0)', 'oklch(21.15% 0.012 254.09)', 'base-content'],
+    ['base-content', 'oklch(35.519% 0.032 262.988)', 'oklch(97.807% 0.029 256.847)', 'base-100'],
+    ['info', 'oklch(72.06% 0.191 231.6)', 'oklch(74% 0.16 232.661)', 'info-content'],
+    ['success', 'oklch(64.8% 0.15 160)', 'oklch(76% 0.177 163.223)', 'success-content'],
+    ['warning', 'oklch(84.71% 0.199 83.87)', 'oklch(82% 0.189 84.429)', 'warning-content'],
+    ['error', 'oklch(71.76% 0.221 22.18)', 'oklch(71% 0.194 13.428)', 'error-content']
+  ];
+  var site = [
+    ['--bg', 'oklch(92% 0.032 70)', 'oklch(13% 0.028 260)', '--fg'],
+    ['--surface', 'oklch(97% 0.015 70)', 'oklch(17% 0.032 260)', '--fg'],
+    ['--fg', 'oklch(18% 0.055 260)', 'oklch(95% 0.018 85)', '--bg'],
+    ['--muted', 'oklch(42% 0.022 260)', 'oklch(68% 0.015 252)', '--bg'],
+    ['--border', 'oklch(82% 0.022 78)', 'oklch(28% 0.022 252)', '--fg'],
+    ['--accent', 'oklch(50% 0.22 28)', 'oklch(66% 0.19 28)', '--accent-ink'],
+    ['--accent-ink', 'oklch(95% 0.05 30)', 'oklch(25% 0.075 28)', '--fg'],
+    ['--ink-deep', 'oklch(12% 0.055 260)', 'oklch(98% 0.012 85)', '--bg'],
+    ['--ink-ground', 'oklch(12% 0.055 260)', 'oklch(9% 0.024 260)', '--on-ink'],
+    ['--on-ink', 'oklch(95% 0.018 85)', '— (same)', '--ink-ground'],
+    ['--success', 'oklch(46% 0.14 155)', '— (same)', '--on-ink'],
+    ['--warn', 'oklch(72% 0.15 72)', '— (same)', '--ink-ground'],
+    ['--danger', 'oklch(54% 0.22 25)', '— (same)', '--on-ink']
+  ];
+  function swatch(name, light, dark, fill, ink) {
+    return '<div class="swatch"><div class="chip" style="background:' + fill + ';color:' + ink + '">Aa</div>' +
+      '<div class="meta"><b>' + name + '</b><code>L ' + light + '</code><code>D ' + dark + '</code></div></div>';
+  }
+  document.getElementById('adminSwatches').innerHTML = admin.map(function (t) {
+    return swatch(t[0], t[1], t[2], 'var(--color-' + t[0] + ')', 'var(--color-' + t[3] + ')');
+  }).join('');
+  document.getElementById('siteSwatches').innerHTML = site.map(function (t) {
+    return swatch(t[0], t[1], t[2], 'var(' + t[0] + ')', 'var(' + t[3] + ')');
+  }).join('');
+
+  var px = [4, 8, 12, 16, 24, 32, 48, 64, 96, 128];
+  document.getElementById('spaceScale').innerHTML = px.map(function (v, i) {
+    return '<div class="scale-row"><span>--space-' + (i + 1) + '</span><span>' + v + 'px</span><span class="scale-bar" style="width:' + v + 'px"></span></div>';
+  }).join('');
+
+  var article =
+    '<h2>Writing with the block editor</h2>' +
+    '<p>Content written in the admin editor is stored as TipTap JSON and rendered with one shared stylesheet, so what an author sees is what a reader gets. <a href="#s-prose">Inline links</a> and <code>inline code</code> follow the same rules.</p>' +
+    '<h3>What the contract covers</h3>' +
+    '<ul><li>Headings, paragraphs and lists</li><li>Blockquotes and code blocks</li><li>Images, tables and embeds</li></ul>' +
+    '<blockquote>Style a node once in editor-prose, never in a single app.</blockquote>' +
+    '<pre><code>// sample code block — same styling on both surfaces\nconsole.log("hello, reader");</code></pre>';
+  document.getElementById('proseA').innerHTML = article;
+  document.getElementById('proseB').innerHTML = article;
+})();
+</script>
+</body>
+</html>

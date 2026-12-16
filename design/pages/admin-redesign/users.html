@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Users · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="users" data-crumbs="Users" class="flex flex-col gap-5">
+
+  <!-- Page header -->
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">Users</h1>
+      <p class="text-sm text-base-content/70 mt-1">Manage administrator and writer accounts</p>
+    </div>
+    <button type="button" class="btn btn-primary" data-open="new-user"><i data-icon="user-plus" class="size-4"></i>New user</button>
+  </div>
+
+  <!-- Summary -->
+  <ul class="flex flex-wrap gap-2" aria-label="User summary">
+    <li class="flex items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-1.5 text-sm"><i data-icon="users" class="size-4 text-base-content/60"></i><span class="text-base-content/70">Total</span><span class="font-semibold tabular-nums" id="st-total">–</span></li>
+    <li class="flex items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-1.5 text-sm"><i data-icon="shield-check" class="size-4 text-base-content/60"></i><span class="text-base-content/70">Administrators</span><span class="font-semibold tabular-nums" id="st-admin">–</span></li>
+    <li class="flex items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-1.5 text-sm"><i data-icon="pencil" class="size-4 text-base-content/60"></i><span class="text-base-content/70">Writers</span><span class="font-semibold tabular-nums" id="st-writer">–</span></li>
+    <li class="flex items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-1.5 text-sm"><i data-icon="ban" class="size-4 text-base-content/60"></i><span class="text-base-content/70">Banned</span><span class="font-semibold tabular-nums" id="st-banned">–</span></li>
+  </ul>
+
+  <!-- Working surface -->
+  <section class="bg-base-100 rounded-box border border-base-300 min-w-0" aria-label="Users list">
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 p-3 border-b border-base-300">
+      <div class="input input-sm w-full sm:w-64">
+        <i data-icon="search" class="size-4 opacity-60"></i>
+        <label for="q" class="sr-only">Search users</label>
+        <input id="q" type="text" class="grow" placeholder="Search by email or name..." autocomplete="off">
+        <button type="button" id="q-clear" class="btn btn-ghost btn-xs btn-circle" aria-label="Clear search" hidden><i data-icon="x" class="size-3.5"></i></button>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-base-content/70" id="lbl-role">Role</span>
+        <div class="join" role="group" aria-labelledby="lbl-role">
+          <button type="button" class="btn btn-sm join-item" data-f="role" data-v="">All <span class="opacity-70 tabular-nums" data-count></span></button>
+          <button type="button" class="btn btn-sm join-item" data-f="role" data-v="Administrator">Administrator <span class="opacity-70 tabular-nums" data-count></span></button>
+          <button type="button" class="btn btn-sm join-item" data-f="role" data-v="Writer">Writer <span class="opacity-70 tabular-nums" data-count></span></button>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-base-content/70" id="lbl-status">Status</span>
+        <div class="join" role="group" aria-labelledby="lbl-status">
+          <button type="button" class="btn btn-sm join-item" data-f="status" data-v="">All <span class="opacity-70 tabular-nums" data-count></span></button>
+          <button type="button" class="btn btn-sm join-item" data-f="status" data-v="Active">Active <span class="opacity-70 tabular-nums" data-count></span></button>
+          <button type="button" class="btn btn-sm join-item" data-f="status" data-v="Banned">Banned <span class="opacity-70 tabular-nums" data-count></span></button>
+        </div>
+      </div>
+      <button type="button" id="f-clear" class="btn btn-ghost btn-sm" hidden><i data-icon="x" class="size-4"></i>Clear</button>
+      <p id="result-count" class="ms-auto text-sm text-base-content/70" aria-live="polite">Loading users…</p>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="table table-sm">
+        <thead>
+          <tr class="text-xs">
+            <th aria-sort="none"><button type="button" class="inline-flex items-center gap-1" data-sort="name">User <span data-arrow></span></button></th>
+            <th aria-sort="none"><button type="button" class="inline-flex items-center gap-1" data-sort="role">Role <span data-arrow></span></button></th>
+            <th aria-sort="none"><button type="button" class="inline-flex items-center gap-1" data-sort="status">Status <span data-arrow></span></button></th>
+            <th class="hidden md:table-cell">Phone</th>
+            <th class="hidden md:table-cell" aria-sort="none"><button type="button" class="inline-flex items-center gap-1" data-sort="created">Created <span data-arrow></span></button></th>
+            <th class="w-0"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+
+    <div id="pager" class="flex items-center justify-between gap-2 border-t border-base-300 px-3 py-2 text-sm" hidden>
+      <span id="pager-text" class="text-base-content/70"></span>
+      <div class="join">
+        <button type="button" class="btn btn-sm join-item" id="pg-prev" aria-label="Previous page"><i data-icon="chevron-left" class="size-4"></i></button>
+        <button type="button" class="btn btn-sm join-item" id="pg-next" aria-label="Next page"><i data-icon="chevron-right" class="size-4"></i></button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Row action menu (shared popover, positioned in JS) -->
+<div id="row-menu" popover class="m-0 p-0 border-0 bg-transparent" style="inset:auto;position:fixed">
+  <ul class="menu menu-sm w-60 p-1 bg-base-100 text-base-content rounded-box border border-base-300 shadow-lg" id="row-menu-list"></ul>
+</div>
+
+<!-- User detail drawer -->
+<dialog id="user-drawer" class="sheet bg-base-100 text-base-content" aria-labelledby="ue-title">
+  <header class="flex items-start gap-3 px-5 py-4 border-b border-base-300">
+    <div id="ue-avatar"></div>
+    <div class="flex-1 min-w-0">
+      <h2 id="ue-title" class="text-lg font-semibold od-truncate"></h2>
+      <p id="ue-sub" class="text-sm text-base-content/70 od-truncate"></p>
+      <div class="flex flex-wrap items-center gap-1.5 mt-2">
+        <span id="ue-badges" class="flex flex-wrap gap-1.5"></span>
+        <span id="ue-created" class="text-xs text-base-content/70"></span>
+      </div>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm btn-circle" data-close aria-label="Close"><i data-icon="x" class="size-4"></i></button>
+  </header>
+  <div id="ue-body" class="flex-1 overflow-y-auto px-5 py-5 flex flex-col gap-5"></div>
+  <footer class="flex justify-end gap-2 px-5 py-3 border-t border-base-300 bg-base-100">
+    <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+    <button type="button" class="btn btn-primary" id="ue-save" disabled>Save changes</button>
+  </footer>
+</dialog>
+
+<!-- New user drawer -->
+<dialog id="new-user" class="sheet bg-base-100 text-base-content" aria-labelledby="nu-title">
+  <header class="flex items-start gap-3 px-5 py-4 border-b border-base-300">
+    <div class="flex-1 min-w-0">
+      <h2 id="nu-title" class="text-lg font-semibold">New user</h2>
+      <p class="text-sm text-base-content/70">Add a new administrator or writer account</p>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm btn-circle" data-close aria-label="Close"><i data-icon="x" class="size-4"></i></button>
+  </header>
+  <div id="nu-body" class="flex-1 overflow-y-auto px-5 py-5 flex flex-col gap-5"></div>
+  <footer class="flex justify-end gap-2 px-5 py-3 border-t border-base-300 bg-base-100">
+    <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+    <button type="button" class="btn btn-primary" id="nu-create">Create user</button>
+  </footer>
+</dialog>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const ME = 'admin@example.com';
+  const PAGE = 10;
+  // Illustrative data only.
+  let data = [
+    { id: 1,  email: 'admin@example.com',     name: 'Admin User',    phone: '+14155550100', role: 'Administrator', status: 'Active', created: '2025-01-08' },
+    { id: 2,  email: 'writer@example.com',    name: 'Wendy Writer',  phone: '+14155550111', role: 'Writer',        status: 'Active', created: '2025-02-14' },
+    { id: 3,  email: 'alice@example.com',     name: 'Alice Example', phone: '+14155550123', role: 'Writer',        status: 'Active', created: '2025-03-02' },
+    { id: 4,  email: 'bob@example.com',       name: 'Bob Example',   phone: '',             role: 'Writer',        status: 'Banned', created: '2025-03-19' },
+    { id: 5,  email: 'carol.ops@example.com', name: 'Carol Nguyen',  phone: '+84901234567', role: 'Administrator', status: 'Active', created: '2025-04-07' },
+    { id: 6,  email: 'dan@example.com',       name: 'Dan Tran',      phone: '+14155550142', role: 'Writer',        status: 'Active', created: '2025-05-21' },
+    { id: 7,  email: 'erin@example.com',      name: 'Erin Example',  phone: '',             role: 'Writer',        status: 'Active', created: '2025-06-30' },
+    { id: 8,  email: 'frank@example.com',     name: 'Frank Example', phone: '+14155550177', role: 'Writer',        status: 'Banned', created: '2025-08-11' },
+    { id: 9,  email: 'grace@example.com',     name: 'Grace Le',      phone: '+84987654321', role: 'Administrator', status: 'Active', created: '2025-09-25' },
+    { id: 10, email: 'henry@example.com',     name: '',              phone: '',             role: 'Writer',        status: 'Active', created: '2025-11-03' },
+    { id: 11, email: 'ivy.pham@example.com',  name: 'Ivy Pham',      phone: '+14155550188', role: 'Writer',        status: 'Active', created: '2025-11-27' },
+    { id: 12, email: 'jo@example.com',        name: '',              phone: '+14155550199', role: 'Writer',        status: 'Active', created: '2025-12-09' }
+  ];
+  let nextId = 13;
+  const st = { q: '', role: '', status: '', sort: null, dir: 1, page: 1, loading: true };
+
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const byId = (id) => data.find((u) => u.id === id);
+  const label = (u) => u.name || u.email;
+
+  const ROLE = { Administrator: ['badge-primary', 'shield-check'], Writer: ['badge-secondary', 'pencil'] };
+  const STATUS = { Active: ['badge-success', 'check'], Banned: ['badge-error', 'ban'] };
+  const badge = (map, v, compact) => `<span class="badge badge-sm ${map[v][0]} gap-1 whitespace-nowrap">${icon(map[v][1], 'size-3')}<span class="${compact ? 'max-sm:sr-only' : ''}">${v}</span></span>`;
+  function initials(u) {
+    const p = (u.name || '').trim().split(/\s+/).filter(Boolean);
+    return p.length ? (p[0][0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase() : u.email[0].toUpperCase();
+  }
+  const avatar = (u, size) => `<div class="avatar avatar-placeholder shrink-0" aria-hidden="true"><div class="${size || 'w-8 text-xs'} rounded-full bg-primary text-primary-content font-semibold"><span>${esc(initials(u))}</span></div></div>`;
+
+  // ---------- table ----------
+  function row(u) {
+    const me = u.email === ME;
+    return `<tr data-id="${u.id}" tabindex="0" class="cursor-pointer hover:bg-base-200/60">
+      <td><div class="flex items-center gap-3 min-w-0">${avatar(u)}
+        <div class="min-w-0 max-w-[10rem] sm:max-w-xs">
+          <div class="flex items-center gap-1.5 min-w-0"><span class="font-medium od-truncate min-w-0">${u.name ? esc(u.name) : '<span class="text-base-content/60 font-normal">No name</span>'}</span>${me ? '<span class="badge badge-xs badge-outline shrink-0">You</span>' : ''}</div>
+          <div class="text-xs text-base-content/70 od-truncate">${esc(u.email)}</div>
+        </div></div><span class="sr-only">, press Enter to open details</span></td>
+      <td>${badge(ROLE, u.role, true)}</td>
+      <td>${badge(STATUS, u.status, true)}</td>
+      <td class="hidden md:table-cell font-mono text-xs whitespace-nowrap">${u.phone ? esc(u.phone) : '<span class="text-base-content/60" aria-label="No phone">—</span>'}</td>
+      <td class="hidden md:table-cell text-xs whitespace-nowrap text-base-content/80">${fmt(u.created)}</td>
+      <td class="text-right"><button type="button" class="btn btn-ghost btn-xs btn-square" data-menu="${u.id}" aria-label="Actions for ${esc(label(u))}" aria-haspopup="true" aria-expanded="false" aria-controls="row-menu">${icon('more-horizontal', 'size-4')}</button></td>
+    </tr>`;
+  }
+  function skeleton() {
+    const cell = (w, cls) => `<td class="${cls || ''}"><div class="skeleton h-4 ${w}"></div></td>`;
+    $('#rows').innerHTML = Array.from({ length: 6 }, () => `<tr><td><div class="flex items-center gap-3"><div class="skeleton size-8 rounded-full shrink-0"></div><div class="flex flex-col gap-1.5"><div class="skeleton h-3.5 w-28"></div><div class="skeleton h-3 w-40"></div></div></div></td>${cell('w-20')}${cell('w-14')}${cell('w-24', 'hidden md:table-cell')}${cell('w-20', 'hidden md:table-cell')}${cell('w-6')}</tr>`).join('');
+  }
+  function emptyRow(filtered) {
+    return `<tr><td colspan="6"><div class="flex flex-col items-center text-center gap-2 py-12">
+      <div class="rounded-full bg-base-200 p-3">${icon(filtered ? 'search' : 'users', 'size-6 text-base-content/60')}</div>
+      <p class="font-semibold">${filtered ? 'No users match your filters' : 'No users yet'}</p>
+      <p class="text-sm text-base-content/70">${filtered ? 'Try a different search or clear the filters' : 'Get started by creating your first user'}</p>
+      ${filtered ? '<button type="button" class="btn btn-sm mt-2" data-clear-all>Clear filters</button>' : `<button type="button" class="btn btn-sm btn-primary mt-2" data-open="new-user">${icon('user-plus', 'size-4')}New user</button>`}
+    </div></td></tr>`;
+  }
+  const matchQ = (u) => !st.q || u.email.toLowerCase().includes(st.q) || (u.name || '').toLowerCase().includes(st.q);
+  const sortVal = (u) => st.sort === 'name' ? label(u).toLowerCase() : u[st.sort];
+
+  function render() {
+    if (st.loading) return;
+    const qHits = data.filter(matchQ);
+    const rows = qHits.filter((u) => (!st.role || u.role === st.role) && (!st.status || u.status === st.status));
+    if (st.sort) rows.sort((a, b) => String(sortVal(a)).localeCompare(String(sortVal(b))) * st.dir);
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+    st.page = Math.min(st.page, pages);
+    const filtered = !!(st.q || st.role || st.status);
+
+    $('#rows').innerHTML = rows.length
+      ? rows.slice((st.page - 1) * PAGE, st.page * PAGE).map(row).join('')
+      : emptyRow(data.length > 0);
+
+    // stats
+    $('#st-total').textContent = data.length;
+    $('#st-admin').textContent = data.filter((u) => u.role === 'Administrator').length;
+    $('#st-writer').textContent = data.filter((u) => u.role === 'Writer').length;
+    $('#st-banned').textContent = data.filter((u) => u.status === 'Banned').length;
+
+    // facet counts (each group counts within search + the other group's filter)
+    document.querySelectorAll('[data-f]').forEach((b) => {
+      const f = b.dataset.f, v = b.dataset.v, other = f === 'role' ? 'status' : 'role';
+      const n = qHits.filter((u) => (!st[other] || u[other] === st[other]) && (!v || u[f] === v)).length;
+      b.querySelector('[data-count]').textContent = n;
+      const on = st[f] === v;
+      b.classList.toggle('btn-neutral', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+
+    $('#q-clear').hidden = !st.q;
+    $('#f-clear').hidden = !filtered;
+    $('#result-count').textContent = `Showing ${rows.length} of ${data.length} users`;
+    $('#pager').hidden = pages <= 1;
+    $('#pager-text').textContent = `Page ${st.page} of ${pages}`;
+    $('#pg-prev').disabled = st.page <= 1;
+    $('#pg-next').disabled = st.page >= pages;
+
+    document.querySelectorAll('[data-sort]').forEach((b) => {
+      const on = b.dataset.sort === st.sort;
+      b.querySelector('[data-arrow]').innerHTML = icon(on ? (st.dir > 0 ? 'chevron-up' : 'chevron-down') : 'chevrons-up-down', 'size-3 ' + (on ? '' : 'opacity-40'));
+      b.closest('th').setAttribute('aria-sort', on ? (st.dir > 0 ? 'ascending' : 'descending') : 'none');
+    });
+  }
+  function clearAll() {
+    st.q = ''; st.role = ''; st.status = ''; st.page = 1; $('#q').value = ''; render();
+  }
+
+  $('#q').addEventListener('input', (e) => { st.q = e.target.value.trim().toLowerCase(); st.page = 1; render(); });
+  $('#q-clear').addEventListener('click', () => { $('#q').value = ''; st.q = ''; st.page = 1; render(); $('#q').focus(); });
+  $('#f-clear').addEventListener('click', () => { clearAll(); $('#q').focus(); });
+  document.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => { st[b.dataset.f] = b.dataset.v; st.page = 1; render(); }));
+  document.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
+    st.dir = st.sort === b.dataset.sort ? -st.dir : 1; st.sort = b.dataset.sort; render();
+  }));
+  $('#pg-prev').addEventListener('click', () => { st.page--; render(); });
+  $('#pg-next').addEventListener('click', () => { st.page++; render(); });
+
+  const tbody = $('#rows');
+  tbody.addEventListener('click', (e) => {
+    if (e.target.closest('[data-clear-all]')) { clearAll(); $('#q').focus(); return; }
+    const mb = e.target.closest('[data-menu]');
+    if (mb) { openMenu(mb); return; }
+    if (e.target.closest('button,a,input')) return;
+    const tr = e.target.closest('tr[data-id]');
+    if (tr) openEdit(+tr.dataset.id, tr);
+  });
+  tbody.addEventListener('keydown', (e) => {
+    if (e.target.matches('tr[data-id]') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openEdit(+e.target.dataset.id, e.target); }
+  });
+
+  // ---------- row action menu ----------
+  const menu = $('#row-menu'), menuList = $('#row-menu-list');
+  let menuBtn = null, closedAt = 0;
+  function openMenu(btn) {
+    // ponytail: JS positioning instead of CSS anchor positioning (not in every browser yet)
+    if (menuBtn === btn && Date.now() - closedAt < 300) return; // click on trigger while open = close
+    const u = byId(+btn.dataset.menu), me = u.email === ME;
+    menuList.innerHTML = `<li><button type="button" data-act="edit">${icon('pencil', 'size-4')}Edit user</button></li>` +
+      (me
+        ? `<li class="menu-disabled"><span class="items-start">${icon('trash', 'size-4 mt-0.5')}<span>Delete user<span class="block text-xs">You can't delete your own account</span></span></span></li>`
+        : `<li><button type="button" data-act="delete">${icon('trash', 'size-4')}Delete user</button></li>`);
+    menuBtn = btn;
+    menu.showPopover();
+    const r = btn.getBoundingClientRect();
+    let top = r.bottom + 4;
+    if (top + menu.offsetHeight > innerHeight - 8) top = r.top - menu.offsetHeight - 4;
+    menu.style.top = Math.max(8, top) + 'px';
+    menu.style.left = Math.max(8, r.right - menu.offsetWidth) + 'px';
+    btn.setAttribute('aria-expanded', 'true');
+    menuList.querySelector('button').focus();
+  }
+  menu.addEventListener('toggle', (e) => {
+    if (e.newState !== 'closed' || !menuBtn) return;
+    closedAt = Date.now();
+    menuBtn.setAttribute('aria-expanded', 'false');
+    if (menu.contains(document.activeElement) || document.activeElement === document.body) menuBtn.focus();
+  });
+  menu.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const b = [...menuList.querySelectorAll('button')], i = b.indexOf(document.activeElement);
+    b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length].focus();
+  });
+  menuList.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-act]');
+    if (!a) return;
+    const id = +menuBtn.dataset.menu, btn = menuBtn;
+    menu.hidePopover();
+    if (a.dataset.act === 'edit') openEdit(id, btn.closest('tr'));
+    else deleteUser(id, btn);
+  });
+  addEventListener('scroll', () => { if (menu.matches(':popover-open')) menu.hidePopover(); }, true);
+
+  // ---------- form building blocks ----------
+  function field(id, o) {
+    return `<div class="flex flex-col gap-1.5">
+      <label for="${id}" class="text-sm font-medium">${o.label}${o.req ? ' <span class="text-error" aria-hidden="true">*</span>' : ''}</label>
+      <div class="input w-full" data-wrap="${id}">${icon(o.icon, 'size-4 opacity-60')}
+        <input id="${id}" type="${o.type || 'text'}" class="grow min-w-0" placeholder="${o.ph}" autocomplete="off" aria-describedby="${id}-hint ${id}-err" ${o.req ? 'required aria-required="true"' : ''} ${o.attrs || ''}>${o.after || ''}
+      </div>
+      <p id="${id}-hint" class="text-xs text-base-content/70">${o.hint}</p>
+      <p id="${id}-err" class="text-xs text-error flex items-center gap-1" hidden></p>
+    </div>`;
+  }
+  const identity = (p) =>
+    field(p + '-email', { label: 'Email', req: true, icon: 'mail', type: 'email', ph: 'user@example.com', hint: 'Used for sign-in and notifications' }) +
+    field(p + '-name', { label: 'Full name', icon: 'user', ph: 'Alice Example', hint: 'Up to 120 characters', attrs: 'maxlength="120"' }) +
+    field(p + '-phone', { label: 'Phone', icon: 'phone', type: 'tel', ph: '+14155550100', hint: 'Optional · E.164 format, e.g. +14155550100', attrs: 'inputmode="tel"' });
+  const roleField = (p) => `<div class="flex flex-col gap-1.5">
+      <label for="${p}-role" class="text-sm font-medium">Role <span class="text-error" aria-hidden="true">*</span></label>
+      <select id="${p}-role" class="select w-full" aria-describedby="${p}-role-hint"><option>Administrator</option><option>Writer</option></select>
+      <p id="${p}-role-hint" class="text-xs text-base-content/70">Administrators can manage users and all content</p>
+    </div>`;
+  const sec = (id, title, desc, body) => `<section class="flex flex-col gap-4" aria-labelledby="${id}">
+      <div><h3 id="${id}" class="text-sm font-semibold">${title}</h3><p class="text-xs text-base-content/70 mt-0.5">${desc}</p></div>${body}</section>`;
+  const DIV = '<div class="divider my-0"></div>';
+  const D_ID = "The user's contact details and how they'll be identified in the system";
+  const D_AUTH = 'What this user is allowed to do inside the CMS';
+
+  $('#ue-body').innerHTML =
+    sec('ue-s-id', 'Identity', D_ID, identity('ue')) + DIV +
+    sec('ue-s-auth', 'Authorisation', D_AUTH, roleField('ue')) + DIV +
+    sec('ue-s-sec', 'Security actions', 'Ban or reset password for this user. Changes take effect on their next sign-in.', `
+      <div class="flex items-start gap-3">
+        <span id="ue-status-icon" class="mt-0.5"></span>
+        <div class="flex-1 min-w-0">
+          <label for="ue-banned" class="text-sm font-medium">Account status: <span id="ue-status-label">Active</span></label>
+          <p id="ue-banned-hint" class="text-xs text-base-content/70">Banned users cannot sign in until reinstated</p>
+          <p id="ue-banned-self" class="text-xs text-base-content/80 flex items-center gap-1 mt-1" hidden>${icon('info', 'size-3.5')}You can't ban your own account</p>
+        </div>
+        <input id="ue-banned" type="checkbox" class="toggle toggle-error" aria-describedby="ue-banned-hint ue-banned-self">
+      </div>
+      <div class="flex flex-wrap items-center gap-3 rounded-box bg-base-200/60 border border-base-300 p-3">
+        ${icon('key-round', 'size-5 text-base-content/60')}
+        <div class="flex-1 min-w-0"><p class="text-sm font-medium">Reset password</p><p class="text-xs text-base-content/70">Force a new password</p></div>
+        <button type="button" class="btn btn-sm btn-warning btn-soft text-base-content" id="ue-reset">${icon('rotate-ccw', 'size-4')}Reset</button>
+      </div>`) + DIV +
+    `<section class="rounded-box border border-error/40 p-4 flex flex-col gap-3 sm:flex-row sm:items-center" aria-labelledby="ue-danger-t">
+      <div class="flex-1 min-w-0">
+        <h3 id="ue-danger-t" class="text-sm font-semibold flex items-center gap-1.5">${icon('alert-triangle', 'size-4 text-error')}Danger zone</h3>
+        <p id="ue-del-hint" class="text-xs text-base-content/70 mt-0.5"></p>
+      </div>
+      <button type="button" class="btn btn-sm btn-error btn-outline" id="ue-delete" aria-describedby="ue-del-hint">${icon('trash', 'size-4')}Delete user</button>
+    </section>`;
+
+  $('#nu-body').innerHTML =
+    `<div id="nu-summary" role="alert" tabindex="-1" class="alert alert-error items-start" hidden>
+      ${icon('alert-circle', 'size-5')}
+      <div><p class="font-medium" id="nu-summary-title"></p><ul class="list-disc ps-4 text-sm mt-1" id="nu-summary-list"></ul></div>
+    </div>` +
+    sec('nu-s-id', 'Identity', D_ID, identity('nu')) + DIV +
+    sec('nu-s-cred', 'Credentials', 'Set the initial password the user will use to sign in.',
+      field('nu-password', { label: 'Password', req: true, icon: 'lock', type: 'password', ph: '••••••••', hint: 'At least 8 characters · share securely after creation', attrs: 'minlength="8" autocomplete="new-password"',
+        after: `<button type="button" class="btn btn-ghost btn-xs btn-circle" id="nu-pw-toggle" aria-label="Show password" aria-pressed="false">${icon('eye', 'size-4')}</button>` })) + DIV +
+    sec('nu-s-auth', 'Authorisation', D_AUTH, roleField('nu'));
+  $('#nu-role').value = 'Writer';
+
+  // ---------- validation ----------
+  const RX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/, RX_PHONE = /^\+[1-9]\d{6,14}$/;
+  let editing = null; // id of the user open in the detail drawer
+  function setErr(id, msg) {
+    const el = document.getElementById(id), err = document.getElementById(id + '-err');
+    document.querySelector(`[data-wrap="${id}"]`).classList.toggle('input-error', !!msg);
+    el.setAttribute('aria-invalid', String(!!msg));
+    err.innerHTML = msg ? icon('alert-circle', 'size-3.5') + esc(msg) : '';
+    err.hidden = !msg;
+  }
+  function check(id) {
+    const el = document.getElementById(id), v = el.value.trim(), kind = id.split('-')[1];
+    let m = '';
+    if (kind === 'email') {
+      const self = id.startsWith('ue') ? editing : null;
+      if (!v) m = 'Email is required';
+      else if (!RX_EMAIL.test(v)) m = 'Enter a valid email, e.g. user@example.com';
+      else if (data.some((u) => u.id !== self && u.email.toLowerCase() === v.toLowerCase())) m = 'Another user already uses this email';
+    } else if (kind === 'phone') {
+      if (v && !RX_PHONE.test(v)) m = 'Use E.164 format: + country code and number, e.g. +14155550100';
+    } else if (kind === 'password') {
+      if (!el.value) m = 'Password is required';
+      else if (el.value.length < 8) m = 'Password must be at least 8 characters';
+    }
+    setErr(id, m);
+    return m;
+  }
+  ['ue-email', 'ue-phone', 'nu-email', 'nu-phone', 'nu-password'].forEach((id) => {
+    const el = document.getElementById(id);
+    el.addEventListener('blur', () => check(id));
+    el.addEventListener('input', () => { if (el.getAttribute('aria-invalid') === 'true') check(id); });
+  });
+  // Enter inside drawer inputs never submits
+  document.querySelectorAll('dialog.sheet').forEach((d) => d.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+  }));
+  const spin = (btn, text) => { btn.disabled = true; btn.innerHTML = `<span class="loading loading-spinner loading-sm"></span>${text}`; };
+
+  // ---------- detail drawer ----------
+  const ud = $('#user-drawer');
+  let snapshot = null;
+  const editVals = () => ({
+    email: $('#ue-email').value.trim(), name: $('#ue-name').value.trim(), phone: $('#ue-phone').value.trim(),
+    role: $('#ue-role').value, status: $('#ue-banned').checked ? 'Banned' : 'Active'
+  });
+  function paintStatus() {
+    const banned = $('#ue-banned').checked;
+    $('#ue-status-label').textContent = banned ? 'Banned' : 'Active';
+    $('#ue-status-icon').innerHTML = icon(banned ? 'shield-alert' : 'shield-check', 'size-5 ' + (banned ? 'text-error' : 'text-success'));
+  }
+  function syncDirty() { $('#ue-save').disabled = JSON.stringify(editVals()) === JSON.stringify(snapshot); }
+
+  function openEdit(id, opener) {
+    const u = byId(id), me = u.email === ME;
+    editing = id;
+    $('#ue-avatar').innerHTML = avatar(u, 'w-12 text-base');
+    $('#ue-title').textContent = label(u);
+    $('#ue-sub').textContent = u.name ? u.email : 'No name set';
+    $('#ue-badges').innerHTML = badge(ROLE, u.role) + badge(STATUS, u.status) + (me ? '<span class="badge badge-sm badge-outline">You</span>' : '');
+    $('#ue-created').textContent = 'Created ' + fmt(u.created);
+    $('#ue-email').value = u.email; $('#ue-name').value = u.name; $('#ue-phone').value = u.phone;
+    $('#ue-role').value = u.role;
+    $('#ue-banned').checked = u.status === 'Banned';
+    $('#ue-banned').disabled = me;
+    $('#ue-banned-self').hidden = !me;
+    $('#ue-delete').disabled = me;
+    $('#ue-del-hint').textContent = me ? "You can't delete your own account" : 'Permanently delete this user. This cannot be undone.';
+    ['ue-email', 'ue-phone'].forEach((f) => setErr(f, ''));
+    paintStatus();
+    snapshot = editVals();
+    const save = $('#ue-save'); save.textContent = 'Save changes'; save.disabled = true;
+    ud._opener = opener;
+    ud.showModal();
+  }
+  ud.addEventListener('input', syncDirty);
+  ud.addEventListener('change', () => { paintStatus(); syncDirty(); });
+  $('#ue-reset').addEventListener('click', () => toast(`Password reset: ${byId(editing).email} must set a new password at next sign-in`, 'info'));
+  $('#ue-delete').addEventListener('click', () => deleteUser(editing));
+  $('#ue-save').addEventListener('click', () => {
+    const bad = ['ue-email', 'ue-phone'].filter((f) => check(f));
+    if (bad.length) { document.getElementById(bad[0]).focus(); return; }
+    const btn = $('#ue-save'), id = editing;
+    spin(btn, 'Saving…');
+    setTimeout(() => {
+      Object.assign(byId(id), editVals());
+      render();
+      ud._opener = document.querySelector(`tr[data-id="${id}"]`) || $('main .btn-primary');
+      ud.close();
+      btn.textContent = 'Save changes';
+      toast('User updated');
+    }, 600);
+  });
+
+  function deleteUser(id, opener) {
+    const u = byId(id);
+    if (!u || u.email === ME) return; // never delete own account
+    confirmDelete('user', label(u), () => {
+      data = data.filter((x) => x.id !== id);
+      render();
+      if (ud.open) ud.close();
+      toast('User deleted');
+    }, opener);
+  }
+
+  // ---------- new user drawer ----------
+  const nu = $('#new-user');
+  $('#nu-pw-toggle').addEventListener('click', (e) => {
+    const b = e.currentTarget, pw = $('#nu-password'), show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    b.innerHTML = icon(show ? 'eye-off' : 'eye', 'size-4');
+    b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    b.setAttribute('aria-pressed', String(show));
+  });
+  $('#nu-summary-list').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-focus]');
+    if (a) { e.preventDefault(); document.getElementById(a.dataset.focus).focus(); }
+  });
+  $('#nu-create').addEventListener('click', () => {
+    const NAMES = { 'nu-email': 'Email', 'nu-phone': 'Phone', 'nu-password': 'Password' };
+    const errs = Object.keys(NAMES).map((id) => [id, check(id)]).filter((x) => x[1]);
+    const sum = $('#nu-summary');
+    if (errs.length) {
+      $('#nu-summary-title').textContent = `Fix ${errs.length} ${errs.length === 1 ? 'field' : 'fields'} to create this user`;
+      $('#nu-summary-list').innerHTML = errs.map(([id, m]) => `<li><a href="#${id}" class="link" data-focus="${id}">${NAMES[id]}: ${esc(m)}</a></li>`).join('');
+      sum.hidden = false;
+      sum.focus();
+      return;
+    }
+    sum.hidden = true;
+    const btn = $('#nu-create');
+    spin(btn, 'Creating…');
+    setTimeout(() => {
+      const u = {
+        id: nextId++, email: $('#nu-email').value.trim(), name: $('#nu-name').value.trim(), phone: $('#nu-phone').value.trim(),
+        role: $('#nu-role').value, status: 'Active', created: new Date().toISOString().slice(0, 10)
+      };
+      data.unshift(u);
+      st.page = 1;
+      render();
+      nu.close();
+      toast(`User ${u.email} created`);
+    }, 600);
+  });
+  // reset on every close (Cancel, Esc, or after create) so no errors linger
+  nu.addEventListener('close', () => {
+    ['nu-email', 'nu-name', 'nu-phone', 'nu-password'].forEach((id) => { document.getElementById(id).value = ''; });
+    ['nu-email', 'nu-phone', 'nu-password'].forEach((id) => setErr(id, ''));
+    $('#nu-role').value = 'Writer';
+    $('#nu-password').type = 'password';
+    const t = $('#nu-pw-toggle'); t.innerHTML = icon('eye', 'size-4'); t.setAttribute('aria-label', 'Show password'); t.setAttribute('aria-pressed', 'false');
+    $('#nu-summary').hidden = true;
+    const btn = $('#nu-create'); btn.disabled = false; btn.textContent = 'Create user';
+  });
+  // land focus on the first field rather than the close button
+  $('#nu-email').autofocus = true;
+
+  // ---------- initial load ----------
+  skeleton();
+  setTimeout(() => { st.loading = false; render(); }, 600);
+});
+</script>
+</body>
+</html>

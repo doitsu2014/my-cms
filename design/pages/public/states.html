@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>States — Đức Trần</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+Display:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="_shared.css">
+<script src="_shared.js"></script>
+<style>
+  .states-intro { padding-block: var(--space-8) var(--space-6); border-bottom: 1px solid var(--border); display: grid; gap: var(--space-4); }
+  .state-block { padding-block: var(--space-7); border-bottom: 1px solid var(--border); display: grid; gap: var(--space-4); }
+  .state-label { font: 500 12px/1.3 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .state-frame { border: 1px dashed var(--border); padding: var(--space-6); background: var(--bg); }
+  .skeleton { max-width: 920px; }
+  .drawer-demo { position: relative; display: flex; justify-content: flex-end; min-height: 560px; overflow: hidden; background: color-mix(in oklch, var(--ink-ground) 45%, var(--bg)); border: 1px solid var(--border); }
+  .drawer-demo .drawer-panel { width: min(360px, 100%); background: var(--surface); border-left: 1px solid var(--border); box-shadow: -16px 0 40px color-mix(in oklch, var(--ink-ground) 18%, transparent); height: auto; }
+</style>
+</head>
+<body data-page="states">
+<div data-site-header></div>
+
+<main id="main">
+  <div class="container">
+    <header class="states-intro">
+      <span class="eyebrow">Shared states</span>
+      <h1 class="display-h1">Loading, error, empty, 404, and the mobile drawer.</h1>
+      <p class="lead">Every page on the reader site falls back to these states. Each is shown in isolation below.</p>
+    </header>
+
+    <section class="state-block" aria-labelledby="s-loading">
+      <h2 class="state-label" id="s-loading">01 · Loading skeleton</h2>
+      <div class="state-frame">
+        <div class="skeleton" role="status" aria-label="Loading content">
+          <div class="skel skel--media"></div>
+          <div class="skel skel--title"></div>
+          <div class="skel skel--line"></div>
+          <div class="skel skel--line short"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="state-block" aria-labelledby="s-error">
+      <h2 class="state-label" id="s-error">02 · Error</h2>
+      <div class="state-frame" data-retry-box>
+        <div class="state state--error" data-state-error role="alert">
+          <p>We could not load this page.</p>
+          <button class="button button--secondary" type="button" data-retry>Retry</button>
+        </div>
+        <div class="skeleton" data-state-loading role="status" aria-label="Retrying" hidden>
+          <div class="skel skel--media"></div>
+          <div class="skel skel--title"></div>
+          <div class="skel skel--line"></div>
+          <div class="skel skel--line short"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="state-block" aria-labelledby="s-empty">
+      <h2 class="state-label" id="s-empty">03 · Empty</h2>
+      <div class="state-frame">
+        <div class="state">
+          <p class="lead" style="color:var(--fg)">There are no published articles in this category yet.</p>
+          <a class="text-link" href="home.html">Back home</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="state-block" aria-labelledby="s-404">
+      <h2 class="state-label" id="s-404">04 · 404</h2>
+      <div class="state-frame">
+        <div class="state state--404">
+          <span class="eyebrow">404</span>
+          <p class="display-h1" style="font-family:var(--font-display);font-weight:700">Not found</p>
+          <p class="lead">The page you were looking for has moved, was unpublished, or never existed.</p>
+          <a class="text-link" href="categories.html">Browse categories</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="state-block" aria-labelledby="s-drawer" style="border-bottom:0">
+      <h2 class="state-label" id="s-drawer">05 · Mobile navigation drawer (open)</h2>
+      <p class="muted" style="font-size:15px">Static preview. On screens 800px wide or narrower, the header “Menu” button opens the live drawer.</p>
+      <div class="drawer-demo" id="drawerDemo"></div>
+    </section>
+  </div>
+</main>
+
+<div data-site-footer></div>
+<script>
+  // Static copy of the drawer panel, rendered from the same template as the live drawer.
+  document.addEventListener('DOMContentLoaded', function () {
+    var demo = document.getElementById('drawerDemo');
+    if (demo && window.ReaderChrome) {
+      demo.innerHTML = window.ReaderChrome.drawerPanel('home', '<button class="drawer-close" type="button" tabindex="-1">Close</button>');
+      demo.setAttribute('inert', ''); // preview only: not keyboard-reachable
+    }
+  });
+</script>
+</body>
+</html>

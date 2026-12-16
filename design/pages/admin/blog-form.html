@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit Blog · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="blogs" data-crumbs="Blogs|blogs.html > Edit Blog > 7f3a2c" class="flex flex-col gap-4">
+  <div>
+    <h1 class="text-2xl font-bold">Edit Blog</h1>
+    <p class="text-base-content/60">Update your post content, settings and translations</p>
+  </div>
+
+  <div role="tablist" aria-label="Blog sections" class="inline-flex w-fit max-w-full rounded-full bg-base-200 p-1 gap-1">
+    <button type="button" role="tab" id="tab-main" aria-controls="panel-main" aria-selected="true" class="btn btn-sm rounded-full border-0 bg-base-100 shadow-sm" data-tab="main"><i data-icon="file-text"></i>Main Content</button>
+    <button type="button" role="tab" id="tab-tr" aria-controls="panel-tr" aria-selected="false" class="btn btn-sm btn-ghost rounded-full" data-tab="tr"><i data-icon="globe"></i>Translations <span id="tr-count" class="badge badge-sm badge-primary">1</span></button>
+  </div>
+
+  <!-- ================= MAIN CONTENT ================= -->
+  <section id="panel-main" role="tabpanel" aria-labelledby="tab-main" class="flex flex-col gap-4">
+
+    <!-- 1 Basic Information -->
+    <details open class="collapse collapse-arrow bg-base-100 shadow-lg border-t-4 border-primary">
+      <summary class="collapse-title">
+        <div class="flex items-start gap-3">
+          <div class="rounded-lg bg-primary/10 text-primary p-2"><i data-icon="info" class="size-5"></i></div>
+          <div>
+            <h2 class="card-title"><span class="text-base-content/40">1.</span> Basic Information</h2>
+            <p class="text-sm text-base-content/60">Title, category and publication status</p>
+          </div>
+        </div>
+      </summary>
+      <div class="collapse-content">
+        <div class="divider mt-0"></div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="flex flex-col gap-1 md:col-span-2">
+            <label for="title" class="text-sm font-medium">Title <span class="text-error">*</span></label>
+            <input id="title" type="text" class="input w-full" placeholder="Enter an engaging title" value="Getting Started with Supabase Auth" required aria-describedby="title-err">
+            <p id="title-err" class="label-text-alt text-error text-xs" hidden>Title is required</p>
+          </div>
+          <div class="flex flex-col gap-1">
+            <label for="category" class="text-sm font-medium">Category <span class="text-error">*</span></label>
+            <select id="category" class="select w-full" required>
+              <option value="">Select a category</option>
+              <option>Technology</option><option>Web Development</option><option>DevOps</option><option>Databases</option><option selected>Security</option><option>Tutorials</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-1">
+            <span class="text-sm font-medium" id="pub-legend">Published Status</span>
+            <label id="pub-box" class="flex min-h-10 cursor-pointer items-center justify-between gap-3 rounded-box border-2 px-3 py-2 border-success bg-success/10">
+              <span class="flex items-center gap-2">
+                <span id="pub-icon" class="text-success"><i data-icon="sparkles" class="size-4"></i></span>
+                <span id="pub-text" class="font-medium">Published</span>
+              </span>
+              <input id="published" type="checkbox" class="toggle toggle-success" checked aria-labelledby="pub-legend pub-text">
+            </label>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <!-- 2 Thumbnails -->
+    <details open class="collapse collapse-arrow bg-base-100 shadow-lg border-t-4 border-secondary">
+      <summary class="collapse-title">
+        <div class="flex items-start gap-3">
+          <div class="rounded-lg bg-secondary/10 text-secondary p-2"><i data-icon="image" class="size-5"></i></div>
+          <div>
+            <h2 class="card-title"><span class="text-base-content/40">2.</span> Thumbnails <span class="badge badge-secondary badge-outline badge-sm">Optional</span></h2>
+            <p class="text-sm text-base-content/60">Cover image shown in listings and social previews</p>
+          </div>
+        </div>
+      </summary>
+      <div class="collapse-content">
+        <div class="divider mt-0"></div>
+        <div class="flex flex-col gap-4 md:flex-row md:items-start">
+          <div class="flex aspect-video w-full max-w-sm flex-col items-center justify-center gap-2 rounded-box border-2 border-dashed border-base-300 bg-base-200 text-base-content/50">
+            <i data-icon="image" class="size-10"></i>
+            <span class="text-sm font-medium">No Image</span>
+            <button type="button" class="btn btn-sm btn-outline" data-toast="File picker opened (mock)" data-toast-type="info"><i data-icon="upload"></i>Upload image</button>
+          </div>
+          <div class="flex flex-1 flex-col gap-1">
+            <label for="thumb-url" class="text-sm font-medium">Or enter a URL</label>
+            <label class="input w-full">
+              <i data-icon="link" class="size-4 opacity-60"></i>
+              <input id="thumb-url" type="url" placeholder="https://cdn.example.com/cover.png">
+            </label>
+            <p class="text-xs text-base-content/60">PNG, JPG or WebP. Recommended 1200 × 630.</p>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <!-- 3 Tags -->
+    <details open class="collapse collapse-arrow bg-base-100 shadow-lg border-t-4 border-accent">
+      <summary class="collapse-title">
+        <div class="flex items-start gap-3">
+          <div class="rounded-lg bg-accent/10 text-accent p-2"><i data-icon="tag" class="size-5"></i></div>
+          <div>
+            <h2 class="card-title"><span class="text-base-content/40">3.</span> Tags <span class="badge badge-secondary badge-outline badge-sm">Optional</span></h2>
+            <p class="text-sm text-base-content/60">Keywords that help readers find this post</p>
+          </div>
+        </div>
+      </summary>
+      <div class="collapse-content">
+        <div class="divider mt-0"></div>
+        <div class="flex flex-col gap-1">
+          <label for="tag-input" class="text-sm font-medium">Tags</label>
+          <div class="input w-full h-auto min-h-10 flex flex-wrap items-center gap-1 py-1.5">
+            <span id="tag-chips" class="contents"></span>
+            <input id="tag-input" type="text" class="flex-1 min-w-32" placeholder="Type a tag...">
+          </div>
+          <p class="text-xs text-base-content/60">Press Enter to add a tag</p>
+        </div>
+      </div>
+    </details>
+
+    <!-- 4 Preview Content -->
+    <details open class="collapse collapse-arrow bg-base-100 shadow-lg border-t-4 border-info">
+      <summary class="collapse-title">
+        <div class="flex items-start gap-3">
+          <div class="rounded-lg bg-info/10 text-info p-2"><i data-icon="eye" class="size-5"></i></div>
+          <div>
+            <h2 class="card-title"><span class="text-base-content/40">4.</span> Preview Content</h2>
+            <p class="text-sm text-base-content/60">Short summary shown on cards and in search results</p>
+          </div>
+        </div>
+      </summary>
+      <div class="collapse-content">
+        <div class="divider mt-0"></div>
+        <div class="flex flex-col gap-1">
+          <label for="preview" class="text-sm font-medium">Preview Content <span class="text-error">*</span></label>
+          <textarea id="preview" class="textarea w-full min-h-28" required placeholder="Write a short preview of the article">Learn how to add email magic links, OAuth providers and row level security to your app with Supabase Auth, from project setup to your first protected query.</textarea>
+        </div>
+      </div>
+    </details>
+
+    <!-- 5 Full Article Content -->
+    <details open class="collapse collapse-arrow bg-base-100 shadow-lg border-t-4 border-primary">
+      <summary class="collapse-title">
+        <div class="flex items-start gap-3">
+          <div class="rounded-lg bg-primary/10 text-primary p-2"><i data-icon="file-text" class="size-5"></i></div>
+          <div>
+            <h2 class="card-title"><span class="text-base-content/40">5.</span> Full Article Content</h2>
+            <p class="text-sm text-base-content/60">The complete body of your post</p>
+          </div>
+        </div>
+      </summary>
+      <div class="collapse-content">
+        <div class="divider mt-0"></div>
+        <span id="body-label" class="text-sm font-medium">Article body <span class="text-error">*</span></span>
+        <div class="mt-1 rounded-box border border-base-300 overflow-hidden">
+          <div id="main-toolbar" role="toolbar" aria-label="Formatting" class="flex flex-wrap items-center gap-0.5 border-b border-base-300 bg-base-200/50 p-1"></div>
+          <div contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="body-label" class="rte prose max-w-none min-h-72 p-4 focus:outline-none [&_h2]:text-xl [&_h2]:font-bold [&_h2]:mt-4 [&_h2]:mb-2 [&_p]:my-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1 [&_blockquote]:border-l-4 [&_blockquote]:border-base-300 [&_blockquote]:pl-4 [&_blockquote]:italic [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-box [&_pre]:bg-neutral [&_pre]:text-neutral-content [&_pre]:p-4 [&_pre]:text-sm [&_a]:text-primary [&_a]:underline [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-base-200 [&_:not(pre)>code]:px-1">
+            <h2>Why Supabase Auth?</h2>
+            <p>Supabase Auth gives you a complete user system on top of Postgres: email and password, magic links, OAuth providers and phone sign-in, all issuing JWTs that your database understands through <code>auth.uid()</code>.</p>
+            <h2>What you will build</h2>
+            <ul>
+              <li>A sign-in page that sends a <strong>magic link</strong></li>
+              <li>A GitHub OAuth button</li>
+              <li>A <em>row level security</em> policy that scopes data to the signed-in user</li>
+            </ul>
+            <h2>Send your first magic link</h2>
+            <p>Install the client, create it with your project URL and anon key, then call <code>signInWithOtp</code>:</p>
+            <pre><code>import { createClient } from '@supabase/supabase-js'
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+
+const { error } = await supabase.auth.signInWithOtp({
+  email: 'you@example.com',
+})</code></pre>
+            <blockquote>Tip: set the Site URL in your Auth settings so the link redirects back to your app.</blockquote>
+            <p>In the next section we will protect a <code>notes</code> table so each user only sees their own rows.</p>
+          </div>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <!-- ================= TRANSLATIONS ================= -->
+  <section id="panel-tr" role="tabpanel" aria-labelledby="tab-tr" class="flex flex-col gap-4" hidden>
+    <div class="card bg-base-100 shadow-lg border-t-4 border-secondary">
+      <div class="card-body gap-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <div class="rounded-lg bg-secondary/10 text-secondary p-2"><i data-icon="globe" class="size-5"></i></div>
+            <div>
+              <h2 class="card-title">Translations</h2>
+              <p class="text-sm text-base-content/60">Localized versions of this post</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm btn-ghost" data-toast="Content refreshed from main post" data-toast-type="info"><i data-icon="refresh"></i>Refresh content</button>
+            <button type="button" class="btn btn-sm btn-primary" id="open-ai"><i data-icon="sparkles"></i>AI Translate</button>
+            <button type="button" class="btn btn-sm btn-neutral btn-outline" id="add-lang"><i data-icon="plus"></i>Add Language</button>
+          </div>
+        </div>
+        <div class="divider my-0"></div>
+        <div id="tr-pills" role="tablist" aria-label="Languages" class="flex flex-wrap gap-2"></div>
+        <div id="tr-panel" role="tabpanel"></div>
+        <div id="tr-empty" class="flex flex-col items-center gap-3 rounded-box border-2 border-dashed border-base-300 py-10 text-center" hidden>
+          <i data-icon="globe" class="size-8 opacity-40"></i>
+          <p class="text-base-content/60">No translations added yet</p>
+          <button type="button" id="add-first" class="btn btn-sm btn-neutral"><i data-icon="plus"></i>Add first translation</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<div data-fab data-cancel="blogs.html" data-saved="Blog saved"></div>
+
+<!-- AI Translation modal -->
+<dialog id="dlg-ai" class="modal" aria-labelledby="ai-title">
+  <div class="modal-box">
+    <div class="flex items-start gap-3">
+      <div class="rounded-lg bg-primary/10 text-primary p-2"><i data-icon="sparkles" class="size-5"></i></div>
+      <div>
+        <h3 id="ai-title" class="font-bold text-lg">AI Translation</h3>
+        <p class="text-sm text-base-content/60">Translate this post automatically</p>
+      </div>
+    </div>
+    <div id="ai-form" class="mt-4 flex flex-col gap-4">
+      <div class="flex flex-col gap-1">
+        <label for="ai-lang" class="text-sm font-medium">Target Language</label>
+        <select id="ai-lang" class="select w-full"></select>
+        <p class="text-xs text-base-content/60">AI will translate the title, preview, and content</p>
+      </div>
+      <div class="flex flex-col gap-1">
+        <label for="ai-model" class="text-sm font-medium">AI Model</label>
+        <select id="ai-model" class="select w-full"></select>
+        <p class="text-xs text-base-content/60">⭐ Recommended: best price/quality for translation</p>
+      </div>
+    </div>
+    <div id="ai-running" class="mt-4 flex flex-col items-center gap-4 py-6 text-center" hidden role="status">
+      <span class="loading loading-spinner loading-lg text-primary"></span>
+      <p class="font-medium">Translating your post...</p>
+      <div class="h-2 w-full overflow-hidden rounded-full bg-base-200">
+        <div id="ai-bar" class="h-full rounded-full bg-linear-to-r bg-gradient-to-r from-primary to-secondary" style="width:0"></div>
+      </div>
+    </div>
+    <div class="modal-action" id="ai-actions">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button type="button" class="btn btn-primary" id="ai-start"><i data-icon="sparkles"></i>Start Translation</button>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<!-- Re-translate modal -->
+<dialog id="dlg-retranslate" class="modal" aria-labelledby="rt-title">
+  <div class="modal-box">
+    <h3 id="rt-title" class="font-bold text-lg">Re-translate Confirmation</h3>
+    <p class="text-sm text-base-content/60">Choose AI model for <span id="rt-code">VI</span> translation</p>
+    <div role="alert" class="alert alert-warning alert-soft mt-4 text-sm">
+      <i data-icon="alert-triangle" class="size-5"></i>
+      <span>This will replace the existing translation with a new AI-generated version.</span>
+    </div>
+    <div class="mt-4 flex flex-col gap-1">
+      <label for="rt-model" class="text-sm font-medium">AI Model</label>
+      <select id="rt-model" class="select w-full"></select>
+    </div>
+    <div class="modal-action">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button type="button" class="btn btn-warning" id="rt-go"><i data-icon="refresh"></i>Re-translate</button>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const RTE_CLASS = $('.rte').className;
+
+// ---------- section tabs ----------
+document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
+  const tr = b.dataset.tab === 'tr';
+  $('#panel-main').hidden = tr; $('#panel-tr').hidden = !tr;
+  [['#tab-main', !tr], ['#tab-tr', tr]].forEach(([id, on]) => {
+    const t = $(id);
+    t.setAttribute('aria-selected', String(on));
+    t.classList.toggle('bg-base-100', on); t.classList.toggle('shadow-sm', on); t.classList.toggle('border-0', on);
+    t.classList.toggle('btn-ghost', !on);
+  });
+}));
+
+// ---------- validation on blur ----------
+$('#title').addEventListener('blur', (e) => {
+  const bad = !e.target.value.trim();
+  e.target.classList.toggle('input-error', bad);
+  e.target.setAttribute('aria-invalid', String(bad));
+  $('#title-err').hidden = !bad;
+});
+
+// ---------- published toggle ----------
+$('#published').addEventListener('change', (e) => {
+  const on = e.target.checked, box = $('#pub-box');
+  box.classList.toggle('border-success', on); box.classList.toggle('bg-success/10', on); box.classList.toggle('border-base-300', !on);
+  $('#pub-icon').hidden = !on;
+  $('#pub-text').textContent = on ? 'Published' : 'Draft';
+});
+
+// ---------- tags ----------
+let tagList = ['supabase', 'auth', 'tutorial'];
+function renderTags() {
+  $('#tag-chips').innerHTML = tagList.map((t, i) => `<span class="badge badge-accent badge-outline gap-1">${esc(t)}<button type="button" class="cursor-pointer" data-rm="${i}" aria-label="Remove tag ${esc(t)}">${icon('x', 'size-3')}</button></span>`).join('');
+}
+$('#tag-input').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const v = e.target.value.trim().toLowerCase();
+  if (v && !tagList.includes(v)) tagList.push(v);
+  e.target.value = ''; renderTags();
+});
+$('#tag-chips').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-rm]');
+  if (b) { tagList.splice(+b.dataset.rm, 1); renderTags(); $('#tag-input').focus(); }
+});
+
+// ---------- rich text toolbar (TipTap-like, mock via execCommand) ----------
+const TOOLS = [
+  ['bold', 'Bold', 'bold'], ['italic', 'Italic', 'italic'], ['underline', 'Underline', 'underline'], ['strikethrough', 'Strikethrough', 'strikeThrough'], '|',
+  ['heading-2', 'Heading 2', 'formatBlock:h2'], ['list', 'Bullet list', 'insertUnorderedList'], ['list-ordered', 'Numbered list', 'insertOrderedList'], ['quote', 'Quote', 'formatBlock:blockquote'], ['code', 'Code block', 'formatBlock:pre'], '|',
+  ['link', 'Insert link', 'link'], ['image', 'Insert image', 'image'], '|',
+  ['undo', 'Undo', 'undo'], ['redo', 'Redo', 'redo']
+];
+const toolbar = () => TOOLS.map((t) => t === '|'
+  ? '<span class="mx-1 h-5 w-px bg-base-300" aria-hidden="true"></span>'
+  : `<button type="button" class="btn btn-ghost btn-xs btn-square" data-cmd="${t[2]}" aria-label="${t[1]}" title="${t[1]}">${icon(t[0], 'size-4')}</button>`).join('');
+$('#main-toolbar').innerHTML = toolbar();
+document.addEventListener('mousedown', (e) => { if (e.target.closest('[data-cmd]')) e.preventDefault(); });
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cmd]');
+  if (!b) return;
+  const [cmd, val] = b.dataset.cmd.split(':');
+  if (cmd === 'link' || cmd === 'image') { toast(cmd === 'link' ? 'Link dialog (mock)' : 'Image picker (mock)', 'info'); return; }
+  document.execCommand(cmd, false, val);
+});
+
+// ---------- translations ----------
+const LANGS = [['vi', 'Vietnamese'], ['ja', 'Japanese'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
+const langName = (c) => LANGS.find((l) => l[0] === c)[1];
+const MODELS = [
+  'GPT-4o mini - $0.15/$0.60 per 1M tokens ⭐',
+  'GPT-4o - $2.50/$10 per 1M tokens',
+  'Claude Haiku 4.5 - $1/$5 per 1M tokens',
+  'Claude Sonnet 4.5 - $3/$15 per 1M tokens',
+  'Gemini 2.5 Flash - $0.30/$2.50 per 1M tokens'
+];
+$('#ai-model').innerHTML = $('#rt-model').innerHTML = MODELS.map((m) => `<option>${esc(m)}</option>`).join('');
+
+let tr = [{
+  code: 'vi',
+  title: 'Bắt đầu với Supabase Auth',
+  preview: 'Tìm hiểu cách thêm magic link qua email, đăng nhập OAuth và bảo mật cấp hàng (RLS) cho ứng dụng của bạn với Supabase Auth.',
+  content: '<h2>Tại sao chọn Supabase Auth?</h2><p>Supabase Auth cung cấp hệ thống người dùng hoàn chỉnh trên nền Postgres: email và mật khẩu, magic link, OAuth và đăng nhập bằng số điện thoại.</p><ul><li>Trang đăng nhập gửi <strong>magic link</strong></li><li>Nút đăng nhập GitHub OAuth</li><li>Chính sách <em>row level security</em> theo người dùng</li></ul><pre><code>await supabase.auth.signInWithOtp({ email: \'you@example.com\' })</code></pre>'
+}];
+let current = 0;
+
+function renderTr() {
+  const none = tr.length === 0;
+  $('#tr-count').textContent = tr.length;
+  $('#tr-empty').hidden = !none; $('#tr-pills').hidden = none; $('#tr-panel').hidden = none;
+  $('#add-lang').disabled = tr.length >= LANGS.length;
+  if (none) return;
+  current = Math.min(current, tr.length - 1);
+  $('#tr-pills').innerHTML = tr.map((t, i) => `<button type="button" role="tab" aria-selected="${i === current}" class="btn btn-sm rounded-full ${i === current ? 'btn-neutral' : 'btn-ghost border-base-300'}" data-lang="${i}">${t.code.toUpperCase()}</button>`).join('');
+  const t = tr[current];
+  const opts = LANGS.filter(([c]) => c === t.code || !tr.some((x) => x.code === c))
+    .map(([c, n]) => `<option value="${c}" ${c === t.code ? 'selected' : ''}>${n} (${c})</option>`).join('');
+  $('#tr-panel').innerHTML = `
+    <div class="rounded-box border border-base-300 p-4 flex flex-col gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="font-semibold">Translation #${current + 1}</h3>
+        <div class="flex gap-1">
+          <button type="button" class="btn btn-ghost btn-sm text-primary" id="tr-retranslate">${icon('sparkles')}Re-translate</button>
+          <button type="button" class="btn btn-ghost btn-sm text-error" id="tr-remove">${icon('trash')}Remove</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="flex flex-col gap-1">
+          <label for="tr-lang" class="text-sm font-medium">Language <span class="text-error">*</span></label>
+          <select id="tr-lang" class="select w-full">${opts}</select>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="tr-title" class="text-sm font-medium">Translated Title <span class="text-error">*</span></label>
+          <input id="tr-title" data-field="title" type="text" class="input w-full" placeholder="Translated title" value="${esc(t.title)}">
+        </div>
+        <div class="flex flex-col gap-1 md:col-span-2">
+          <label for="tr-preview" class="text-sm font-medium">Translated Preview</label>
+          <textarea id="tr-preview" data-field="preview" class="textarea w-full min-h-24" placeholder="Translated preview">${esc(t.preview)}</textarea>
+        </div>
+        <div class="flex flex-col gap-1 md:col-span-2">
+          <span id="tr-content-label" class="text-sm font-medium">Translated Full Content</span>
+          <div class="rounded-box border border-base-300 overflow-hidden">
+            <div role="toolbar" aria-label="Formatting" class="flex flex-wrap items-center gap-0.5 border-b border-base-300 bg-base-200/50 p-1">${toolbar()}</div>
+            <div id="tr-content" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="tr-content-label" class="${RTE_CLASS} min-h-48">${t.content || '<p></p>'}</div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+function addLang(code) {
+  const free = code || (LANGS.find(([c]) => !tr.some((x) => x.code === c)) || [])[0];
+  if (!free) return;
+  tr.push({ code: free, title: '', preview: '', content: '' }); current = tr.length - 1; renderTr();
+}
+$('#add-lang').addEventListener('click', () => addLang());
+$('#add-first').addEventListener('click', () => addLang());
+$('#tr-pills').addEventListener('click', (e) => { const b = e.target.closest('[data-lang]'); if (b) { current = +b.dataset.lang; renderTr(); } });
+$('#tr-panel').addEventListener('click', (e) => {
+  if (e.target.closest('#tr-remove')) { tr.splice(current, 1); current = Math.max(0, current - 1); renderTr(); }
+  if (e.target.closest('#tr-retranslate')) {
+    const d = $('#dlg-retranslate');
+    $('#rt-code').textContent = tr[current].code.toUpperCase();
+    d._opener = e.target.closest('button'); d.showModal();
+  }
+});
+$('#tr-panel').addEventListener('change', (e) => { if (e.target.id === 'tr-lang') { tr[current].code = e.target.value; renderTr(); } });
+$('#tr-panel').addEventListener('input', (e) => {
+  if (e.target.dataset.field) tr[current][e.target.dataset.field] = e.target.value;
+  if (e.target.id === 'tr-content') tr[current].content = e.target.innerHTML;
+});
+
+// ---------- AI Translation modal ----------
+$('#open-ai').addEventListener('click', (e) => {
+  const sel = $('#ai-lang');
+  sel.innerHTML = LANGS.map(([c, n]) => `<option value="${c}">${n} (${c})</option>`).join('');
+  const free = LANGS.find(([c]) => !tr.some((x) => x.code === c));
+  if (free) sel.value = free[0];
+  $('#ai-form').hidden = false; $('#ai-running').hidden = true; $('#ai-actions').hidden = false;
+  const d = $('#dlg-ai'); d._opener = e.currentTarget; d.showModal();
+});
+let aiTimer = null;
+$('#ai-start').addEventListener('click', () => {
+  const code = $('#ai-lang').value, bar = $('#ai-bar');
+  $('#ai-form').hidden = true; $('#ai-actions').hidden = true; $('#ai-running').hidden = false;
+  bar.style.transition = 'none'; bar.style.width = '0';
+  requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.transition = 'width 2.5s ease-out'; bar.style.width = '100%'; }));
+  aiTimer = setTimeout(() => {
+    aiTimer = null;
+    $('#dlg-ai').close();
+    const i = tr.findIndex((x) => x.code === code);
+    if (i === -1) {
+      tr.push({ code, title: `[${code.toUpperCase()}] Getting Started with Supabase Auth`, preview: `(${langName(code)}) AI-translated preview.`, content: `<h2>${langName(code)}</h2><p>AI-translated article content.</p>` });
+      current = tr.length - 1;
+    } else current = i;
+    renderTr();
+    toast('Translation complete');
+  }, 2700);
+});
+$('#dlg-ai').addEventListener('close', () => { if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; toast('Translation cancelled', 'info'); } });
+
+// ---------- Re-translate modal ----------
+$('#rt-go').addEventListener('click', (e) => {
+  const b = e.currentTarget, html = b.innerHTML;
+  b.disabled = true; b.innerHTML = '<span class="loading loading-spinner loading-sm"></span>Re-translating';
+  setTimeout(() => {
+    b.disabled = false; b.innerHTML = html;
+    $('#dlg-retranslate').close();
+    toast(`${tr[current].code.toUpperCase()} translation replaced`);
+  }, 1200);
+});
+
+renderTags();
+renderTr();
+</script>
+</body>
+</html>

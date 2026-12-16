@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="media" data-crumbs="Media" class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">Media</h1>
+      <p class="text-base-content/60">Manage your images and documents</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <select id="bucket" class="select select-sm w-36" aria-label="Bucket">
+        <option value="media" selected>media</option>
+        <option value="private-docs">private-docs</option>
+      </select>
+      <a href="media-buckets.html" class="btn btn-ghost btn-sm"><i data-icon="database"></i>Buckets</a>
+      <button type="button" id="refresh" class="btn btn-ghost btn-sm"><i data-icon="refresh"></i>Refresh</button>
+      <button type="button" class="btn btn-primary" data-open="dlg-upload"><i data-icon="upload"></i>Upload</button>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-3">
+    <label class="input flex-1 min-w-48">
+      <i data-icon="search" class="size-4 opacity-60"></i>
+      <input id="q" type="search" placeholder="Filter by path..." aria-label="Filter by path">
+    </label>
+    <span id="filter-badge" class="badge badge-primary badge-lg" hidden></span>
+    <div class="ml-auto flex items-center gap-2">
+      <button type="button" id="select-all" class="btn btn-ghost btn-sm" aria-pressed="false">Select All</button>
+      <button type="button" id="bulk-delete" class="btn btn-error btn-sm btn-outline" disabled><i data-icon="trash"></i>Delete (<span id="sel-count">0</span>)</button>
+    </div>
+  </div>
+
+  <div id="grid" class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"></div>
+
+  <div id="empty" class="card bg-base-100 border border-base-300 shadow-sm" hidden>
+    <div class="flex flex-col items-center gap-3 py-16 text-center">
+      <div class="rounded-full bg-base-200 p-4"><i data-icon="image" class="size-8 opacity-60"></i></div>
+      <h2 class="font-semibold text-lg" id="empty-title">No files yet</h2>
+      <p class="text-base-content/60" id="empty-text">Upload images and documents to this bucket</p>
+    </div>
+  </div>
+
+  <div id="pager" class="flex flex-wrap items-center justify-between gap-3">
+    <p class="text-sm text-base-content/70" id="pager-text"></p>
+    <div class="join">
+      <button type="button" class="join-item btn btn-sm" disabled>Previous</button>
+      <button type="button" class="join-item btn btn-sm btn-active" aria-current="page">1</button>
+      <button type="button" class="join-item btn btn-sm">2</button>
+      <button type="button" class="join-item btn btn-sm">3</button>
+      <button type="button" class="join-item btn btn-sm btn-disabled" tabindex="-1">...</button>
+      <button type="button" class="join-item btn btn-sm">8</button>
+      <button type="button" class="join-item btn btn-sm">Next</button>
+    </div>
+  </div>
+</main>
+
+<dialog id="dlg-upload" class="modal">
+  <div class="modal-box max-w-xl">
+    <h3 class="font-bold text-lg">Upload Media</h3>
+    <label class="mt-4 flex cursor-pointer flex-col items-center gap-2 rounded-box border-2 border-dashed border-base-300 p-8 text-center transition-colors hover:border-primary hover:bg-primary/5">
+      <i data-icon="upload" class="size-10 text-base-content/50"></i>
+      <span class="font-medium">Drag and drop files here, or <span class="link link-primary">browse</span></span>
+      <span class="text-sm text-base-content/60">Supports images, PDFs, Word, Excel, and text files</span>
+      <input id="up-input" type="file" multiple class="sr-only" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt">
+    </label>
+    <ul id="up-list" class="mt-4 flex max-h-72 flex-col gap-2 overflow-y-auto">
+      <li class="flex items-center gap-3 rounded-box border border-base-300 p-2" data-status="pending">
+        <i data-icon="file-text" class="size-5 opacity-60"></i>
+        <div class="min-w-0 flex-1"><p class="od-truncate text-sm font-medium">kubernetes-rollout-plan.pdf</p><p class="text-xs text-base-content/60">820 KB</p></div>
+        <button type="button" class="btn btn-ghost btn-xs btn-circle" data-remove aria-label="Remove kubernetes-rollout-plan.pdf"><i data-icon="x" class="size-3"></i></button>
+      </li>
+      <li class="flex items-center gap-3 rounded-box border border-base-300 p-2" data-status="uploading">
+        <i data-icon="image" class="size-5 opacity-60"></i>
+        <div class="min-w-0 flex-1"><p class="od-truncate text-sm font-medium">supabase-rls-policies.png</p><p class="text-xs text-base-content/60">1.4 MB</p></div>
+        <span class="loading loading-spinner loading-sm text-primary" role="status" aria-label="Uploading"></span>
+      </li>
+      <li class="flex items-center gap-3 rounded-box border border-base-300 p-2" data-status="done">
+        <i data-icon="image" class="size-5 opacity-60"></i>
+        <div class="min-w-0 flex-1"><p class="od-truncate text-sm font-medium">vector-search-benchmark.webp</p><p class="text-xs text-base-content/60">640 KB</p></div>
+        <i data-icon="check-circle" class="size-5 text-success"></i><span class="sr-only">Uploaded</span>
+      </li>
+      <li class="flex items-center gap-3 rounded-box border border-error/40 p-2" data-status="failed">
+        <i data-icon="file-spreadsheet" class="size-5 opacity-60"></i>
+        <div class="min-w-0 flex-1"><p class="od-truncate text-sm font-medium">q4-roadmap-export.xlsx</p><p class="text-xs text-error">File exceeds 5 MB limit</p></div>
+        <i data-icon="alert-circle" class="size-5 text-error"></i><span class="sr-only">Failed</span>
+      </li>
+    </ul>
+    <p class="mt-3 text-sm text-base-content/70"><span id="up-count">4</span> file(s) selected</p>
+    <div class="modal-action">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button type="button" id="up-go" class="btn btn-primary">Upload (<span id="up-count-btn">4</span>)</button>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<dialog id="dlg-preview" class="modal">
+  <div class="modal-box max-w-4xl">
+    <button type="button" class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" data-close aria-label="Close preview"><i data-icon="x"></i></button>
+    <h3 class="font-bold text-lg">File Preview</h3>
+    <div class="mt-4 grid gap-6 md:grid-cols-2">
+      <div id="pv-thumb" class="overflow-hidden rounded-box border border-base-300"></div>
+      <dl class="flex min-w-0 flex-col gap-3 text-sm">
+        <div><dt class="text-xs uppercase tracking-wide text-base-content/60">File Name</dt><dd class="font-medium break-all" id="pv-name"></dd></div>
+        <div><dt class="text-xs uppercase tracking-wide text-base-content/60">Path</dt><dd class="font-mono text-xs break-all" id="pv-path"></dd></div>
+        <div><dt class="text-xs uppercase tracking-wide text-base-content/60">Content Type</dt><dd id="pv-type"></dd></div>
+        <div><dt class="text-xs uppercase tracking-wide text-base-content/60">Size</dt><dd id="pv-size"></dd></div>
+        <div><dt class="text-xs uppercase tracking-wide text-base-content/60">Last Modified</dt><dd id="pv-modified"></dd></div>
+        <div>
+          <dt class="text-xs uppercase tracking-wide text-base-content/60"><label for="pv-url">URL</label></dt>
+          <dd class="join mt-1 w-full">
+            <input id="pv-url" type="text" class="input input-sm join-item w-full font-mono text-xs" readonly>
+            <button type="button" class="btn btn-sm join-item" data-copy-url aria-label="Copy URL"><i data-icon="copy"></i></button>
+          </dd>
+        </div>
+      </dl>
+    </div>
+    <div class="modal-action flex-wrap">
+      <a id="pv-open" href="#" target="_blank" rel="noopener" class="btn btn-ghost"><i data-icon="external-link"></i>Open in New Tab</a>
+      <button type="button" class="btn btn-ghost" data-copy-url><i data-icon="copy"></i>Copy URL</button>
+      <button type="button" id="pv-delete" class="btn btn-error btn-outline"><i data-icon="trash"></i>Delete</button>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<script>
+const TOTAL = 86;
+let bucket = 'media';
+let files = [
+  { id: 1, name: 'supabase-auth-flow.png', path: 'blog/2025/03/supabase-auth-flow.png', type: 'image/png', size: '248 KB', modified: '2025-03-14 09:12', kind: 'image', tint: 'bg-primary/15 text-primary' },
+  { id: 2, name: 'postgres-index-diagram.webp', path: 'blog/2025/03/postgres-index-diagram.webp', type: 'image/webp', size: '132 KB', modified: '2025-03-12 16:40', kind: 'image', tint: 'bg-secondary/15 text-secondary' },
+  { id: 3, name: 'release-notes-v2.pdf', path: 'docs/release-notes-v2.pdf', type: 'application/pdf', size: '1.2 MB', modified: '2025-03-10 11:05', kind: 'pdf' },
+  { id: 4, name: 'pricing-2025.xlsx', path: 'docs/finance/pricing-2025.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', size: '86 KB', modified: '2025-03-07 08:30', kind: 'xlsx' },
+  { id: 5, name: 'hero-dashboard-dark.jpg', path: 'marketing/hero-dashboard-dark.jpg', type: 'image/jpeg', size: '412 KB', modified: '2025-03-05 14:22', kind: 'image', tint: 'bg-accent/15 text-accent' },
+  { id: 6, name: 'api-rate-limits.docx', path: 'docs/api-rate-limits.docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', size: '54 KB', modified: '2025-02-27 10:18', kind: 'docx' },
+  { id: 7, name: 'edge-functions-architecture.png', path: 'blog/2025/02/edge-functions-architecture.png', type: 'image/png', size: '305 KB', modified: '2025-02-24 17:46', kind: 'image', tint: 'bg-info/15 text-info' },
+  { id: 8, name: 'changelog-2025-02.txt', path: 'docs/changelog-2025-02.txt', type: 'text/plain', size: '9 KB', modified: '2025-02-20 09:00', kind: 'txt' },
+  { id: 9, name: 'team-offsite-2025.jpg', path: 'about/team-offsite-2025.jpg', type: 'image/jpeg', size: '1.8 MB', modified: '2025-02-14 12:34', kind: 'image', tint: 'bg-warning/15 text-warning' },
+  { id: 10, name: 'og-image-blog-default.png', path: 'seo/og-image-blog-default.png', type: 'image/png', size: '96 KB', modified: '2025-02-03 15:10', kind: 'image', tint: 'bg-success/15 text-success' },
+  { id: 11, name: 'onboarding-checklist.pdf', path: 'docs/onboarding-checklist.pdf', type: 'application/pdf', size: '640 KB', modified: '2025-01-29 13:27', kind: 'pdf' },
+  { id: 12, name: 'mcp-connect-screenshot.webp', path: 'blog/2025/01/mcp-connect-screenshot.webp', type: 'image/webp', size: '178 KB', modified: '2025-01-21 10:02', kind: 'image', tint: 'bg-primary/15 text-primary' }
+];
+const DOC = { pdf: ['file-text', 'text-error'], xlsx: ['file-spreadsheet', 'text-success'], docx: ['file-text', 'text-info'], txt: ['file', 'text-base-content/60'] };
+const sel = new Set();
+let preview = null;
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const urlOf = (f) => `https://example.com/storage/v1/object/public/${bucket}/${f.path}`;
+const byId = (id) => files.find((f) => f.id === Number(id));
+
+function thumb(f, size, extra) {
+  if (f.kind === 'image') return `<div class="aspect-square ${f.tint} flex items-center justify-center ${extra || ''}">${icon('image', size + ' opacity-70')}</div>`;
+  const [ic, c] = DOC[f.kind];
+  return `<div class="aspect-square bg-base-200 flex flex-col items-center justify-center gap-1 ${extra || ''}">${icon(ic, size + ' ' + c)}<span class="text-xs font-semibold uppercase text-base-content/60">${f.kind}</span></div>`;
+}
+function visible() {
+  const q = $('#q').value.trim().toLowerCase();
+  return files.filter((f) => !q || f.path.toLowerCase().includes(q));
+}
+function render() {
+  const q = $('#q').value.trim();
+  const rows = visible();
+  $('#grid').innerHTML = rows.map((f) => {
+    const on = sel.has(f.id);
+    return `
+    <div data-row data-id="${f.id}" class="card bg-base-100 border-2 ${on ? 'border-primary' : 'border-base-300'} shadow-sm group relative overflow-hidden">
+      <input type="checkbox" class="checkbox checkbox-sm checkbox-primary absolute left-2 top-2 z-10 bg-base-100" data-select="${f.id}" ${on ? 'checked' : ''} aria-label="Select ${esc(f.name)}">
+      <div class="absolute right-2 top-2 z-10 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+        <button type="button" class="btn btn-xs btn-circle" data-preview="${f.id}" aria-label="Preview ${esc(f.name)}">${icon('eye', 'size-3')}</button>
+        <button type="button" class="btn btn-xs btn-circle" data-copy="${f.id}" aria-label="Copy URL of ${esc(f.name)}">${icon('copy', 'size-3')}</button>
+        <button type="button" class="btn btn-xs btn-circle btn-error" data-delete="file" data-name="${esc(f.name)}" data-id="${f.id}" aria-label="Delete ${esc(f.name)}">${icon('trash', 'size-3')}</button>
+      </div>
+      ${thumb(f, 'size-10')}
+      <div class="p-2">
+        <p class="od-truncate text-sm font-medium" title="${esc(f.name)}">${esc(f.name)}</p>
+        <p class="text-xs text-base-content/60">${f.size}</p>
+      </div>
+    </div>`;
+  }).join('');
+  const badge = $('#filter-badge');
+  badge.hidden = !q; badge.textContent = `${rows.length} / ${files.length}`;
+  const none = rows.length === 0;
+  $('#empty').hidden = !none; $('#pager').hidden = none;
+  $('#empty-title').textContent = files.length ? 'No files match this path' : 'No files yet';
+  $('#empty-text').textContent = files.length ? 'Try a different path filter' : 'Upload images and documents to this bucket';
+  $('#pager-text').textContent = q ? `Showing 1 to ${rows.length} of ${rows.length} files` : `Showing 1 to ${files.length} of ${TOTAL - (12 - files.length)} files`;
+  $('#sel-count').textContent = sel.size;
+  $('#bulk-delete').disabled = sel.size === 0;
+  const all = rows.length > 0 && rows.every((f) => sel.has(f.id));
+  $('#select-all').setAttribute('aria-pressed', String(all));
+  $('#select-all').textContent = all ? 'Deselect All' : 'Select All';
+}
+function skeleton() {
+  $('#grid').innerHTML = Array.from({ length: 12 }, () => '<div class="flex flex-col gap-2"><div class="skeleton aspect-square w-full"></div><div class="skeleton h-4 w-3/4"></div><div class="skeleton h-3 w-1/3"></div></div>').join('');
+  $('#pager').hidden = true; $('#empty').hidden = true;
+}
+function copyUrl(url) {
+  if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => {});
+  toast('URL copied');
+}
+function openPreview(f, opener) {
+  preview = f;
+  $('#pv-thumb').innerHTML = thumb(f, 'size-20', 'h-full min-h-64');
+  $('#pv-name').textContent = f.name;
+  $('#pv-path').textContent = f.path;
+  $('#pv-type').textContent = f.type;
+  $('#pv-size').textContent = f.size;
+  $('#pv-modified').textContent = f.modified;
+  $('#pv-url').value = urlOf(f);
+  $('#pv-open').href = urlOf(f);
+  const d = $('#dlg-preview'); d._opener = opener; d.showModal();
+}
+
+$('#grid').addEventListener('change', (e) => {
+  const id = Number(e.target.dataset.select);
+  if (!id) return;
+  e.target.checked ? sel.add(id) : sel.delete(id);
+  e.target.closest('[data-row]').classList.toggle('border-primary', e.target.checked);
+  e.target.closest('[data-row]').classList.toggle('border-base-300', !e.target.checked);
+  $('#sel-count').textContent = sel.size;
+  $('#bulk-delete').disabled = sel.size === 0;
+  const all = visible().every((f) => sel.has(f.id));
+  $('#select-all').setAttribute('aria-pressed', String(all));
+  $('#select-all').textContent = all ? 'Deselect All' : 'Select All';
+});
+$('#grid').addEventListener('click', (e) => {
+  const p = e.target.closest('[data-preview]');
+  if (p) return openPreview(byId(p.dataset.preview), p);
+  const c = e.target.closest('[data-copy]');
+  if (c) copyUrl(urlOf(byId(c.dataset.copy)));
+});
+$('#select-all').addEventListener('click', () => {
+  const rows = visible();
+  const all = rows.every((f) => sel.has(f.id));
+  rows.forEach((f) => (all ? sel.delete(f.id) : sel.add(f.id)));
+  render();
+});
+$('#bulk-delete').addEventListener('click', function () {
+  const n = sel.size;
+  confirmDelete('selected files', `${n} file${n === 1 ? '' : 's'}`, () => {
+    files = files.filter((f) => !sel.has(f.id));
+    sel.clear(); render();
+    toast(`${n} file${n === 1 ? '' : 's'} deleted`);
+  }, this);
+});
+document.querySelectorAll('[data-copy-url]').forEach((b) => b.addEventListener('click', () => copyUrl($('#pv-url').value)));
+$('#pv-delete').addEventListener('click', () => {
+  const f = preview;
+  $('#dlg-preview').close();
+  confirmDelete('file', f.name, () => {
+    files = files.filter((x) => x.id !== f.id); sel.delete(f.id); render();
+    toast('File deleted');
+  });
+});
+document.addEventListener('row-deleted', () => {
+  files = files.filter((f) => document.querySelector(`[data-row][data-id="${f.id}"]`));
+  [...sel].forEach((id) => { if (!byId(id)) sel.delete(id); });
+  render();
+});
+$('#q').addEventListener('input', render);
+$('#bucket').addEventListener('change', (e) => {
+  bucket = e.target.value; sel.clear(); skeleton();
+  setTimeout(render, 500);
+});
+$('#refresh').addEventListener('click', function () {
+  const b = this, html = b.innerHTML;
+  b.disabled = true; b.innerHTML = '<span class="loading loading-spinner loading-xs"></span>Refresh';
+  setTimeout(() => { b.innerHTML = html; b.disabled = false; render(); toast('Media refreshed'); }, 700);
+});
+
+// upload modal
+function upCount() {
+  const n = $('#up-list').children.length;
+  $('#up-count').textContent = n; $('#up-count-btn').textContent = n;
+  $('#up-go').disabled = n === 0;
+}
+$('#up-list').addEventListener('click', (e) => {
+  const r = e.target.closest('[data-remove]');
+  if (r) { r.closest('li').remove(); upCount(); }
+});
+$('#up-input').addEventListener('change', (e) => {
+  [...e.target.files].forEach((file) => {
+    const li = document.createElement('li');
+    li.className = 'flex items-center gap-3 rounded-box border border-base-300 p-2';
+    li.dataset.status = 'pending';
+    li.innerHTML = `${icon(file.type.startsWith('image/') ? 'image' : 'file-text', 'size-5 opacity-60')}<div class="min-w-0 flex-1"><p class="od-truncate text-sm font-medium">${esc(file.name)}</p><p class="text-xs text-base-content/60">${Math.max(1, Math.round(file.size / 1024))} KB</p></div><button type="button" class="btn btn-ghost btn-xs btn-circle" data-remove aria-label="Remove ${esc(file.name)}">${icon('x', 'size-3')}</button>`;
+    $('#up-list').prepend(li);
+  });
+  e.target.value = ''; upCount();
+});
+$('#up-go').addEventListener('click', function () {
+  const b = this, html = b.innerHTML;
+  const items = [...document.querySelectorAll('#up-list [data-status="pending"], #up-list [data-status="uploading"]')];
+  b.disabled = true; b.innerHTML = '<span class="loading loading-spinner loading-sm"></span>Uploading';
+  items.forEach((li) => { li.lastElementChild.outerHTML = '<span class="loading loading-spinner loading-sm text-primary" role="status" aria-label="Uploading"></span>'; });
+  setTimeout(() => {
+    items.forEach((li) => { li.dataset.status = 'done'; li.lastElementChild.outerHTML = icon('check-circle', 'size-5 text-success'); });
+    b.innerHTML = html; upCount();
+    toast(`${items.length} file(s) uploaded`);
+  }, 900);
+});
+
+skeleton();
+setTimeout(render, 600);
+</script>
+</body>
+</html>

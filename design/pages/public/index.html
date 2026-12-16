@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reader site mockups — My-CMS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+Display:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="_shared.css">
+<script src="_shared.js"></script>
+<style>
+  .gallery-head { padding-block: var(--space-8) var(--space-7); border-bottom: 1px solid var(--border); display: grid; gap: var(--space-4); }
+  .gallery { list-style: none; margin: 0; padding: var(--space-7) 0 var(--space-9); display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--space-7) var(--space-6); }
+  .gallery-card { display: grid; gap: var(--space-3); align-content: start; border-top: 1px solid var(--border); padding-top: var(--space-5); }
+  .gallery-card h2 { font-size: 26px; }
+  .gallery-card h2 a { text-decoration: none; transition: color var(--ease); }
+  .gallery-card h2 a:hover { color: var(--accent); }
+  .gallery-card .route { font: 400 13px/1.4 var(--font-mono); color: var(--accent); }
+  .gallery-card p { color: var(--muted); font-size: 16px; }
+  @media (max-width: 400px) { .gallery { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body data-page="gallery">
+<div data-site-header></div>
+
+<main id="main">
+  <div class="container">
+    <header class="gallery-head">
+      <span class="eyebrow">My-CMS · Public reader site</span>
+      <h1 class="display-h1">Page mockups</h1>
+      <p class="lead">High-fidelity mockups of every production page of <span class="mono">apps/ducth-dev-website</span>, built from the reader tokens in DESIGN.md §3. Sample data is illustrative.</p>
+    </header>
+
+    <ul class="gallery">
+      <li class="gallery-card">
+        <a href="home.html" tabindex="-1" aria-hidden="true"><span class="art art--rings" style="--ratio:16/10"></span></a>
+        <span class="route">/:lang</span>
+        <h2><a href="home.html">Home</a></h2>
+        <p>Six-post editorial grid (lead, compact, standard, wide), categories strip, and the ink-band contact CTA.</p>
+      </li>
+      <li class="gallery-card">
+        <a href="categories.html" tabindex="-1" aria-hidden="true"><span class="art art--rects" style="--ratio:16/10"></span></a>
+        <span class="route">/:lang/categories</span>
+        <h2><a href="categories.html">Categories</a></h2>
+        <p>Index header with totals and ruled category rows with ordinals, slugs, and three latest posts — including an empty category.</p>
+      </li>
+      <li class="gallery-card">
+        <a href="category-detail.html" tabindex="-1" aria-hidden="true"><span class="art art--arch" style="--ratio:16/10"></span></a>
+        <span class="route">/:lang/categories/:slug</span>
+        <h2><a href="category-detail.html">Category detail</a></h2>
+        <p>Breadcrumbs, portrait intro, and the full article list as image-and-text rows.</p>
+      </li>
+      <li class="gallery-card">
+        <a href="post-detail.html" tabindex="-1" aria-hidden="true"><span class="art art--gradient" style="--ratio:16/10"></span></a>
+        <span class="route">/:lang/posts/:slug</span>
+        <h2><a href="post-detail.html">Post detail</a></h2>
+        <p>Article header, 21:9 hero, full prose sample (code, diagram, table, task list, image), share bar, and read next.</p>
+      </li>
+      <li class="gallery-card">
+        <a href="about.html" tabindex="-1" aria-hidden="true"><span class="art art--skew" style="--ratio:16/10"></span></a>
+        <span class="route">/:lang/about</span>
+        <h2><a href="about.html">About</a></h2>
+        <p>Hero with portrait, facts and pillars, career timeline, domains, pull quote, practice habits, and contact links.</p>
+      </li>
+      <li class="gallery-card">
+        <a href="states.html" tabindex="-1" aria-hidden="true"><span class="art art--rings" style="--ratio:16/10"></span></a>
+        <span class="route">shared</span>
+        <h2><a href="states.html">States</a></h2>
+        <p>Loading skeleton, error with retry, empty, 404, and the open mobile navigation drawer.</p>
+      </li>
+    </ul>
+  </div>
+</main>
+
+<div data-site-footer></div>
+</body>
+</html>

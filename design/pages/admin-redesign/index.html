@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administration redesign · before / after</title>
+<script src="_layout.js"></script>
+</head>
+<body data-layout="none" class="min-h-screen bg-base-200">
+<main class="mx-auto max-w-6xl px-6 py-10 flex flex-col gap-8">
+  <header class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">Administration redesign — before / after</h1>
+      <p class="text-base-content/60 max-w-2xl">Visual and UX redesign of four Administration features. Same features, data, states and safety rules as production; same DaisyUI 5 + Tailwind 4 stack and emerald / dark themes.</p>
+    </div>
+    <div class="flex gap-2">
+      <a href="../admin/index.html" class="btn btn-ghost btn-sm">All current pages</a>
+      <button type="button" id="theme" class="btn btn-outline btn-sm">Dark theme</button>
+    </div>
+  </header>
+  <div id="features" class="flex flex-col gap-4"></div>
+  <section class="rounded-box border border-base-300 bg-base-100 p-5">
+    <h2 class="font-semibold">Safety guards kept everywhere</h2>
+    <ul class="mt-2 list-disc pl-5 text-sm text-base-content/80 space-y-1">
+      <li>Restore needs a passed preflight and the exact target id typed; production restore stays disabled.</li>
+      <li>You cannot delete or ban your own account — the controls stay visible but locked, with the reason shown.</li>
+      <li>MCP credentials are revealed once; after dismissal the value is gone.</li>
+      <li>Revoking an app always goes through a confirm dialog. All four pages remain admin-only.</li>
+    </ul>
+  </section>
+</main>
+<script>
+const FEATURES = [
+  {
+    name: 'Users', icon: 'users', route: '/admin/users', redesign: 'users.html',
+    current: [['users.html', 'Users list'], ['user-form.html', 'User form']],
+    bullets: [
+      'Edit moves from a separate page into a right-side detail drawer, so admins keep their place and filters in the list.',
+      'Role and status become one-click filter chips with live counts, next to a search that also matches names.',
+      'Denser table: avatar + name + email in one cell, icon-paired role/status badges readable without colour.',
+      '“New user” opens a drawer with the same Identity / Credentials / Role fields and an error summary.',
+      'Your own row is marked “You”; ban and delete stay visible but locked with the reason, instead of silently disabled.',
+    ],
+  },
+  {
+    name: 'Backup', icon: 'database-backup', route: '/admin/backup', redesign: 'backup.html',
+    current: [['backup.html', 'Backup']],
+    bullets: [
+      'A status summary (health, last successful backup, instances) replaces the single banner, so state reads at a glance.',
+      'Backups and Restore are separate tabs: the routine task no longer shares a scroll with the destructive one.',
+      'Job details open in a drawer with a step timeline and component results instead of a panel under the table.',
+      'Restore becomes a 4-step stepper; each step unlocks only when the previous one is satisfied.',
+      'The typed-id confirmation sits alone in a red danger zone, and changing the target resets preflight and confirmation.',
+    ],
+  },
+  {
+    name: 'Authorization', icon: 'shield-check', route: '/admin/authorization', redesign: 'authorization.html',
+    current: [['authorization.html', 'Authorization']],
+    bullets: [
+      'Connected apps read as a list of rows with verification state, connected and last-used dates side by side.',
+      'Approve and Revoke are visually separated; Revoke is destructive-styled and always confirmed.',
+      'Fallback credentials move into a secondary collapsed section, signalling they are the exception path.',
+      'The one-time credential reveal adds an explicit “I’ve copied it” step, after which the value is cleared.',
+    ],
+  },
+  {
+    name: 'MCP connect', icon: 'plug', route: '/admin/mcp', redesign: 'mcp-connect.html',
+    current: [['mcp-connect.html', 'MCP connect']],
+    bullets: [
+      'The server URL becomes a hero card with a prominent copy action — the one thing every user needs.',
+      'The three steps turn into a horizontal visual guide on wide screens, stacked on mobile.',
+      'Client-specific setup snippets in tabs (Claude Desktop, Claude Code, Cursor, Generic) remove guesswork.',
+      'A direct link to Authorization closes the loop: connect here, review connected apps there.',
+    ],
+  },
+];
+document.getElementById('features').innerHTML = FEATURES.map((f) => `
+  <article class="card bg-base-100 border border-base-300 shadow-sm">
+    <div class="card-body gap-4 p-5 md:p-6">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="rounded-lg bg-primary/15 text-base-content p-2">${icon(f.icon, 'size-5')}</div>
+          <div>
+            <h2 class="card-title text-lg">${f.name}</h2>
+            <code class="block text-xs text-base-content/60">${f.route}</code>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <a href="${f.redesign}" class="btn btn-primary btn-sm">Open redesign ${icon('arrow-right', 'size-4')}</a>
+          ${f.current.map(([h, l]) => `<a href="../admin/${h}" class="btn btn-outline btn-sm">Current: ${l}</a>`).join('')}
+        </div>
+      </div>
+      <ul class="list-disc pl-5 text-sm text-base-content/80 space-y-1">
+        ${f.bullets.map((b) => `<li>${b}</li>`).join('')}
+      </ul>
+    </div>
+  </article>`).join('');
+const btn = document.getElementById('theme');
+const sync = () => { btn.textContent = document.documentElement.dataset.theme === 'dark' ? 'Light theme' : 'Dark theme'; };
+btn.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'emerald' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('mycms-theme', next); } catch (e) {}
+  sync();
+});
+sync();
+</script>
+</body>
+</html>

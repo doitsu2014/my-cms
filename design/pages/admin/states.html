@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared states · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="dashboard" data-crumbs="Shared states" class="flex flex-col gap-8">
+  <div>
+    <h1 class="text-2xl font-bold">Shared states</h1>
+    <p class="text-base-content/60">Loading, empty, confirm, permission, session, and feedback states reused across admin pages.</p>
+  </div>
+
+  <section class="flex flex-col gap-3">
+    <div>
+      <h2 class="text-lg font-semibold">1. Table skeleton</h2>
+      <p class="text-sm text-base-content/60">Shown while a list loads: the real header with five placeholder rows.</p>
+    </div>
+    <div class="card bg-base-100 border border-base-300 shadow-sm">
+      <div class="overflow-x-auto">
+        <table class="table">
+          <thead>
+            <tr class="bg-base-200/50">
+              <th>Name</th><th>Slug</th><th>Type</th><th>Created By</th><th>Tags</th><th class="text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="skeleton" aria-busy="true"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3">
+    <div>
+      <h2 class="text-lg font-semibold">2. Empty list</h2>
+      <p class="text-sm text-base-content/60">Shown inside the table card when a resource has no items yet.</p>
+    </div>
+    <div class="card bg-base-100 border border-base-300 shadow-sm">
+      <div class="flex flex-col items-center gap-3 py-16 text-center">
+        <div class="rounded-full bg-base-200 p-4"><i data-icon="folder" class="size-8 opacity-60"></i></div>
+        <h3 class="font-semibold text-lg">No categories yet</h3>
+        <p class="text-base-content/60">Get started by creating your first category</p>
+        <a href="category-form.html" class="btn btn-primary btn-sm"><i data-icon="plus"></i>Create Category</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3">
+    <div>
+      <h2 class="text-lg font-semibold">3. Delete confirm</h2>
+      <p class="text-sm text-base-content/60">Shared modal opened by every row delete action.</p>
+    </div>
+    <div><button type="button" id="open-delete" class="btn btn-outline"><i data-icon="trash"></i>Open delete confirm</button></div>
+  </section>
+
+  <section class="flex flex-col gap-3">
+    <div>
+      <h2 class="text-lg font-semibold">4. Permission denied</h2>
+      <p class="text-sm text-base-content/60">Shown on admin-only routes when a writer opens them.</p>
+    </div>
+    <div class="card bg-base-100 border border-base-300 shadow-sm">
+      <div class="card-body items-center text-center gap-3 py-12">
+        <div class="rounded-full bg-error/10 p-3 text-error"><i data-icon="shield-alert" class="size-8"></i></div>
+        <p class="font-medium">You do not have permission to access this page.</p>
+        <a href="dashboard.html" class="btn btn-primary"><i data-icon="arrow-left"></i>Back to admin</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3">
+    <div>
+      <h2 class="text-lg font-semibold">5. Session expired</h2>
+      <p class="text-sm text-base-content/60">Modal shown over the current page when the session ends; unsaved changes stay in place.</p>
+    </div>
+    <div><button type="button" class="btn btn-outline" data-open="dlg-session"><i data-icon="clock"></i>Open session expired</button></div>
+  </section>
+
+  <section class="flex flex-col gap-3">
+    <div>
+      <h2 class="text-lg font-semibold">6. Toast</h2>
+      <p class="text-sm text-base-content/60">Transient feedback, bottom right. Success and info dismiss automatically; errors stay until closed.</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="btn btn-outline" data-toast="Category saved" data-toast-type="success"><i data-icon="check-circle" class="size-4 text-success"></i>Success toast</button>
+      <button type="button" class="btn btn-outline" data-toast="Failed to delete blog: network error" data-toast-type="error"><i data-icon="x-circle" class="size-4 text-error"></i>Error toast</button>
+      <button type="button" class="btn btn-outline" data-toast="Copied to clipboard" data-toast-type="info"><i data-icon="info" class="size-4 text-info"></i>Info toast</button>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3">
+    <div>
+      <h2 class="text-lg font-semibold">7. Global loading</h2>
+      <p class="text-sm text-base-content/60">Centered spinner shown while the session and route resolve.</p>
+    </div>
+    <div class="flex h-48 items-center justify-center rounded-box border border-base-300" role="status">
+      <span class="loading loading-spinner loading-lg text-primary" aria-label="Loading"></span>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg-session" class="modal">
+  <div class="modal-box">
+    <h3 class="font-bold text-lg">Your session expired</h3>
+    <p class="py-4">Sign in again to keep working. Your changes on this page stay here.</p>
+    <div class="modal-action">
+      <a href="login.html" class="btn btn-primary">Finish signing in</a>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<script>
+document.getElementById('skeleton').innerHTML = Array.from({ length: 5 }, () => `<tr>${['w-32', 'w-24', 'w-14', 'w-36', 'w-28', 'w-16'].map((w) => `<td><div class="skeleton h-4 ${w}"></div></td>`).join('')}</tr>`).join('');
+const del = document.getElementById('open-delete');
+del.addEventListener('click', () => confirmDelete('category', 'Technology', () => toast('Category deleted'), del));
+</script>
+</body>
+</html>

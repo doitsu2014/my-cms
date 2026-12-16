@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signing in · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body data-layout="none" class="min-h-screen bg-base-200">
+<main class="min-h-screen flex flex-col items-center justify-center gap-4 p-4">
+  <div class="flex flex-wrap items-center justify-center gap-2">
+    <span class="text-sm text-base-content/60">Variant:</span>
+    <div class="tabs tabs-box tabs-sm" role="group" aria-label="Mockup variant">
+      <button type="button" class="tab tab-active" data-variant="loading" aria-pressed="true">Loading</button>
+      <button type="button" class="tab" data-variant="expired" aria-pressed="false">Link expired</button>
+      <button type="button" class="tab" data-variant="offline" aria-pressed="false">Offline</button>
+      <button type="button" class="tab" data-variant="done" aria-pressed="false">Signed in again</button>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 shadow-xl w-full max-w-md">
+    <div class="card-body items-center text-center gap-3 py-10" aria-live="polite">
+      <div data-state="loading" class="flex flex-col items-center gap-4" role="status">
+        <span class="loading loading-spinner loading-lg text-primary"></span>
+        <p class="font-medium">Signing you in…</p>
+      </div>
+
+      <div data-state="expired" class="flex flex-col items-center gap-3" hidden>
+        <div class="rounded-full bg-warning/10 p-3 text-warning"><i data-icon="alert-triangle" class="size-8"></i></div>
+        <h1 class="text-xl font-bold">Sign-in link expired</h1>
+        <p class="text-base-content/60">This sign-in link was already used or is no longer valid.</p>
+        <a href="login.html" class="btn btn-primary mt-2">Start again</a>
+      </div>
+
+      <div data-state="offline" class="flex flex-col items-center gap-3" hidden>
+        <div class="rounded-full bg-error/10 p-3 text-error"><i data-icon="wifi-off" class="size-8"></i></div>
+        <h1 class="text-xl font-bold">Can't reach the server</h1>
+        <p class="text-base-content/60">Check your connection, then retry.</p>
+        <button type="button" id="retry" class="btn btn-primary mt-2"><i data-icon="refresh"></i>Retry</button>
+      </div>
+
+      <div data-state="done" class="flex flex-col items-center gap-3" hidden>
+        <div class="rounded-full bg-success/10 p-3 text-success"><i data-icon="check-circle" class="size-8"></i></div>
+        <h1 class="text-xl font-bold">You're signed in again</h1>
+        <p class="text-base-content/60">Return to the tab where you were working.</p>
+        <button type="button" class="btn btn-primary mt-2" data-toast="You can close this tab now" data-toast-type="info">Close this tab</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+function show(state) {
+  document.querySelectorAll('[data-state]').forEach((el) => { el.hidden = el.dataset.state !== state; });
+}
+function setVariant(v) {
+  document.querySelectorAll('[data-variant]').forEach((t) => {
+    const on = t.dataset.variant === v;
+    t.classList.toggle('tab-active', on); t.setAttribute('aria-pressed', String(on));
+  });
+  show(v);
+}
+document.querySelectorAll('[data-variant]').forEach((t) => t.addEventListener('click', () => setVariant(t.dataset.variant)));
+document.getElementById('retry').addEventListener('click', () => {
+  show('loading');
+  setTimeout(() => { show('offline'); document.getElementById('retry').focus(); }, 1200);
+});
+</script>
+</body>
+</html>

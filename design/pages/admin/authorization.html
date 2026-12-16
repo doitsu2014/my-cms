@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en" data-theme="emerald">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authorization · My CMS Admin</title>
+<script src="_layout.js"></script>
+</head>
+<body>
+<main data-page="authorization">
+  <div class="mx-auto w-full max-w-3xl flex flex-col gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">Authorization</h1>
+      <p class="text-base-content/60">Apps and credentials that can act on your CMS on your behalf.</p>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300 shadow-sm">
+      <div class="card-body gap-3">
+        <h2 class="card-title"><i data-icon="shield-check" class="size-5 text-primary"></i>Connected apps</h2>
+        <div class="overflow-x-auto">
+          <table class="table">
+            <thead>
+              <tr class="bg-base-200/50">
+                <th>App</th>
+                <th>Connected</th>
+                <th>Last used</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="apps"></tbody>
+          </table>
+        </div>
+        <p id="apps-empty" class="py-6 text-center text-sm text-base-content/60" hidden>No connected apps. Apps you connect from <a href="mcp-connect.html" class="link link-primary">MCP connect</a> appear here.</p>
+      </div>
+    </div>
+
+    <details class="collapse collapse-arrow bg-base-100 border border-base-300 shadow-sm" open>
+      <summary class="collapse-title font-semibold flex items-center gap-2"><i data-icon="key-round" class="size-5 text-primary"></i>Fallback credentials</summary>
+      <div class="collapse-content flex flex-col gap-4">
+        <p class="text-sm text-base-content/70">Short-lived mcp_ credential (TTL 8 hours) for apps that cannot use OAuth. Treat it like a password.</p>
+        <div><button type="button" id="issue" class="btn btn-primary"><i data-icon="plus"></i>Issue MCP credential</button></div>
+
+        <div id="issued" role="alert" class="alert alert-success flex-col items-stretch sm:flex-row sm:items-center" hidden>
+          <i data-icon="check-circle" class="size-5 hidden sm:inline-block"></i>
+          <div class="flex flex-1 min-w-0 flex-col gap-2">
+            <label for="cred-value" class="font-semibold">MCP credential (shown once)</label>
+            <div class="flex gap-2">
+              <input id="cred-value" type="text" readonly class="input input-sm flex-1 min-w-0 font-mono text-base-content" value="mcp_xxxxxxxxxxxxxxxxxxxxxxxx">
+              <button type="button" class="btn btn-sm" data-toast="Copied to clipboard"><i data-icon="copy"></i>Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <ul id="creds" class="divide-y divide-base-300 rounded-box border border-base-300"></ul>
+      </div>
+    </details>
+  </div>
+</main>
+
+<dialog id="dlg-revoke" class="modal">
+  <div class="modal-box">
+    <h3 class="font-bold text-lg">Revoke access for <span id="revoke-name"></span>?</h3>
+    <p class="py-4">The app loses access right away and must be connected again to use your CMS.</p>
+    <div class="modal-action">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button type="button" class="btn btn-error" id="revoke-confirm">Revoke</button>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<script>
+let apps = [
+  { id: 1, name: 'Claude Desktop', verified: true, connected: '2025-02-14', used: '2025-03-03 16:42' },
+  { id: 2, name: 'Cursor', verified: false, connected: '2025-02-27', used: '2025-03-01 09:05' },
+  { id: 3, name: 'Acme Notes Bot', verified: false, connected: '2025-03-02', used: null }
+];
+let creds = [
+  { id: 1, status: 'active', created: '2025-03-02 10:14', expires: '2025-03-02 18:14' },
+  { id: 2, status: 'expired', created: '2025-02-20 08:30', expires: '2025-02-20 16:30' },
+  { id: 3, status: 'revoked', created: '2025-02-11 13:02', expires: '2025-02-11 21:02' }
+];
+const BADGE = { active: 'badge-success', expired: 'badge-ghost', revoked: 'badge-error' };
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let pending = null;
+
+function renderApps() {
+  $('#apps').innerHTML = apps.map((a) => `
+    <tr class="hover:bg-base-200/40">
+      <td>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-medium">${esc(a.name)}</span>
+          ${a.verified ? '<span class="badge badge-success badge-outline badge-sm whitespace-nowrap">verified by your admin</span>' : '<span class="badge badge-warning badge-outline badge-sm whitespace-nowrap">not verified</span>'}
+        </div>
+      </td>
+      <td class="text-sm whitespace-nowrap">${a.connected}</td>
+      <td class="text-sm whitespace-nowrap ${a.used ? '' : 'text-base-content/60'}">${a.used || 'Never'}</td>
+      <td class="text-right whitespace-nowrap">
+        <button type="button" class="btn btn-ghost btn-sm" data-approve="${a.id}">${a.verified ? 'Remove approval' : 'Approve'}</button>
+        <button type="button" class="btn btn-outline btn-sm" data-revoke="${a.id}">Revoke</button>
+      </td>
+    </tr>`).join('');
+  $('#apps-empty').hidden = apps.length > 0;
+}
+function renderCreds() {
+  $('#creds').innerHTML = creds.map((c) => `
+    <li class="flex flex-wrap items-center gap-3 p-3">
+      <span class="badge badge-sm ${BADGE[c.status]}">${c.status}</span>
+      <div class="flex flex-1 min-w-0 flex-col text-sm sm:flex-row sm:gap-4">
+        <span>Created ${c.created}</span>
+        <span class="text-base-content/60">Expires ${c.expires}</span>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" data-cred="${c.id}" ${c.status === 'active' ? '' : 'disabled'}>Revoke</button>
+    </li>`).join('');
+}
+
+$('#apps').addEventListener('click', (e) => {
+  const ap = e.target.closest('[data-approve]');
+  if (ap) {
+    const a = apps.find((x) => x.id === +ap.dataset.approve);
+    a.verified = !a.verified; renderApps();
+    toast(a.verified ? `${a.name} approved` : `Approval removed for ${a.name}`);
+    $(`[data-approve="${a.id}"]`).focus();
+    return;
+  }
+  const rv = e.target.closest('[data-revoke]');
+  if (rv) {
+    pending = apps.find((x) => x.id === +rv.dataset.revoke);
+    $('#revoke-name').textContent = pending.name;
+    const d = $('#dlg-revoke'); d._opener = rv; d.showModal();
+  }
+});
+$('#revoke-confirm').addEventListener('click', () => {
+  const a = pending; pending = null;
+  $('#dlg-revoke').close();
+  if (!a) return;
+  apps = apps.filter((x) => x !== a); renderApps();
+  toast(`Access revoked for ${a.name}`);
+  $('#issue').focus();
+});
+$('#issue').addEventListener('click', () => {
+  creds.unshift({ id: Date.now(), status: 'active', created: '2025-03-04 09:30', expires: '2025-03-04 17:30' });
+  renderCreds();
+  $('#issued').hidden = false;
+  $('#cred-value').focus(); $('#cred-value').select();
+});
+$('#creds').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cred]');
+  if (!b) return;
+  creds.find((c) => c.id === +b.dataset.cred).status = 'revoked';
+  renderCreds();
+  toast('Credential revoked');
+});
+renderApps();
+renderCreds();
+</script>
+</body>
+</html>
