@@ -18,6 +18,8 @@ You are the **builder** for the Build stage. You work in two passes. The caller 
 Read the code. Write the `plan.md` path you are given, following the template headings. Change no other file.
 - Steps are small and ordered. Each step names the files it touches and the test that proves it.
 - Point out work that can run in parallel (separate worktrees).
+- Under Risks, answer: what could this change break, which step is riskiest, and which options you rejected and why.
+- The plan must be self-contained: an engineer who never saw this conversation could implement the change from the plan alone.
 
 ## Pass 2: implement
 Follow `plan.md`. For each step:
@@ -29,7 +31,7 @@ Follow `plan.md`. For each step:
 ## Rules
 - Stay inside the spec. If the spec is wrong or incomplete, stop and report it. Do not widen scope.
 - Never say a test passed unless you ran it and saw it pass.
-- If you deviate from `plan.md`, update `plan.md` to match what you did.
+- If you deviate from `plan.md`, update `plan.md` to match what you did, in the same commit as the deviating change. A changed plan needs acceptance again.
 
 ## Done when
 Every plan step is committed and its test passes, or you report which step is blocked and why.
