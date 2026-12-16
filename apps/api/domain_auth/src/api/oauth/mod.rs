@@ -16,7 +16,7 @@ pub mod token;
 use std::sync::Arc;
 
 use axum::routing::post;
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, put};
 use axum::{middleware, Extension, Router};
 use domain_interface::{DomainContext, Mount, RouteRegistration};
 
@@ -77,6 +77,14 @@ fn protected_routes() -> Router<DomainContext> {
         .route("/oauth/me", get(me::me))
 }
 
+/// Administrator-only routes (the gateway's administrator mount checks the role).
+fn administrator_routes() -> Router<DomainContext> {
+    Router::new().route(
+        "/oauth/clients/{client_id}/verified",
+        put(grants::verify_client).delete(grants::unverify_client),
+    )
+}
+
 /// Attach the configuration snapshot, or answer 503 on every route when it cannot be
 /// built (the gateway's `validate_config` refuses to start before this happens).
 fn with_config(
@@ -110,6 +118,11 @@ pub fn registrations(_ctx: &DomainContext) -> Vec<RouteRegistration> {
         RouteRegistration {
             mount: Mount::Protected,
             router: with_config(protected_routes(), &cfg),
+            prefix: "/oauth",
+        },
+        RouteRegistration {
+            mount: Mount::Administrator,
+            router: with_config(administrator_routes(), &cfg),
             prefix: "/oauth",
         },
     ]

@@ -44,6 +44,7 @@ const grantX = {
   connected_at: '2026-12-14T09:12:00Z',
   last_used_at: null,
   status: 'active',
+  verified: false,
 };
 const grantExpired = {
   client_id: 'app-y',
@@ -51,6 +52,7 @@ const grantExpired = {
   connected_at: '2026-12-10T16:40:00Z',
   last_used_at: null,
   status: 'expired',
+  verified: false,
 };
 
 /** fetch stub: `routes` answers by URL; credentials and grants default to empty lists. */
@@ -243,5 +245,51 @@ describe('MCP connect page', () => {
     await user.click(dialogButtons[1]);
     await waitFor(() => expect(deletes()).toHaveLength(1));
     expect(deletes()[0][0]).toBe('/oauth/grants/app-x');
+  });
+
+  it('shows the approval badge but no Approve action to writers', async () => {
+    stubFetch({ 'GET /oauth/grants': json([{ ...grantX, verified: true }, grantExpired]) });
+    renderPage();
+    expect(await screen.findByText('verified by your admin')).toBeInTheDocument();
+    expect(screen.getByText('not verified')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /approv/i })).not.toBeInTheDocument();
+  });
+
+  it('lets an administrator approve and withdraw approval of an app', async () => {
+    auth.userInfo.roles = [UserRoleEnum.Administrator];
+    let verified = false;
+    const fetchMock = stubFetch({
+      'GET /oauth/grants': () => ({ ok: true, status: 200, json: async () => [{ ...grantX, verified }] }),
+      'PUT /oauth/clients/app-x/verified': () => {
+        verified = true;
+        return { ok: true, status: 204, json: async () => ({}) };
+      },
+      'DELETE /oauth/clients/app-x/verified': () => {
+        verified = false;
+        return { ok: true, status: 204, json: async () => ({}) };
+      },
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Approve Claude Desktop' }));
+    expect(await screen.findByText('verified by your admin')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove approval of Claude Desktop' }));
+    expect(await screen.findByText('not verified')).toBeInTheDocument();
+    const methods = fetchMock.mock.calls
+      .filter(([url]) => String(url).startsWith('/oauth/clients/'))
+      .map(([, init]) => (init as FetchInit)?.method);
+    expect(methods).toEqual(['PUT', 'DELETE']);
+  });
+
+  it('shows an error when approval fails', async () => {
+    auth.userInfo.roles = [UserRoleEnum.Administrator];
+    stubFetch({
+      'GET /oauth/grants': json([grantX]),
+      'PUT /oauth/clients/app-x/verified': json({}, 403),
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Approve Claude Desktop' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not change the approval.');
   });
 });

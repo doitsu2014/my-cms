@@ -89,6 +89,10 @@ pub async fn text_body(res: axum::response::Response) -> String {
 }
 
 pub fn jwt_for(sub: &str) -> String {
+    jwt_with_roles(sub, &["my-headless-cms-writer"])
+}
+
+pub fn jwt_with_roles(sub: &str, roles: &[&str]) -> String {
     let claims = json!({
         "sub": sub,
         "email": "w@example.com",
@@ -96,7 +100,7 @@ pub fn jwt_for(sub: &str) -> String {
         "role": "authenticated",
         "exp": 4102444800i64,
         "iat": 1700000000i64,
-        "app_metadata": { "roles": ["my-headless-cms-writer"] }
+        "app_metadata": { "roles": roles }
     });
     encode(
         &Header::default(),

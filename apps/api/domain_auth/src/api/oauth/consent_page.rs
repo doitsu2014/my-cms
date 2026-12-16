@@ -29,6 +29,7 @@ h1{font-size:1.25rem;margin:.5rem 0 1rem}\
 .app{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}\
 .badge{display:inline-block;border:1px solid #d97706;color:#b45309;border-radius:999px;\
 padding:0 .5rem;font-size:.75rem}\
+.badge.ok{border-color:#15803d;color:#15803d}\
 .muted{color:#6b7280;font-size:.875rem}\
 .perms{list-style:none;padding:0;margin:1rem 0}\
 .perms li{padding:.5rem 0;border-top:1px solid #e5e7eb}\
@@ -240,7 +241,8 @@ pub struct ConsentView<'a> {
 }
 
 /// The S3 consent body. The client name is self-declared at registration, so it is
-/// labelled "not verified" and the redirect host is shown next to it.
+/// labelled "not verified" unless an administrator approved the client; the redirect
+/// host is shown next to it either way.
 pub fn consent_html(req: &AuthorizationRequest, client: &OauthClient, view: ConsentView) -> String {
     let fields = [
         hidden("client_id", &req.client_id),
@@ -262,7 +264,7 @@ pub fn consent_html(req: &AuthorizationRequest, client: &OauthClient, view: Cons
     format!(
         r#"{steps}
 <div class="card">
-<div class="app"><strong>{name}</strong><span class="badge">not verified</span></div>
+<div class="app"><strong>{name}</strong>{badge}</div>
 <p class="muted">will return to {host}</p>
 <h1>Allow this app to access your CMS?</h1>
 <p>Signed in as <strong>{email}</strong> · <a href="{not_you}">Not you?</a></p>
@@ -276,6 +278,11 @@ pub fn consent_html(req: &AuthorizationRequest, client: &OauthClient, view: Cons
 </div>"#,
         steps = steps(false),
         name = html_escape(&client.name),
+        badge = if client.verified {
+            r#"<span class="badge ok">verified by your admin</span>"#
+        } else {
+            r#"<span class="badge">not verified</span>"#
+        },
         host = html_escape(&redirect_host(&req.redirect_uri)),
         email = html_escape(view.email.unwrap_or("your account")),
         not_you = html_escape(&not_you),
@@ -380,6 +387,7 @@ mod tests {
             name: "<script>x</script>".into(),
             redirect_uris: vec![],
             first_party: false,
+            verified: false,
         };
         let view = ConsentView {
             email: Some("w@example.com"),
@@ -388,6 +396,14 @@ mod tests {
             login_url: "/admin/login",
         };
         let html = consent_html(&request(), &client, view);
+        assert!(html.contains(">not verified<"));
+        let verified = OauthClient {
+            verified: true,
+            ..client.clone()
+        };
+        let verified_html = consent_html(&request(), &verified, view);
+        assert!(verified_html.contains(">verified by your admin<"));
+        assert!(!verified_html.contains("not verified"));
         assert!(!html.contains("<script>"));
         assert!(html.contains("&lt;script&gt;x&lt;/script&gt;"));
         let granted = granted_html("<script>y</script>", "http://127.0.0.1/cb?code=a&state=\"b");
