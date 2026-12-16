@@ -194,11 +194,13 @@ pub async fn validate_supabase_token(
     token: &str,
     config: &SupabaseAuthConfig,
 ) -> Result<SupabaseClaims, String> {
-    let decoding_key = DecodingKey::from_secret(config.jwt_secret.as_bytes());
     let mut validation = Validation::new(Algorithm::HS256);
     validation.set_audience(&[&config.expected_audience]);
 
-    match decode::<SupabaseClaims>(token, &decoding_key, &validation) {
+    // jsonwebtoken 12 refuses an empty HMAC key; treat that like a failed HS256 decode.
+    match DecodingKey::from_secret(config.jwt_secret.as_bytes())
+        .and_then(|decoding_key| decode::<SupabaseClaims>(token, &decoding_key, &validation))
+    {
         Ok(token_data) => Ok(token_data.claims),
         Err(_) => {
             let header =
@@ -285,7 +287,7 @@ mod tests {
         encode(
             &header,
             &claims,
-            &EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()),
+            &EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()).unwrap(),
         )
         .expect("should encode test token")
     }
@@ -620,5 +622,127 @@ mod tests {
             .unwrap();
 
         assert_status(response, StatusCode::OK).await;
+    }
+}
+
+/// Golden (known-answer) JWT tests: prove a jsonwebtoken upgrade or crypto-backend switch
+/// keeps the exact encode output and keeps accepting HS256 and JWKS (RS256, ES256) tokens.
+/// Tokens and keys were generated once with Python/OpenSSL, independent of this crate.
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+    use jsonwebtoken::{encode, EncodingKey, Header};
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const SECRET: &str = "test-secret-key-at-least-32-characters-long!!";
+    const HS256_TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJhcHBfbWV0YWRhdGEiOnsicm9sZXMiOlsibXktaGVhZGxlc3MtY21zLXdyaXRlciJdfSwiYXVkIjoiYXV0aGVudGljYXRlZCIsImVtYWlsIjoiZ29sZGVuQGV4YW1wbGUuY29tIiwiZXhwIjo0MTAyNDQ0ODAwLCJpYXQiOjE3MDAwMDAwMDAsInJvbGUiOiJhdXRoZW50aWNhdGVkIiwic3ViIjoiZ29sZGVuLXVzZXIiLCJ1c2VyX21ldGFkYXRhIjp7fX0.uTl68sKkUKTpGbGq9AGFhfJILpPnB_obtNwCUHllQ_w";
+    const RSA_N: &str = "pjacE-MzRPPSJj5M_x7_fBTnpqSd7Hm14PbJMgR6ui12vhXGjkOzxqS44PkajFD4gvDw1FszV-mgXAwcTf1X3heXW0plGkspVPfHp6VH5OelZuXWgvYW7gA-REzL-rNua8lb3YUE2rSDOZHHuQFmcha_-6Rinp-BJ529ffhA42HP4Y-mCdffv89C0Y73qjMmlSNJ6Qfi3Fe4DEdbufikivhBRQg8QoqKR1Ty_inyOfwFOZWCzWB4_PLKzjVC-UzvKXmgzy9JnAO99TQhk1bMuy0S2vz8JsgomyT5dT_-J7_PRtqobLZYdQMur1J4zcYotz6vd9nvHeNIyHTDxYEE-Q";
+    const RS256_TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImtpZCI6ImdvbGRlbi1yc2EifQ.eyJzdWIiOiJnb2xkZW4tdXNlciIsImVtYWlsIjoiZ29sZGVuQGV4YW1wbGUuY29tIiwiYXVkIjoiYXV0aGVudGljYXRlZCIsInJvbGUiOiJhdXRoZW50aWNhdGVkIiwiZXhwIjo0MTAyNDQ0ODAwLCJpYXQiOjE3MDAwMDAwMDAsImFwcF9tZXRhZGF0YSI6eyJyb2xlcyI6WyJteS1oZWFkbGVzcy1jbXMtd3JpdGVyIl19LCJ1c2VyX21ldGFkYXRhIjp7fX0.hrKWbk24ajtl4-aoStkQ-fgS0rhPaqetz_kalUpvZFxY2lblpYMmFZAQTtOKm5xhOEMwS9z0TL4BYWZz_Y1BMkx5Au7C2qf78IXJNST2YT-BGL5VdbWIi6KiMMQ3Q7S4e2O1JKol_JxkevBZMo4vBga7ClIFMaQydmr8WVrBypkG1x7mhoHalJvtKMTtjfurJVIBmB4mZoDwYvXDtGZxxtciHUXXKM_-GFW991ttKIpWoReDa2MS4E9vaC8L8SP43axmh3hGhhowT8zCylUeNTEnubHigArd5alYDH-wQRNxI07KYumsaOPM2BjRvuQqWS-OAz9NkvXAzYORv8g-mg";
+    const EC_X: &str = "5iHglhAaFUGXBhffGh9bkesOFOeEAji1NaJk94-6j9I";
+    const EC_Y: &str = "8tNRH2RrkrVNkdOMsftCWwnaRfkJruujytmow-4NSkw";
+    const ES256_TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6ImdvbGRlbi1lYyJ9.eyJzdWIiOiJnb2xkZW4tdXNlciIsImVtYWlsIjoiZ29sZGVuQGV4YW1wbGUuY29tIiwiYXVkIjoiYXV0aGVudGljYXRlZCIsInJvbGUiOiJhdXRoZW50aWNhdGVkIiwiZXhwIjo0MTAyNDQ0ODAwLCJpYXQiOjE3MDAwMDAwMDAsImFwcF9tZXRhZGF0YSI6eyJyb2xlcyI6WyJteS1oZWFkbGVzcy1jbXMtd3JpdGVyIl19LCJ1c2VyX21ldGFkYXRhIjp7fX0.I-KgWjWISaVyaiN7gl4Eu_XE31PB0ujrRuilrwG1LVhLgTwBnJRXMwph8aQiAoy1UdzkQy-UXTyywu57fSo69w";
+
+    fn claims() -> serde_json::Value {
+        json!({
+            "sub": "golden-user",
+            "email": "golden@example.com",
+            "aud": "authenticated",
+            "role": "authenticated",
+            "exp": 4102444800i64,
+            "iat": 1700000000i64,
+            "app_metadata": {"roles": ["my-headless-cms-writer"]},
+            "user_metadata": {},
+        })
+    }
+
+    fn config(supabase_url: String) -> SupabaseAuthConfig {
+        SupabaseAuthConfig {
+            supabase_url,
+            jwt_secret: SECRET.to_string(),
+            expected_audience: "authenticated".to_string(),
+            required_roles: vec![],
+        }
+    }
+
+    fn assert_golden_claims(c: &SupabaseClaims) {
+        assert_eq!(c.sub, "golden-user");
+        assert_eq!(c.email.as_deref(), Some("golden@example.com"));
+        assert_eq!(c.exp, 4102444800);
+        assert_eq!(extract_app_roles(c), vec!["my-headless-cms-writer"]);
+    }
+
+    #[test]
+    fn hs256_encode_output_is_byte_identical() {
+        let token = encode(
+            &Header::new(Algorithm::HS256),
+            &claims(),
+            &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(token, HS256_TOKEN);
+    }
+
+    #[tokio::test]
+    async fn hs256_golden_token_is_accepted() {
+        let c = validate_supabase_token(HS256_TOKEN, &config("http://127.0.0.1:9".into()))
+            .await
+            .unwrap();
+        assert_golden_claims(&c);
+    }
+
+    #[tokio::test]
+    async fn hs256_golden_token_with_wrong_secret_is_rejected() {
+        let mut cfg = config("http://127.0.0.1:9".into());
+        cfg.jwt_secret = "another-secret-key-at-least-32-characters".into();
+        assert_eq!(
+            validate_supabase_token(HS256_TOKEN, &cfg).await.unwrap_err(),
+            "Invalid JWT signature"
+        );
+    }
+
+    async fn jwks_server() -> MockServer {
+        let server = MockServer::start().await;
+        let jwks = json!({"keys": [
+            {"kty": "RSA", "kid": "golden-rsa", "alg": "RS256", "use": "sig", "n": RSA_N, "e": "AQAB"},
+            {"kty": "EC", "kid": "golden-ec", "alg": "ES256", "use": "sig", "crv": "P-256", "x": EC_X, "y": EC_Y},
+        ]});
+        Mock::given(method("GET"))
+            .and(path(JWKS_URI_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(jwks))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn rs256_golden_token_is_accepted_via_jwks() {
+        let server = jwks_server().await;
+        let c = validate_supabase_token(RS256_TOKEN, &config(server.uri()))
+            .await
+            .unwrap();
+        assert_golden_claims(&c);
+    }
+
+    #[tokio::test]
+    async fn es256_golden_token_is_accepted_via_jwks() {
+        let server = jwks_server().await;
+        let c = validate_supabase_token(ES256_TOKEN, &config(server.uri()))
+            .await
+            .unwrap();
+        assert_golden_claims(&c);
+    }
+
+    #[tokio::test]
+    async fn tampered_jwks_token_is_rejected() {
+        let server = jwks_server().await;
+        let mut tampered = RS256_TOKEN.to_string();
+        let last = tampered.pop().unwrap();
+        tampered.push(if last == 'A' { 'B' } else { 'A' });
+        let err = validate_supabase_token(&tampered, &config(server.uri()))
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("JWT validation failed"), "{err}");
     }
 }

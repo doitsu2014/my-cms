@@ -2,8 +2,8 @@ import type { CategoryModel } from '@/domains/category';
 import type { PostInFooterModel, PostModel } from '@/domains/post';
 
 type GraphQlNode = {
-  translations?: { nodes?: Array<Record<string, unknown>> };
-  tags?: { nodes?: Array<{ tags?: Record<string, unknown> }> };
+  translations?: { nodes: Array<Record<string, unknown>> };
+  tags?: { nodes: Array<{ tags?: Record<string, unknown> }> };
   categories?: Record<string, unknown>;
   [key: string]: unknown;
 };

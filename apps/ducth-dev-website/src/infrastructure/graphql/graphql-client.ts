@@ -1,7 +1,7 @@
 import {
   ApolloClient,
+  HttpLink,
   InMemoryCache,
-  createHttpLink,
   type NormalizedCacheObject,
 } from '@apollo/client';
 import { getRuntimeConfig } from '../../config/get-runtime-config';
@@ -42,7 +42,7 @@ export function buildGraphQLClient(
     cache.restore(initialState);
   }
 
-  const httpLink = createHttpLink({
+  const httpLink = new HttpLink({
     uri: resolveGraphqlApiUrl,
     ...(isBrowser || !serverFetch ? {} : { fetch: serverFetch }),
   });

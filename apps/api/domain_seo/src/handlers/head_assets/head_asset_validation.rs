@@ -1,5 +1,7 @@
 //! Strict, parser-backed validation for trusted head markup.
 
+use std::cell::RefCell;
+
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
@@ -10,18 +12,18 @@ pub const MAX_LABEL_CHARS: usize = 128;
 
 #[derive(Default)]
 struct Sink {
-    tokens: Vec<Token>,
+    tokens: RefCell<Vec<Token>>,
 }
 impl TokenSink for Sink {
     type Handle = ();
-    fn process_token(&mut self, token: Token, _line_number: u64) -> TokenSinkResult<()> {
-        self.tokens.push(token);
+    fn process_token(&self, token: Token, _line_number: u64) -> TokenSinkResult<()> {
+        self.tokens.borrow_mut().push(token);
         TokenSinkResult::Continue
     }
 }
 
 fn local_name(name: &html5ever::LocalName) -> String {
-    name.as_ref().to_ascii_lowercase()
+    (**name).to_ascii_lowercase()
 }
 fn attr_name(attr: &html5ever::Attribute) -> String {
     local_name(&attr.name.local)
@@ -44,13 +46,13 @@ pub fn validate_source(source: &str) -> Result<(), String> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err("html exceeds 32 KiB".into());
     }
-    let mut input = BufferQueue::default();
+    let input = BufferQueue::default();
     input.push_back(StrTendril::from(source));
     let sink = Sink::default();
-    let mut tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
-    let _ = tokenizer.feed(&mut input);
+    let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
+    let _ = tokenizer.feed(&input);
     tokenizer.end();
-    let tokens = tokenizer.sink.tokens;
+    let tokens = tokenizer.sink.tokens.into_inner();
     let mut stack: Vec<String> = Vec::new();
     let mut external_script_stack: Vec<bool> = Vec::new();
     for token in tokens {
@@ -60,8 +62,13 @@ pub fn validate_source(source: &str) -> Result<(), String> {
                 name,
                 self_closing,
                 attrs,
+                had_duplicate_attributes,
             }) => {
                 let tag = local_name(&name);
+                // html5ever >= 0.30 drops repeated attributes and flags them here.
+                if had_duplicate_attributes {
+                    return Err("duplicate attributes are not allowed".into());
+                }
                 if !matches!(tag.as_str(), "script" | "meta" | "link") {
                     return Err(format!("element {tag} is not allowed"));
                 }

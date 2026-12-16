@@ -1,16 +1,10 @@
-rustup toolchain add stable --component llvm-tools-preview
-rustup override set stable
-export RUSTC_BOOTSTRAP=1
-# export RUSTFLAGS='-Cinstrument-coverage -Ccodegen-units=1 -Cllvm-args=--inline-threshold=0 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests'
-export RUSTFLAGS='-Cinstrument-coverage -Zpanic_abort_tests'
-export LLVM_PROFILE_FILE=test-llvm-reports/my-cms-%p-%m.profraw
-export CARGO_INCREMENTAL=0
-rm -rf **/test-llvm-reports
-rm -rf test-llvm-reports
-rm lcov.info
-cargo clean
-cargo test --all --all-features --no-fail-fast
-# LCOV
-grcov . --binary-path target/debug/deps/ -s . -t lcov --branch --ignore-not-existing --ignore "/*" -o lcov.info
-# HTML
-# grcov . -s . --binary-path ./target/debug/ -t html --branch --ignore-not-existing -o ./target/debug/coverage/
+#!/usr/bin/env bash
+# Local coverage, same command as CI (.github/workflows/ci-my-cms.yml, job rust).
+# Needs Docker (testcontainers) and cargo-llvm-cov (`cargo install cargo-llvm-cov`,
+# `rustup component add llvm-tools-preview`). The real-stack backup tests also need
+# BACKUP_IT_DB_URL, BACKUP_IT_STORAGE_URL, BACKUP_IT_SERVICE_KEY and PostgreSQL 15 client
+# tools first on PATH; without them they print "skipped: BACKUP_IT_..." and pass.
+# See docs/development/dependencies.md.
+set -euo pipefail
+cd "$(dirname "$0")"
+cargo llvm-cov --workspace --all-features --no-fail-fast --lcov --output-path lcov.info -- --include-ignored

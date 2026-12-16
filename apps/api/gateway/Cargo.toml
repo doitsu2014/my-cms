@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 domain_interface = { path = "../domain_interface" }
 domain_posts = { path = "../domain_posts" }
 domain_auth = { path = "../domain_auth" }
@@ -24,16 +24,16 @@ domain_backup = { path = "../domain_backup" }
 domain_mcp = { path = "../domain_mcp" }
 
 axum = { version = "0.8.9", features = ["http2", "tracing", "multipart"] }
-tokio = { version = "1.52.3", features = ["full"] }
+tokio = { version = "1.54.2", features = ["full"] }
 async-trait = "0.1"
 hyper = "1"
 tower = "0.5"
-tower-http = { version = "0.6.11", features = ["cors"] }
+tower-http = { version = "0.7.1", features = ["cors"] }
 tower-cookies = "0.11"
-axum-tracing-opentelemetry = "0.30"
-tracing = { version = "0.1.44", default-features = false, features = ["std", "attributes"] }
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std", "fmt"] }
-init-tracing-opentelemetry = { version = "0.30.1", features = ["otlp", "tracing_subscriber_ext"] }
+axum-tracing-opentelemetry = "0.42.1"
+tracing = { version = "0.1.45", default-features = false, features = ["std", "attributes"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry", "std", "fmt"] }
+init-tracing-opentelemetry = { version = "0.44.0", features = ["otlp", "tracing_subscriber_ext"] }
 sea-orm = { version = "1.1.20" }
 dotenv = "0.15"
 async-graphql = { version = "7.2.1", features = ["dynamic-schema", "chrono", "decimal", "dataloader"] }
@@ -43,7 +43,7 @@ async-graphql-axum = { version = "7.2.1" }
 domain_auth = { path = "../domain_auth", features = ["test-support"] }
 test_helpers = { path = "../test_helpers" }
 # Mints HS256 test tokens for the composed-router security tests (TS-03, TS-07, TS-55); same version as domain_auth.
-jsonwebtoken = "9.3.1"
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 # backup_cli decrypt round-trip test: build a package and a temp dir.
 tempfile = "3"
 uuid = "1"

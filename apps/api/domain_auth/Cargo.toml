@@ -16,24 +16,24 @@ test-support = []
 
 [dependencies]
 async-trait = "0.1"
-base64 = "0.22"
-hmac = "0.12"
-rand = "0.8"
-sha2 = "0.10"
+base64 = "0.23.1"
+hmac = "0.13"
+rand = "0.10"
+sha2 = "0.11"
 axum = { version = "0.8.9", features = ["http2", "form", "json"] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 domain_interface = { path = "../domain_interface" }
-jsonwebtoken = "9.3.1"
-reqwest = { version = "0.12.28", features = ["json"] }
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
+reqwest = { version = "0.13.5", features = ["json"] }
 sea-orm = { version = "1.1.20", features = ["sqlx-postgres", "runtime-tokio-rustls"] }
 sea-orm-migration = { version = "1.1.20", features = ["runtime-tokio-rustls", "sqlx-postgres"] }
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 serde_urlencoded = "0.7"
-tokio = { version = "1.52.3", features = ["full"] }
+tokio = { version = "1.54.2", features = ["full"] }
 tower = "0.5.3"
-tower-http = { version = "0.6.11", features = ["cors"] }
+tower-http = { version = "0.7.1", features = ["cors"] }
 tracing = "0.1"
 url = "2"
 
@@ -43,8 +43,8 @@ domain_auth = { path = ".", features = ["test-support"] }
 domain_mcp = { path = "../domain_mcp" }
 async-graphql = "7"
 http-body-util = "0.1"
-jsonwebtoken = "9.3.1"
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 test_helpers = { path = "../test_helpers" }
 tower = { version = "0.5.3", features = ["util"] }
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std", "fmt"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry", "std", "fmt"] }
 wiremock = "0.6"

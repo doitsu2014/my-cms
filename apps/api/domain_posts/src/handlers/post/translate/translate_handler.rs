@@ -1,8 +1,9 @@
 use async_openai::{
     config::OpenAIConfig,
-    types::{
+    types::chat::{
         ChatCompletionRequestMessage, ChatCompletionRequestSystemMessageArgs,
-        ChatCompletionRequestUserMessageArgs, CreateChatCompletionRequestArgs,
+        ChatCompletionRequestUserMessageArgs, CreateChatCompletionRequest,
+        CreateChatCompletionRequestArgs,
     },
     Client,
 };
@@ -104,6 +105,36 @@ impl PostTranslateHandler {
         // All standard OpenAI models support custom temperature
         // Return false only for specific test/mock models if needed
         !model.starts_with("mock-") && !model.starts_with("test-")
+    }
+
+    /// The chat completion request for one translation call: a system and a user message.
+    /// GPT-5-nano only supports default temperature (1), so custom temperature is set only
+    /// for models that support it.
+    fn chat_request(
+        model: &str,
+        system: String,
+        user: String,
+    ) -> Result<CreateChatCompletionRequest, AppError> {
+        let system_message = ChatCompletionRequestSystemMessageArgs::default()
+            .content(system)
+            .build()
+            .map_err(|e| AppError::OpenAIError(e.to_string()))?;
+        let user_message = ChatCompletionRequestUserMessageArgs::default()
+            .content(user)
+            .build()
+            .map_err(|e| AppError::OpenAIError(e.to_string()))?;
+        let mut args = CreateChatCompletionRequestArgs::default();
+        args.model(model)
+            .messages(vec![
+                ChatCompletionRequestMessage::System(system_message),
+                ChatCompletionRequestMessage::User(user_message),
+            ])
+            .max_completion_tokens(MAX_TOKENS_PER_REQUEST as u32);
+        if Self::supports_custom_temperature(model) {
+            args.temperature(TRANSLATION_TEMPERATURE);
+        }
+        args.build()
+            .map_err(|e| AppError::OpenAIError(e.to_string()))
     }
 
     /// Database lookup: Check if translation already exists
@@ -963,8 +994,9 @@ impl PostTranslateHandler {
                 let config = client_clone.config().clone();
                 let new_client = Client::with_config(config);
 
-                let system_message = ChatCompletionRequestSystemMessageArgs::default()
-                    .content(format!(
+                let request = Self::chat_request(
+                    &model,
+                    format!(
                         "You are a professional translator. Translate the following {} to {}. {}",
                         if is_html { "HTML content" } else { "text" },
                         target_language,
@@ -973,38 +1005,9 @@ impl PostTranslateHandler {
                         } else {
                             TRANSLATION_INSTRUCTION_TEXT
                         }
-                    ))
-                    .build()
-                    .map_err(|e| AppError::OpenAIError(e.to_string()))?;
-
-                let user_message = ChatCompletionRequestUserMessageArgs::default()
-                    .content(chunk.clone())
-                    .build()
-                    .map_err(|e| AppError::OpenAIError(e.to_string()))?;
-
-                let messages = vec![
-                    ChatCompletionRequestMessage::System(system_message),
-                    ChatCompletionRequestMessage::User(user_message),
-                ];
-
-                // Build request with conditional temperature based on model support
-                // GPT-5-nano only supports default temperature (1), not custom values
-                let request = if Self::supports_custom_temperature(&model) {
-                    CreateChatCompletionRequestArgs::default()
-                        .model(model)
-                        .messages(messages)
-                        .temperature(TRANSLATION_TEMPERATURE)
-                        .max_completion_tokens(MAX_TOKENS_PER_REQUEST as u32)
-                        .build()
-                        .map_err(|e| AppError::OpenAIError(e.to_string()))?
-                } else {
-                    CreateChatCompletionRequestArgs::default()
-                        .model(model)
-                        .messages(messages)
-                        .max_completion_tokens(MAX_TOKENS_PER_REQUEST as u32)
-                        .build()
-                        .map_err(|e| AppError::OpenAIError(e.to_string()))?
-                };
+                    ),
+                    chunk.clone(),
+                )?;
 
                 let response = new_client
                     .chat()
@@ -1073,43 +1076,15 @@ impl PostTranslateHandler {
         content_type: &str,
         model: &str,
     ) -> Result<String, AppError> {
-        let system_message = ChatCompletionRequestSystemMessageArgs::default()
-            .content(format!(
+        let request = Self::chat_request(
+            model,
+            format!(
                 "You are a professional translator. Translate the following {} to {}. \
                  Only return the translated text without any additional comments or explanations.",
                 content_type, target_language
-            ))
-            .build()
-            .map_err(|e| AppError::OpenAIError(e.to_string()))?;
-
-        let user_message = ChatCompletionRequestUserMessageArgs::default()
-            .content(text)
-            .build()
-            .map_err(|e| AppError::OpenAIError(e.to_string()))?;
-
-        let messages = vec![
-            ChatCompletionRequestMessage::System(system_message),
-            ChatCompletionRequestMessage::User(user_message),
-        ];
-
-        // Build request with conditional temperature based on model support
-        // GPT-5-nano only supports default temperature (1), not custom values
-        let request = if Self::supports_custom_temperature(model) {
-            CreateChatCompletionRequestArgs::default()
-                .model(model)
-                .messages(messages)
-                .temperature(TRANSLATION_TEMPERATURE)
-                .max_completion_tokens(MAX_TOKENS_PER_REQUEST as u32)
-                .build()
-                .map_err(|e| AppError::OpenAIError(e.to_string()))?
-        } else {
-            CreateChatCompletionRequestArgs::default()
-                .model(model)
-                .messages(messages)
-                .max_completion_tokens(MAX_TOKENS_PER_REQUEST as u32)
-                .build()
-                .map_err(|e| AppError::OpenAIError(e.to_string()))?
-        };
+            ),
+            text.to_string(),
+        )?;
 
         let response = client
             .chat()
@@ -1139,5 +1114,41 @@ mod tests {
     fn _placeholder() {
         use std::sync::Arc;
         let _ = Arc::new(());
+    }
+
+    use super::PostTranslateHandler;
+    use serde_json::json;
+
+    /// Golden: the serialized OpenAI chat request must stay identical across async-openai
+    /// upgrades (model, messages, temperature, max_completion_tokens; nothing else).
+    #[test]
+    fn chat_request_serializes_identically() {
+        let request = PostTranslateHandler::chat_request("gpt-4o-mini", "sys".into(), "usr".into())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            json!({
+                "model": "gpt-4o-mini",
+                "messages": [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": "usr"}
+                ],
+                "temperature": 0.3f32,
+                "max_completion_tokens": 8000
+            })
+        );
+        let request = PostTranslateHandler::chat_request("mock-model", "s".into(), "u".into())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            json!({
+                "model": "mock-model",
+                "messages": [
+                    {"role": "system", "content": "s"},
+                    {"role": "user", "content": "u"}
+                ],
+                "max_completion_tokens": 8000
+            })
+        );
     }
 }

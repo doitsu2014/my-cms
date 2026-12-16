@@ -80,7 +80,7 @@ async fn receive(
     }
     out.flush().await.map_err(|_| Receive::Io)?;
     out.sync_all().await.map_err(|_| Receive::Io)?;
-    Ok((total, format!("{:x}", hasher.finalize())))
+    Ok((total, hex::encode(hasher.finalize())))
 }
 
 async fn release(files: &Files, allocation: &Allocation, version: i64) {

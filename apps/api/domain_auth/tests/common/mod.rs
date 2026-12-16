@@ -105,7 +105,7 @@ pub fn jwt_with_roles(sub: &str, roles: &[&str]) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(JWT.as_bytes()),
+        &EncodingKey::from_secret(JWT.as_bytes()).unwrap(),
     )
     .unwrap()
 }

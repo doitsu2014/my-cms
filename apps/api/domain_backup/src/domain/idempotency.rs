@@ -41,7 +41,7 @@ pub fn validate_key(key: Option<&str>) -> Result<&str, KeyError> {
 const SEPARATOR: u8 = 0x1f;
 
 fn sha256_hex(input: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(input))
+    hex::encode(Sha256::digest(input))
 }
 
 /// `hex(sha256(actor_sub || 0x1f || operation || 0x1f || key))`, lowercase.
@@ -78,6 +78,12 @@ pub fn request_fingerprint(operation: &str, instance_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Golden: NIST SHA-256 vector, lowercase hex (stored digests must not change).
+    #[test]
+    fn sha256_hex_matches_the_nist_vector() {
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
 
     // Reference vectors computed independently with `sha256sum`, not with this module.
     const DIGEST_VECTOR: &str = "659aa45349ff4ac46019234dad8bc365a692ffcb7be0fa9c2f369c226ec2301b";

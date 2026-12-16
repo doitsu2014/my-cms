@@ -1,4 +1,4 @@
-import { useQuery } from '@apollo/client';
+import { useQuery } from '@apollo/client/react';
 import { Link, useParams } from 'react-router-dom';
 import { getLocalizedCategory } from '../lib/i18n/getLocalizedCategory';
 import { getMediaBaseUrl } from '../config/api.config';
@@ -8,14 +8,14 @@ import ContentSkeleton from '../components/feedback/ContentSkeleton';
 import Container from '../components/layout/Container';
 import Section from '../components/layout/Section';
 import PostCard from '../components/posts/PostCard';
-import { GET_BLOG_POSTS, GET_CATEGORIES } from '../infrastructure/graphql/queries';
+import { GET_BLOG_POSTS, GET_CATEGORIES, type PublicQueryData } from '../infrastructure/graphql/queries';
 import type { BlogPost, Category } from '../types/content';
 
 const CategoriesPage = () => {
   const { lang = 'en' } = useParams<{ lang: string }>();
   const currentLang = lang === 'vi' ? 'vi' : 'en';
-  const categoriesQuery = useQuery(GET_CATEGORIES);
-  const postsQuery = useQuery(GET_BLOG_POSTS);
+  const categoriesQuery = useQuery<PublicQueryData>(GET_CATEGORIES);
+  const postsQuery = useQuery<PublicQueryData>(GET_BLOG_POSTS);
   const loading = categoriesQuery.loading || postsQuery.loading;
   const error = categoriesQuery.error || postsQuery.error;
   const categories = ((categoriesQuery.data?.categories?.nodes || []) as Category[]).filter(

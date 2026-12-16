@@ -1,4 +1,4 @@
-import { useQuery } from '@apollo/client';
+import { useQuery } from '@apollo/client/react';
 import { useParams } from 'react-router-dom';
 import { getLocalizedCategory } from '../lib/i18n/getLocalizedCategory';
 import { getMediaBaseUrl } from '../config/api.config';
@@ -10,13 +10,13 @@ import NotFoundState from '../components/feedback/NotFoundState';
 import Container from '../components/layout/Container';
 import Section from '../components/layout/Section';
 import PostListRow from '../components/posts/PostListRow';
-import { GET_POSTS_BY_CATEGORY } from '../infrastructure/graphql/queries';
+import { GET_POSTS_BY_CATEGORY, type PublicQueryData } from '../infrastructure/graphql/queries';
 import type { BlogPost, Category } from '../types/content';
 
 const CategoryDetailPage = () => {
   const { lang = 'en', slug = '' } = useParams<{ lang: string; slug: string }>();
   const currentLang = lang === 'vi' ? 'vi' : 'en';
-  const { loading, error, data, refetch } = useQuery(GET_POSTS_BY_CATEGORY, { variables: { categorySlug: slug } });
+  const { loading, error, data, refetch } = useQuery<PublicQueryData>(GET_POSTS_BY_CATEGORY, { variables: { categorySlug: slug } });
   const category = (data?.categories?.nodes?.[0] || undefined) as Category | undefined;
   const posts = ((data?.posts?.nodes || []) as BlogPost[])
     .filter((post) => post.published !== false && post.categories?.slug === slug)

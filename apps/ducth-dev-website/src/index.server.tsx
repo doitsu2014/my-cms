@@ -1,6 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom';
-import { ApolloProvider } from '@apollo/client';
+import type { NormalizedCacheObject } from '@apollo/client';
+import { ApolloProvider } from '@apollo/client/react';
 import { getDataFromTree } from '@apollo/client/react/ssr';
 import { buildGraphQLClient } from './infrastructure/graphql/graphql-client';
 import AppContent from './AppContent';
@@ -38,7 +39,7 @@ export default async function render(
     </ApolloProvider>
   );
   await getDataFromTree(app);
-  const apolloState = client.extract();
+  const apolloState = client.extract() as NormalizedCacheObject;
   const metadata = resolvePublicMetadata(
     metadataInputFromApolloState(url, config, apolloState),
   );

@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import TurndownService from 'turndown';
 import { marked } from 'marked';
+import { toast } from 'sonner';
 import {
   Bold,
   Italic,
@@ -26,7 +27,6 @@ import {
   Link,
   Unlink,
   Image,
-  Youtube,
   Table,
   TableProperties,
   Rows3,
@@ -48,7 +48,20 @@ import {
   FileDown,
   FileUp,
   Workflow,
+  createLucideIcon,
 } from 'lucide-react';
+
+// lucide-react 1.0 removed brand icons; this is the 0.476 `Youtube` glyph, unchanged.
+const Youtube = createLucideIcon('Youtube', [
+  [
+    'path',
+    {
+      d: 'M2.5 17a24.12 24.12 0 0 1 0-10 2 2 0 0 1 1.4-1.4 49.56 49.56 0 0 1 16.2 0A2 2 0 0 1 21.5 7a24.12 24.12 0 0 1 0 10 2 2 0 0 1-1.4 1.4 49.55 49.55 0 0 1-16.2 0A2 2 0 0 1 2.5 17',
+      key: '1q2vi4',
+    },
+  ],
+  ['path', { d: 'm10 15 5-3-5-3z', key: '1jp15x' }],
+]);
 
 // Configure marked for Markdown to HTML conversion
 marked.setOptions({
@@ -105,7 +118,7 @@ interface ToolbarProps {
   previewButtonRef?: React.RefObject<HTMLButtonElement | null>;
   onCaptureImageTarget: () => void;
   onOpenImagePicker: () => void;
-  onInsertImageUrl: (url: string) => void;
+  onInsertImageUrl: (urls: string[]) => void;
 }
 
 interface ToolbarButtonProps {
@@ -184,7 +197,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
   // Image handler
   const addImage = useCallback(() => {
-    if (imageUrl.trim()) onInsertImageUrl(imageUrl.trim());
+    if (imageUrl.trim()) onInsertImageUrl([imageUrl.trim()]);
     setImageUrl('');
   }, [imageUrl, onInsertImageUrl]);
 

@@ -1,6 +1,6 @@
 use async_openai::{
     config::OpenAIConfig,
-    types::{CreateEmbeddingRequestArgs, EmbeddingInput},
+    types::embeddings::{CreateEmbeddingRequest, CreateEmbeddingRequestArgs, EmbeddingInput},
     Client,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, QueryResult, Statement};
@@ -36,6 +36,15 @@ impl std::fmt::Debug for VectorStore {
             .field("openai_client", &"OpenAIClient")
             .finish()
     }
+}
+
+/// The OpenAI embeddings request for one text.
+fn embedding_request(text: &str) -> Result<CreateEmbeddingRequest, AppError> {
+    CreateEmbeddingRequestArgs::default()
+        .model(EMBEDDING_MODEL)
+        .input(EmbeddingInput::String(text.to_string()))
+        .build()
+        .map_err(|e| AppError::OpenAIError(e.to_string()))
 }
 
 impl VectorStore {
@@ -74,11 +83,7 @@ impl VectorStore {
 
     #[instrument(skip(self, text))]
     async fn generate_embedding(&self, text: &str) -> Result<Vec<f32>, AppError> {
-        let request = CreateEmbeddingRequestArgs::default()
-            .model(EMBEDDING_MODEL)
-            .input(EmbeddingInput::String(text.to_string()))
-            .build()
-            .map_err(|e| AppError::OpenAIError(e.to_string()))?;
+        let request = embedding_request(text)?;
 
         let response = self
             .openai_client
@@ -286,6 +291,16 @@ impl VectorStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Golden: the serialized OpenAI embeddings request must stay identical across
+    /// async-openai upgrades.
+    #[test]
+    fn embedding_request_serializes_identically() {
+        assert_eq!(
+            serde_json::to_value(embedding_request("hello").unwrap()).unwrap(),
+            serde_json::json!({"model": "text-embedding-3-small", "input": "hello"})
+        );
+    }
 
     #[test]
     fn test_create_content_preview() {

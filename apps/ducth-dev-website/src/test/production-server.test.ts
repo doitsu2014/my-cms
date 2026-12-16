@@ -42,7 +42,8 @@ async function waitForResponse(
   init?: RequestInit,
 ): Promise<Response> {
   let lastError: unknown;
-  for (let attempt = 0; attempt < 50; attempt += 1) {
+  // A cold CI runner can take several seconds to start the instrumented server.
+  for (let attempt = 0; attempt < 200; attempt += 1) {
     try {
       return await fetch(url, init);
     } catch (error) {
@@ -103,7 +104,7 @@ function startProductionServer(
   return child;
 }
 
-describe('production website server', () => {
+describe('production website server', { timeout: 30_000 }, () => {
   it('serves /healthz without invoking the SSR GraphQL dependency path', async () => {
     let graphqlRequests = 0;
     const graphqlServer = createServer((_request, response) => {

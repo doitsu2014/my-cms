@@ -66,7 +66,7 @@ function routeFromUrl(url: string): {
   kind: PublicRouteKind;
   slug?: string;
 } {
-  let pathname = url;
+  let pathname: string;
   try {
     pathname = new URL(url, 'https://metadata.invalid').pathname;
   } catch {

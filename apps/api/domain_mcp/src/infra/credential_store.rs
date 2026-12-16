@@ -1,8 +1,8 @@
 //! MCP credential persistence: issue, list, revoke and verify against `mcp_credentials`.
 
 use chrono::{Duration, Utc};
-use hmac::Mac;
-use rand::RngCore;
+use hmac::{KeyInit, Mac};
+use rand::Rng;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, Value};
 use uuid::Uuid;
 
@@ -19,7 +19,7 @@ pub async fn issue(
 ) -> Result<IssuedCredential, sea_orm::DbErr> {
     let id = Uuid::new_v4();
     let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    rand::rng().fill_bytes(&mut bytes);
     let secret = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes);
     let plaintext = format!("mcp_{}.{}", id, secret);
     let secret_hash = hash_secret(hmac_key, &plaintext);

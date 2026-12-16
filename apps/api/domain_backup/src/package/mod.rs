@@ -51,7 +51,7 @@ pub enum PackageError {
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn entry_options(len: u64) -> SimpleFileOptions {
@@ -519,6 +519,12 @@ mod tests {
     use super::testkit::*;
     use super::*;
     use std::io::Cursor;
+
+    /// Golden: NIST SHA-256 vector, lowercase hex (stored package digests must not change).
+    #[test]
+    fn sha256_hex_matches_the_nist_vector() {
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
 
     fn open(zip: &[u8]) -> Result<OpenedPackage<Cursor<Vec<u8>>>, Reject> {
         open_package(Cursor::new(zip.to_vec()), &master(), &limits())

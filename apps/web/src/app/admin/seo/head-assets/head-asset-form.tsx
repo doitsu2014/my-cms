@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import type { z } from 'zod';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
 import { createSeoHeadAsset, getSeoHeadAsset, SeoHeadAssetApiError, seoHeadAssetFormSchema, updateSeoHeadAsset, type SeoHeadAssetFormValues } from '@/domains/seo-head-asset';
@@ -11,8 +12,8 @@ export default function HeadAssetForm({ id }: { id?: string }) {
   const [loading, setLoading] = useState(Boolean(id));
   const [failure, setFailure] = useState<string | null>(null);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
-  const rowVersion = useRef<number | undefined>();
-  const { register, reset, handleSubmit, formState: { errors, isSubmitting } } = useForm<SeoHeadAssetFormValues>({ resolver: zodResolver(seoHeadAssetFormSchema), defaultValues: { label: '', html: '', enabled: true, sortOrder: 1 } });
+  const rowVersion = useRef<number | undefined>(undefined);
+  const { register, reset, handleSubmit, formState: { errors, isSubmitting } } = useForm<z.input<typeof seoHeadAssetFormSchema>, unknown, SeoHeadAssetFormValues>({ resolver: zodResolver(seoHeadAssetFormSchema), defaultValues: { label: '', html: '', enabled: true, sortOrder: 1 } });
 
   const load = async () => {
     if (!id) return;

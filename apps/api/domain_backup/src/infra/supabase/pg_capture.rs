@@ -238,7 +238,7 @@ impl PgStorageCaptureAdapter {
             bytes += n as u64;
         }
         Ok(PackageInfo {
-            sha256: format!("{:x}", hasher.finalize()),
+            sha256: hex::encode(hasher.finalize()),
             bytes,
             manifest,
         })

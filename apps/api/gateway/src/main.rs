@@ -518,7 +518,7 @@ fn build_schema(
     )
 }
 
-fn init_observability() -> Option<init_tracing_opentelemetry::otlp::OtelGuard> {
+fn init_observability() -> Option<init_tracing_opentelemetry::Guard> {
     init_observability_with(
         domain_posts::observability::init,
         domain_posts::observability::init_text_logging,
@@ -528,9 +528,9 @@ fn init_observability() -> Option<init_tracing_opentelemetry::otlp::OtelGuard> {
 fn init_observability_with<F, G>(
     init_otel: F,
     init_text_logging: G,
-) -> Option<init_tracing_opentelemetry::otlp::OtelGuard>
+) -> Option<init_tracing_opentelemetry::Guard>
 where
-    F: FnOnce() -> Option<init_tracing_opentelemetry::otlp::OtelGuard>,
+    F: FnOnce() -> Option<init_tracing_opentelemetry::Guard>,
     G: FnOnce(),
 {
     let guard = init_otel();
@@ -1207,7 +1207,7 @@ mod tests {
         encode(
             &Header::new(Algorithm::HS256),
             &claims,
-            &EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()),
+            &EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()).unwrap(),
         )
         .expect("encode test token")
     }

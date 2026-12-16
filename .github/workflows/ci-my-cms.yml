@@ -1,49 +1,191 @@
-name: Automation Test my-cms-api
+name: CI my-cms
 
-# TEMPORARY DISABLED, PLEASE CHECK BACK LATER
 on:
   pull_request:
     branches: ["main"]
+  push:
+    branches: ["main"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
-# Please run test in folder apps/api from repository
 jobs:
-  test:
+  rust:
+    name: rust (apps/api)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions-rs/toolchain@v1
+      - uses: actions/checkout@v7
+
+      # rustup reads apps/api/rust-toolchain.toml (Rust 1.97, stable).
+      - name: Rust toolchain
+        run: |
+          rustup show
+          rustc --version
+          rustup component add llvm-tools-preview
+
+      - uses: taiki-e/install-action@v2
         with:
-          toolchain: nightly
-          override: true
-          default: true
-          components: 'llvm-tools-preview'
-      - uses: SierraSoftworks/setup-grcov@v1
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          version: latest 
-      - uses: actions-rs/cargo@v1
-        with:
-          command: test
-          args: --all --all-features --no-fail-fast --manifest-path apps/api/Cargo.toml # Customize args for your own needs
-        env:
-          CARGO_INCREMENTAL: "0"
-          RUSTFLAGS: "-Cinstrument-coverage -Ccodegen-units=1 -Cllvm-args=--inline-threshold=0 -Clink-dead-code -Coverflow-checks=off -Cpanic=abort -Zpanic_abort_tests"
-          LLVM_PROFILE_FILE: "test-llvm-reports/my-cms-%p-%m.profraw"
-      # Take Coverage Reports
-      - name: Run Coverage Report with grcov
-        run: grcov . --binary-path apps/api/target/debug/ -s apps/api -t lcov --ignore-not-existing --ignore '../**' --ignore '/*' -o ./lcov.info
-      # Upload Coverage Reports to Third Party
-      - name: Upload coverage reports to Coveralls
-        uses: coverallsapp/github-action@master
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path-to-lcov: lcov.info 
-      - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v4.0.1
+          tool: cargo-llvm-cov
+
+      # Throwaway Supabase PostgreSQL 15 + Storage API stack for the real-stack backup tests,
+      # started from the repository's compose files (unchanged) with random, CI-only secrets.
+      - name: Write throwaway Supabase env file
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          env_file="$RUNNER_TEMP/supabase.env"
+          password="$(openssl rand -hex 24)"
+          jwt_secret="$(openssl rand -hex 32)"
+          sed -E \
+            -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${password}|" \
+            -e "s|^JWT_SECRET=.*|JWT_SECRET=${jwt_secret}|" \
+            -e "s|^EXPOSE_DB_PORT=.*|EXPOSE_DB_PORT=54322|" \
+            -e "s|^EXPOSE_AUTH_PORT=.*|EXPOSE_AUTH_PORT=54329|" \
+            -e "s|^EXPOSE_KONG_PORT=.*|EXPOSE_KONG_PORT=54321|" \
+            -e "s|^EXPOSE_STUDIO_PORT=.*|EXPOSE_STUDIO_PORT=54323|" \
+            deployments/docker-swarm/supabase/.env.example > "$env_file"
+          # scripts/generate-jwt.sh reads JWT_SECRET from deployments/docker-swarm/supabase/.env
+          # (ignored by git) and passes it to node through the environment, so export it too.
+          ln -sf "$env_file" deployments/docker-swarm/supabase/.env
+          keys="$(JWT_SECRET="$jwt_secret" bash scripts/generate-jwt.sh)"
+          sed -i -E '/^(ANON_KEY|SERVICE_ROLE_KEY)=/d' "$env_file"
+          printf '%s\n' "$keys" >> "$env_file"
+          echo "::add-mask::${password}"
+          echo "::add-mask::${jwt_secret}"
+          echo "POSTGRES_PASSWORD=${password}" >> "$GITHUB_ENV"
+          # The compose file mounts volumes/db/0-my-cms-media-bucket.sql as a Storage tenant
+          # migration; that file is operator-local (git-ignored), so give the throwaway stack a
+          # no-op one. Otherwise Docker mounts an empty directory and storage-api fails (EISDIR).
+          test -f deployments/docker-swarm/supabase/volumes/db/0-my-cms-media-bucket.sql \
+            || echo 'SELECT 1;' > deployments/docker-swarm/supabase/volumes/db/0-my-cms-media-bucket.sql
+          # CI-only override (not a repository compose change): publish the Storage API port, and
+          # probe 127.0.0.1 because busybox wget resolves localhost to ::1, where storage-api does
+          # not listen, so the stock healthcheck never turns healthy and `up --wait` would fail.
+          cat > "$RUNNER_TEMP/storage-port.yaml" <<'YAML'
+          services:
+            storage:
+              ports:
+                - "55000:5000"
+              healthcheck:
+                test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:5000/status"]
+          YAML
+
+      - name: Start Supabase db + storage
+        working-directory: ${{ github.workspace }}
+        run: |
+          docker network create supabase_network
+          docker compose \
+            -f deployments/docker-swarm/supabase/docker-compose.yaml \
+            -f deployments/docker-swarm/supabase/docker-compose.expose.yaml \
+            -f "$RUNNER_TEMP/storage-port.yaml" \
+            --env-file "$RUNNER_TEMP/supabase.env" \
+            up -d --wait db storage
+
+      - name: Install PostgreSQL 15 client tools
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-15
+          echo "/usr/lib/postgresql/15/bin" >> "$GITHUB_PATH"
+
+      - name: Export BACKUP_IT_* variables
+        working-directory: ${{ github.workspace }}
+        run: |
+          service_key="$(grep -E '^SERVICE_ROLE_KEY=' "$RUNNER_TEMP/supabase.env" | cut -d= -f2-)"
+          echo "::add-mask::${service_key}"
+          {
+            echo "BACKUP_IT_DB_URL=postgres://postgres:${POSTGRES_PASSWORD}@127.0.0.1:54322/postgres"
+            echo "BACKUP_IT_STORAGE_URL=http://127.0.0.1:55000"
+            echo "BACKUP_IT_SERVICE_KEY=${service_key}"
+          } >> "$GITHUB_ENV"
+
+      # Fails unless the real-stack tests will actually run (they skip when a variable is unset).
+      - name: Guard real-stack test prerequisites
+        run: |
+          set -euo pipefail
+          for v in BACKUP_IT_DB_URL BACKUP_IT_STORAGE_URL BACKUP_IT_SERVICE_KEY; do
+            if [ -z "${!v:-}" ]; then echo "::error::$v is empty"; exit 1; fi
+          done
+          pg_dump --version | grep -E ' 15\.'
+          pg_isready -d "$BACKUP_IT_DB_URL"
+          curl -fsS "$BACKUP_IT_STORAGE_URL/status"
+
+      # --no-fail-fast only lists every failing test; any failure still fails this step.
+      - name: Test with coverage
+        run: cargo llvm-cov --workspace --all-features --no-fail-fast --lcov --output-path lcov.info -- --include-ignored --test-threads=4
+
+      - uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: lcov.info
+          files: apps/api/lcov.info
+          flags: rust
+          fail_ci_if_error: true
+
+      - name: Stop Supabase stack
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: |
+          docker compose \
+            -f deployments/docker-swarm/supabase/docker-compose.yaml \
+            -f deployments/docker-swarm/supabase/docker-compose.expose.yaml \
+            -f "$RUNNER_TEMP/storage-port.yaml" \
+            --env-file "$RUNNER_TEMP/supabase.env" \
+            down -v
+
+  js:
+    name: js (${{ matrix.dir }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dir: apps/web
+            flag: web
+          - dir: apps/ducth-dev-website
+            flag: website
+          - dir: packages/editor-prose
+            flag: editor-prose
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: apps/web/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: ${{ matrix.dir }}/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Build
+        run: pnpm run --if-present build
+      - name: Test with coverage
+        run: pnpm test:coverage
+
+      - uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ matrix.dir }}/coverage/lcov.info
+          flags: ${{ matrix.flag }}
+          fail_ci_if_error: true
