@@ -44,7 +44,7 @@ startup. The current manifest registers:
 | Domain | Responsibility | External state |
 | --- | --- | --- |
 | `domain_posts` | Posts, categories, tags, translations, AI model catalogue, jobs, REST and GraphQL | CMS PostgreSQL and OpenAI |
-| `domain_auth` | OAuth 2.1 authorization server (`/oauth/*`, first-party `cms-admin` and MCP clients, Connected apps), `CmsTokenLayer` for the admin mounts | CMS PostgreSQL (OAuth tables) and the Supabase GoTrue admin API for live role lookups |
+| `domain_auth` | OAuth 2.1 authorization server (`/oauth/*`, first-party `cms-admin` and MCP clients, Connected apps, managed in the admin **Authorization** page `/admin/authorization`), `CmsTokenLayer` for the admin mounts | CMS PostgreSQL (OAuth tables) and the Supabase GoTrue admin API for live role lookups |
 | `domain_media` | Media upload/read/delete and bucket management | Supabase Storage |
 | `domain_user` | Administrative user operations | Supabase GoTrue management API |
 | `domain_backup` | Backup and restore of an allowlisted Supabase instance (Database, Auth users, Storage) as one encrypted ZIP: jobs, worker, staging lifecycle, upload, preflight, restore with rollback | CMS PostgreSQL, a private staging volume, and each instance's PostgreSQL and Storage API |

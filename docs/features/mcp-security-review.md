@@ -8,7 +8,7 @@ Status: **not reviewed.** This page prepares a human security review of the CMS 
 - MCP resource in `apps/api/domain_mcp/src/` (`protocol.rs`, `oauth_bearer.rs`, `credentials.rs`, `auth.rs`, `routes.rs`, `config.rs`).
 - Gateway ingress in `apps/api/gateway/src/oauth_ingress.rs` and `apps/api/gateway/src/main.rs` (`compose_routers_with_limits`, connect info).
 - Restore invalidation in `apps/api/domain_backup/src/infra/supabase/pg_restore.rs`.
-- Web sign-in handoff in `apps/web/src/auth/oauth-handoff.ts` and `apps/web/src/app/admin/login/page.tsx`; admin MCP page `apps/web/src/app/admin/mcp/`.
+- Web sign-in handoff in `apps/web/src/auth/oauth-handoff.ts` and `apps/web/src/app/admin/login/page.tsx`; admin MCP page `apps/web/src/app/admin/mcp/`; admin Authorization page `apps/web/src/app/admin/authorization/`.
 - Deployment configuration: `deployments/docker-swarm/apps/docker-compose.yaml`, `.env.example` files, `deployments/k8s/charts/my-cms-api`.
 - Out of scope: GoTrue itself, the website. MCP mutations are gated by `MCP_MUTATIONS_ENABLED` after review.
 

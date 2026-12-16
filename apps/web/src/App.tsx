@@ -23,6 +23,7 @@ import AdminSeoHeadAssetsPage from './app/admin/seo/head-assets/page';
 import AdminCreateSeoHeadAssetPage from './app/admin/seo/head-assets/create/page';
 import AdminEditSeoHeadAssetPage from './app/admin/seo/head-assets/edit/page';
 import AdminBackupPage from './app/admin/backup/page';
+import AdminAuthorizationPage from './app/admin/authorization/page';
 import AdminMcpConnectPage from './app/admin/mcp/page';
 import AdminAuthCallbackPage from './app/admin/auth/callback/page';
 
@@ -50,6 +51,7 @@ const App = () => {
             <Route path="/admin/seo/head-assets/create" element={<ProtectedRoute><AdminLayout><AdminOnlyRoute><AdminCreateSeoHeadAssetPage /></AdminOnlyRoute></AdminLayout></ProtectedRoute>} />
             <Route path="/admin/seo/head-assets/edit/:id" element={<ProtectedRoute><AdminLayout><AdminOnlyRoute><AdminEditSeoHeadAssetPage /></AdminOnlyRoute></AdminLayout></ProtectedRoute>} />
             <Route path="/admin/backup" element={<ProtectedRoute><AdminLayout><AdminOnlyRoute><AdminBackupPage /></AdminOnlyRoute></AdminLayout></ProtectedRoute>} />
+            <Route path="/admin/authorization" element={<ProtectedRoute><AdminLayout><AdminAuthorizationPage /></AdminLayout></ProtectedRoute>} />
             <Route path="/admin/mcp" element={<ProtectedRoute><AdminLayout><AdminMcpConnectPage /></AdminLayout></ProtectedRoute>} />
             <Route path="/admin/login" element={<AdminLoginPage />} />
             <Route path="/admin/auth/callback" element={<AdminAuthCallbackPage />} />

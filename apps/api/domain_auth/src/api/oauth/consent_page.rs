@@ -269,7 +269,7 @@ pub fn consent_html(req: &AuthorizationRequest, client: &OauthClient, view: Cons
 <h1>Allow this app to access your CMS?</h1>
 <p>Signed in as <strong>{email}</strong> · <a href="{not_you}">Not you?</a></p>
 <ul class="perms"><li><strong>Read content</strong><span>Posts, categories and tags</span></li>{drafts}</ul>
-<p class="muted">Access lasts up to 8 hours. You can revoke it any time in Admin › MCP connect.</p>
+<p class="muted">Access lasts up to 8 hours. You can revoke it any time in Admin › Authorization.</p>
 <form method="post" action="/oauth/authorize">
 {fields}
 <div class="actions"><button class="btn" type="submit" name="decision" value="deny">Deny</button><button class="btn primary" type="submit" name="decision" value="allow">Allow</button></div>
@@ -396,6 +396,8 @@ mod tests {
             login_url: "/admin/login",
         };
         let html = consent_html(&request(), &client, view);
+        assert!(html.contains("Admin › Authorization."));
+        assert!(!html.contains("MCP connect"));
         assert!(html.contains(">not verified<"));
         let verified = OauthClient {
             verified: true,

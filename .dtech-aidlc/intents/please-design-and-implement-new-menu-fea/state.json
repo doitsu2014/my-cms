@@ -1,0 +1,223 @@
+{
+  "id": "please-design-and-implement-new-menu-fea",
+  "title": "Please design and implement new menu / feature for authorization aspects management, in current behavior, it supports only MCP feature, and present in MCP connect page, break them out to separate the responsibility.",
+  "parent": null,
+  "created": "2026-12-16T02:49:11.261Z",
+  "stage": "deploy",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:7cc347c1ec3d5fa8:7242",
+      "note": "Independent agent review: code claims verified. Minor notes for Design: docs/architecture/software-architecture.md:47 also documents Connected apps; Signal 8 should cover docs under docs/features and docs/architecture; do not build placeholders. User should confirm Q1 (admin approve any user's apps) and A2 (fallback credentials move or stay) before Design.",
+      "at": "2026-12-16T02:51:33.611Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "design": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:19813472cbfcd857:20602",
+      "note": "Independent agent review: all code claims verified; user decisions honoured; consent page one-sentence pointer fix (AC11) judged acceptable, not scope widening. Builder notes: AC7 use exact /^Remove$/ match; mcp.md:45 pre-existing stale test name optional.",
+      "at": "2026-12-16T03:03:35.202Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "build": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "build:fnv1a64:993572886715e5ea:67157:plan:fnv1a64:e7df43740a6ec269:18185",
+      "note": "Independent agent re-review: CHANGELOG fixes confirmed; faithful move; role gating intact; web 272/272 (one unrelated mermaid-editor flake on overlapped run, rerun green), lint 0, cargo consent_page pass; AC10 greps clean. AC2/AC13 manual for Test.",
+      "at": "2026-12-16T03:18:09.250Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "test": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:5a3befd6682f4654:8927",
+      "note": "Independent agent review: reruns match (lint 0, targeted vitest 25/25, cargo consent_page pass, greps). AC2 manual browser part and AC13 manual E2E not checked (stack not running) - human must run before release. AC11 literal grep hits only the negative assert (consent_page.rs:400); AC12 wording minor.",
+      "at": "2026-12-16T03:21:30.820Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "deploy": {
+      "status": "pending"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-16T02:49:11.261Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T02:50:54.479Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T02:51:33.611Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:7cc347c1ec3d5fa8:7242",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: code claims verified. Minor notes for Design: docs/architecture/software-architecture.md:47 also documents Connected apps; Signal 8 should cover docs under docs/features and docs/architecture; do not build placeholders. User should confirm Q1 (admin approve any user's apps) and A2 (fallback credentials move or stay) before Design."
+    },
+    {
+      "at": "2026-12-16T03:02:37.336Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T03:03:35.202Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:19813472cbfcd857:20602",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: all code claims verified; user decisions honoured; consent page one-sentence pointer fix (AC11) judged acceptable, not scope widening. Builder notes: AC7 use exact /^Remove$/ match; mcp.md:45 pre-existing stale test name optional."
+    },
+    {
+      "at": "2026-12-16T03:06:09.562Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T03:06:58.554Z",
+      "action": "reject",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:5c61fbe206dab0e1:17850",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Plan prescribes commits (line 8 commit-message rule; Commit. in steps 1.3,2,3,4; risks lines 82/88; worktree option line 54/step 3). Run forbids commits: replace with leave changes uncommitted; run all steps in this working tree in order. Otherwise sound."
+    },
+    {
+      "at": "2026-12-16T03:07:30.771Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T03:08:37.152Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:e7df43740a6ec269:18185",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    {
+      "at": "2026-12-16T03:13:29.468Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T03:15:07.310Z",
+      "action": "reject",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "build:fnv1a64:77653c25fc64405d:63066:plan:fnv1a64:e7df43740a6ec269:18185",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "R6: CHANGELOG.md:16 Breaking (MCP) entry still says use fallback mcp_ credential from MCP connect -> point to Authorization (/admin/authorization). CHANGELOG.md:27 MCP connect entry claims list/revoke error states -> move to Authorization, keep server URL/Copy/initialize note on MCP connect. Fits plan step 4; no plan change. Tests 272/272, lint 0, cargo consent_page pass."
+    },
+    {
+      "at": "2026-12-16T03:15:11.678Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T03:15:14.796Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:e7df43740a6ec269:18185",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    {
+      "at": "2026-12-16T03:16:08.650Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T03:18:09.250Z",
+      "action": "approve",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "build:fnv1a64:993572886715e5ea:67157:plan:fnv1a64:e7df43740a6ec269:18185",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent re-review: CHANGELOG fixes confirmed; faithful move; role gating intact; web 272/272 (one unrelated mermaid-editor flake on overlapped run, rerun green), lint 0, cargo consent_page pass; AC10 greps clean. AC2/AC13 manual for Test."
+    },
+    {
+      "at": "2026-12-16T03:20:05.038Z",
+      "action": "report",
+      "stage": "test",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-16T03:21:30.821Z",
+      "action": "approve",
+      "stage": "test",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:5a3befd6682f4654:8927",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: reruns match (lint 0, targeted vitest 25/25, cargo consent_page pass, greps). AC2 manual browser part and AC13 manual E2E not checked (stack not running) - human must run before release. AC11 literal grep hits only the negative assert (consent_page.rs:400); AC12 wording minor."
+    }
+  ]
+}

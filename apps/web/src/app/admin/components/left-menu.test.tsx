@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import LeftMenu from './left-menu';
@@ -24,5 +24,13 @@ describe('admin navigation', () => {
     auth.userInfo.roles = [UserRoleEnum.Administrator];
     view.rerender(<MemoryRouter><LeftMenu /></MemoryRouter>);
     expect(screen.getByRole('link', { name: 'Backup' })).toHaveAttribute('href', '/admin/backup');
+  });
+
+  it('shows Authorization and MCP connect to writers in Administration', () => {
+    auth.userInfo.roles = [UserRoleEnum.Writer];
+    render(<MemoryRouter><LeftMenu /></MemoryRouter>);
+    const admin = screen.getByText('Administration').closest('details')!;
+    expect(within(admin).getByRole('link', { name: 'Authorization' })).toHaveAttribute('href', '/admin/authorization');
+    expect(within(admin).getByRole('link', { name: 'MCP connect' })).toHaveAttribute('href', '/admin/mcp');
   });
 });

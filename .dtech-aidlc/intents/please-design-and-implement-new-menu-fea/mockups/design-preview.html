@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup: Authorization page (illustrative)</title>
+<style>
+  :root { --primary:#66cc8a; --primary-c:#223d30; --base100:#fff; --base200:#f2f2f2; --border:#d4d4d8; --text:#333c4d; --muted:#6b7280;
+    --success:#00a96e; --warning:#b45309; --error:#dc2626; font-family: Roboto, Inter, Avenir, Helvetica, Arial, sans-serif; color:var(--text); }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--base100); }
+  .review { background:#1f2937; color:#fff; padding:8px 12px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; font-size:14px; }
+  .review fieldset { border:1px solid #4b5563; border-radius:6px; padding:4px 8px; margin:0; display:flex; gap:8px; align-items:center; }
+  .review legend { font-size:12px; color:#d1d5db; }
+  .note { font-size:12px; color:#fcd34d; }
+  .app { display:flex; min-height:calc(100vh - 48px); }
+  aside { width:256px; background:var(--base200); padding:16px; flex-shrink:0; }
+  .profile { background:var(--base100); border-radius:12px; padding:12px; box-shadow:0 1px 3px rgba(0,0,0,.15); margin-bottom:16px; font-size:13px; }
+  .profile b { display:block; }
+  nav ul { list-style:none; margin:0; padding:0; }
+  nav .group { font-weight:600; padding:6px 12px; font-size:14px; }
+  nav ul ul { padding-left:12px; border-left:1px solid var(--border); margin-left:12px; }
+  nav a { display:block; padding:6px 12px; border-radius:8px; color:inherit; text-decoration:none; font-size:14px; }
+  nav a:hover { background:#e5e7eb; }
+  nav a[aria-current="page"] { background:var(--primary-c); color:#fff; }
+  main { flex:1; padding:16px; min-width:0; }
+  .page { max-width:48rem; margin:0 auto; display:flex; flex-direction:column; gap:24px; }
+  h1 { font-size:24px; margin:0 0 4px; } .sub { color:var(--muted); margin:0; }
+  .card { border:1px solid var(--border); border-radius:12px; background:var(--base100); }
+  .card-body { padding:24px; display:flex; flex-direction:column; gap:8px; }
+  .card h2 { font-size:18px; margin:0; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  .tablewrap { overflow-x:auto; }
+  th, td { text-align:left; padding:10px 8px; border-bottom:1px solid #eee; vertical-align:middle; }
+  td.actions { text-align:right; white-space:nowrap; }
+  .badge { display:inline-block; font-size:11px; border:1px solid; border-radius:999px; padding:0 8px; margin-left:4px; }
+  .b-ok { color:var(--success); } .b-warn { color:var(--warning); } .b-err { color:var(--error); } .b-ghost { color:var(--muted); }
+  .btn { font:inherit; font-size:13px; border:1px solid var(--border); background:#f3f4f6; border-radius:8px; padding:6px 12px; cursor:pointer; color:inherit; }
+  .btn:hover { background:#e5e7eb; }
+  .btn-ghost { background:transparent; border-color:transparent; }
+  .btn-outline { background:transparent; border-color:var(--text); }
+  .btn-primary { background:var(--primary); border-color:var(--primary); color:var(--primary-c); font-weight:600; }
+  .btn-error { background:var(--error); border-color:var(--error); color:#fff; }
+  :focus-visible { outline:3px solid #2563eb; outline-offset:2px; }
+  .alert { border-radius:8px; padding:10px 12px; font-size:14px; }
+  .alert-error { background:#fee2e2; color:#7f1d1d; } .alert-success { background:#dcfce7; color:#14532d; }
+  details.card > summary { padding:24px; cursor:pointer; }
+  details.card > summary h2 { display:inline; }
+  .inner { padding:0 32px 24px; display:flex; flex-direction:column; gap:12px; }
+  .cred { border:1px solid var(--border); border-radius:6px; padding:12px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:14px; }
+  .join { display:flex; } .join input { flex:1; border:1px solid var(--border); border-radius:8px 0 0 8px; padding:8px; font:inherit; min-width:0; } .join .btn { border-radius:0 8px 8px 0; }
+  input.full { width:100%; border:1px solid var(--border); border-radius:8px; padding:8px; font:inherit; }
+  ol { margin:0; padding-left:20px; } a.inline { color:#047857; }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.4); display:flex; align-items:center; justify-content:center; padding:16px; }
+  .modal-box { background:#fff; border-radius:12px; padding:24px; max-width:420px; width:100%; }
+  .modal-action { display:flex; justify-content:flex-end; gap:8px; }
+  .new { font-size:10px; background:#fde68a; color:#78350f; border-radius:4px; padding:0 4px; margin-left:6px; }
+  [hidden] { display:none !important; }
+  @media (max-width:768px) { .app { flex-direction:column; } aside { width:100%; } .card-body { padding:16px; } .inner { padding:0 16px 16px; } }
+</style>
+</head>
+<body>
+<div class="review" role="region" aria-label="Mockup review controls">
+  <strong>Illustrative mockup, sample data</strong>
+  <fieldset><legend>Role</legend>
+    <label><input type="radio" name="role" value="writer" checked> Writer</label>
+    <label><input type="radio" name="role" value="admin"> Administrator</label>
+  </fieldset>
+  <fieldset><legend>Connected apps state</legend>
+    <select id="state" aria-label="Connected apps state">
+      <option value="data">Data</option><option value="empty">Empty</option><option value="error">Error</option><option value="loading">Loading</option>
+    </select>
+  </fieldset>
+  <span class="note">No network calls. Buttons change local sample state only.</span>
+</div>
+
+<div class="app">
+  <aside>
+    <div class="profile"><b>Sample User</b><span>user@example.com</span></div>
+    <nav aria-label="Admin navigation">
+      <ul>
+        <li><a href="#" data-noop>Dashboard</a></li>
+        <li><div class="group">Resources</div>
+          <ul><li><a href="#" data-noop>Categories</a></li><li><a href="#" data-noop>Blogs</a></li><li><a href="#" data-noop>Media</a></li></ul></li>
+        <li><div class="group">Administration</div>
+          <ul>
+            <li><a href="#" data-noop>Users</a></li>
+            <li class="admin-only" hidden><a href="#" data-noop>SEO head assets</a></li>
+            <li class="admin-only" hidden><a href="#" data-noop>Backup</a></li>
+            <li><a href="#authorization" data-page="authorization">Authorization<span class="new">new</span></a></li>
+            <li><a href="#mcp" data-page="mcp">MCP connect</a></li>
+          </ul></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <main>
+    <!-- R2, R3: /admin/authorization -->
+    <div class="page" id="page-authorization">
+      <div>
+        <h1>Authorization</h1>
+        <p class="sub">Apps and credentials that can act on your CMS on your behalf.</p>
+      </div>
+
+      <section class="card" aria-labelledby="apps-h">
+        <div class="card-body">
+          <h2 id="apps-h">Connected apps</h2>
+          <div id="apps-error" class="alert alert-error" role="alert" hidden>Could not load connected apps.</div>
+          <p id="apps-loading" aria-busy="true" hidden>Loading connected apps…</p>
+          <p id="apps-empty" class="sub" hidden>No apps are connected yet.</p>
+          <div class="tablewrap" id="apps-table">
+            <table>
+              <thead><tr><th>App</th><th>Connected</th><th>Last used</th><th><span style="position:absolute;left:-9999px">Actions</span></th></tr></thead>
+              <tbody id="apps-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <details class="card">
+        <summary><h2>Fallback credentials</h2> <span class="sub" style="font-size:14px">(for apps without OAuth support)</span></summary>
+        <div class="inner">
+          <p style="margin:0">Short-lived <code>mcp_</code> credential (TTL 8 hours) for Streamable HTTP. It is not a GoTrue JWT. Prefer OAuth in the client.</p>
+          <div><button type="button" class="btn btn-primary" id="issue">Issue MCP credential</button></div>
+          <div id="secret" class="alert alert-success" hidden>
+            <label for="secret-input"><b>MCP credential (shown once)</b></label>
+            <input id="secret-input" class="full" readonly value="mcp_sample.NOT-A-REAL-SECRET">
+            <button type="button" class="btn" style="margin-top:6px">Copy</button>
+          </div>
+          <ul id="creds" style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px"></ul>
+        </div>
+      </details>
+    </div>
+
+    <!-- R4: /admin/mcp after the change -->
+    <div class="page" id="page-mcp" hidden>
+      <div>
+        <h1>MCP connect</h1>
+        <p class="sub">Let AI apps read and edit your CMS content on your behalf.</p>
+      </div>
+      <section class="card" aria-labelledby="connect-h">
+        <div class="card-body">
+          <h2 id="connect-h">Connect an app</h2>
+          <label for="url"><b>MCP server URL</b></label>
+          <div class="join"><input id="url" readonly value="https://cms.example.com/mcp"><button type="button" class="btn" aria-label="Copy MCP server URL">Copy</button></div>
+          <ol aria-label="Connect steps">
+            <li>Add the URL as a remote MCP server in your app.</li>
+            <li>Your app opens a browser window: sign in and click Allow.</li>
+            <li>Done. The app appears under Connected apps on the <a class="inline" href="#authorization" data-page="authorization">Authorization</a> page.</li>
+          </ol>
+          <details style="font-size:14px"><summary>Technical details</summary>
+            <p>MCP clients use OAuth (MCP Authorization 2025-06-18) with PKCE and dynamic client registration against this CMS issuer. (Unchanged text.)</p>
+            <p>Upgrade note: the MCP <code>initialize</code> call requires a Bearer token. Clients that connected without one must reconnect and complete the OAuth sign-in (or use a fallback credential from the <a class="inline" href="#authorization" data-page="authorization">Authorization</a> page).</p>
+          </details>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="modal" id="modal" hidden role="presentation">
+  <div class="modal-box" role="alertdialog" aria-modal="true" aria-labelledby="m-title" aria-describedby="m-body">
+    <h3 id="m-title"></h3>
+    <p id="m-body"></p>
+    <div class="modal-action">
+      <button type="button" class="btn" id="m-cancel">Cancel</button>
+      <button type="button" class="btn btn-error" id="m-ok"></button>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Sample data only.
+  let apps = [
+    { id:'c1', name:'Sample Desktop Assistant', verified:true, connected:'2026-12-10 09:12', last:'2026-12-16 08:40', expired:false },
+    { id:'c2', name:'Sample Code Agent', verified:false, connected:'2026-12-14 15:03', last:null, expired:false },
+    { id:'c3', name:'Old Sample Client', verified:false, connected:null, last:null, expired:true },
+  ];
+  let creds = [
+    { id:'k1', status:'active', created:'2026-12-16 07:00', expires:'2026-12-16 15:00' },
+    { id:'k2', status:'revoked', created:'2026-12-15 10:00', expires:'2026-12-15 18:00' },
+  ];
+  const $ = (s) => document.querySelector(s);
+  const isAdmin = () => document.querySelector('input[name=role]:checked').value === 'admin';
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  function renderApps() {
+    const st = $('#state').value;
+    $('#apps-error').hidden = st !== 'error';
+    $('#apps-loading').hidden = st !== 'loading';
+    const list = st === 'empty' ? [] : apps;
+    $('#apps-empty').hidden = !(st === 'empty' || (st === 'data' && apps.length === 0));
+    $('#apps-table').hidden = st !== 'data' || list.length === 0;
+    $('#apps-body').innerHTML = list.map((a) => `
+      <tr>
+        <td><b>${esc(a.name)}</b> ${a.verified ? '<span class="badge b-ok">verified by your admin</span>' : '<span class="badge b-warn">not verified</span>'}</td>
+        <td>${a.connected ?? '—'}</td>
+        <td>${a.expired ? 'expired' : (a.last ?? 'Never')}</td>
+        <td class="actions">
+          ${isAdmin() ? `<button type="button" class="btn btn-ghost" data-verify="${a.id}" aria-label="${a.verified ? 'Remove approval of' : 'Approve'} ${esc(a.name)}">${a.verified ? 'Remove approval' : 'Approve'}</button>` : ''}
+          <button type="button" class="btn btn-outline" data-revoke="${a.id}">${a.expired ? 'Remove' : 'Revoke'}</button>
+        </td>
+      </tr>`).join('');
+  }
+  function renderCreds() {
+    const cls = { active:'b-ok', expired:'b-ghost', revoked:'b-err' };
+    $('#creds').innerHTML = creds.map((c) => `
+      <li class="cred"><div><span class="badge ${cls[c.status]}" style="margin:0">${c.status}</span><div>Created ${c.created}</div><div>Expires ${c.expires}</div></div>
+      ${c.status === 'active' ? `<div><button type="button" class="btn btn-outline" data-cred="${c.id}">Revoke</button></div>` : ''}</li>`).join('');
+  }
+  function show(page) {
+    $('#page-authorization').hidden = page !== 'authorization';
+    $('#page-mcp').hidden = page !== 'mcp';
+    document.querySelectorAll('nav a[data-page]').forEach((a) => {
+      if (a.dataset.page === page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+  }
+  function render() {
+    document.querySelectorAll('.admin-only').forEach((el) => (el.hidden = !isAdmin()));
+    renderApps(); renderCreds();
+  }
+
+  let pending = null, opener = null;
+  function openConfirm(app, btn) {
+    pending = app; opener = btn;
+    $('#m-title').textContent = app.expired ? `Remove ${app.name}?` : `Revoke access for ${app.name}?`;
+    $('#m-body').textContent = app.expired ? 'Its expired access is removed from this list.' : 'The app loses access right away and must be connected again to use your CMS.';
+    $('#m-ok').textContent = app.expired ? 'Remove' : 'Revoke';
+    $('#modal').hidden = false; $('#m-cancel').focus();
+  }
+  function closeConfirm() { $('#modal').hidden = true; pending = null; opener?.focus?.(); }
+
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('button, a');
+    if (!t) return;
+    if (t.matches('[data-noop]')) { e.preventDefault(); return; }
+    if (t.dataset.page) { e.preventDefault(); show(t.dataset.page); return; }
+    if (t.dataset.verify) { const a = apps.find((x) => x.id === t.dataset.verify); a.verified = !a.verified; renderApps(); return; }
+    if (t.dataset.revoke) { openConfirm(apps.find((x) => x.id === t.dataset.revoke), t); return; }
+    if (t.dataset.cred) { creds.find((x) => x.id === t.dataset.cred).status = 'revoked'; renderCreds(); return; }
+  });
+  $('#m-cancel').onclick = closeConfirm;
+  $('#m-ok').onclick = () => { const p = pending; apps = apps.filter((x) => x !== p); closeConfirm(); renderApps(); };
+  $('#modal').addEventListener('keydown', (e) => { if (e.key === 'Escape') closeConfirm(); });
+  $('#issue').onclick = () => { $('#secret').hidden = false; creds.unshift({ id:'k' + Date.now(), status:'active', created:'2026-12-16 09:00', expires:'2026-12-16 17:00' }); renderCreds(); };
+  document.querySelectorAll('input[name=role]').forEach((r) => r.addEventListener('change', render));
+  $('#state').addEventListener('change', renderApps);
+
+  show(location.hash === '#mcp' ? 'mcp' : 'authorization');
+  render();
+</script>
+</body>
+</html>
