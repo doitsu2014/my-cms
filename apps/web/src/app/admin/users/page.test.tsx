@@ -318,4 +318,58 @@ describe('Users list page', () => {
       expect(document.querySelector('dialog[open]')).toBeNull();
     });
   });
+
+  describe('review fixes', () => {
+    const openDeleteFromMenu = async (user: ReturnType<typeof userEvent.setup>, email: string) => {
+      const row = (await screen.findByText(email)).closest('tr')!;
+      await user.click(within(row).getByLabelText(`Actions for ${email}`));
+      await user.click(within(row).getByRole('button', { name: 'Delete' }));
+      return row;
+    };
+
+    it('interactive rows have an accessible name', async () => {
+      renderUsers();
+      await screen.findByText('user02@example.com');
+      expect(screen.getByRole('row', { name: 'Open user user02@example.com' })).toBeInTheDocument();
+    });
+
+    it('the delete confirm cannot be cancelled or dismissed while the request is in flight', async () => {
+      let finish!: (r: Response) => void;
+      stubUsers(fixture, (_url, init) =>
+        init?.method === 'DELETE' ? (new Promise<Response>((resolve) => { finish = resolve; }) as unknown as Response) : undefined,
+      );
+      const user = userEvent.setup();
+      renderUsers();
+      await openDeleteFromMenu(user, 'user02@example.com');
+      const dialog = screen.getByRole('alertdialog', { name: 'Confirm Deletion' });
+      await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+
+      await user.keyboard('{Escape}');
+      await user.click(dialog.querySelector('.modal-backdrop')!);
+      expect(screen.getByRole('alertdialog', { name: 'Confirm Deletion' })).toHaveAttribute('open');
+
+      finish(reply({}));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    });
+
+    it('cancelling a delete opened from the row menu returns focus to the visible menu trigger', async () => {
+      const user = userEvent.setup();
+      renderUsers();
+      const row = await openDeleteFromMenu(user, 'user02@example.com');
+      await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      expect(within(row).getByLabelText('Actions for user02@example.com')).toHaveFocus();
+    });
+
+    it('drawer standalone actions meet the 44px touch target', async () => {
+      stubUsers();
+      renderUsers('/admin/users?user=u-2');
+      const drawer = await screen.findByRole('dialog');
+      await waitFor(() => expect(within(drawer).getByRole('button', { name: 'Reset' })).toBeEnabled());
+      for (const name of ['Close', 'Reset', 'Delete user']) {
+        expect(within(drawer).getByRole('button', { name })).toHaveClass('min-h-11');
+      }
+    });
+  });
 });

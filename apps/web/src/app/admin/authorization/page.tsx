@@ -109,7 +109,7 @@ export default function AdminAuthorizationPage() {
           <h1 className="text-2xl font-bold mb-1">Authorization</h1>
           <p className="text-base-content/60">Apps and credentials that can act on your CMS on your behalf.</p>
         </div>
-        <Link to="/admin/mcp" className="btn btn-sm">
+        <Link to="/admin/mcp" className="btn btn-sm min-h-11">
           Connect an app
         </Link>
       </div>
@@ -132,7 +132,7 @@ export default function AdminAuthorizationPage() {
           ) : grants.grants.length === 0 && !grants.error ? (
             <div className="flex flex-col items-start gap-3 py-4">
               <p className="text-base-content/60">No apps are connected yet.</p>
-              <Link to="/admin/mcp" className="btn btn-sm btn-primary">
+              <Link to="/admin/mcp" className="btn btn-sm btn-primary min-h-11">
                 Connect an app
               </Link>
             </div>
@@ -255,7 +255,7 @@ export default function AdminAuthorizationPage() {
               <p className="text-sm">{"Copy it now — you won't be able to see it again."}</p>
               <button
                 type="button"
-                className="btn btn-sm"
+                className="btn btn-sm min-h-11"
                 onClick={() => {
                   setShowSecret(false);
                   dismiss();

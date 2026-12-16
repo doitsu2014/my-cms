@@ -68,7 +68,11 @@ export default function AdminBackupPage() {
     handleJobStarted(job);
   }, [handleJobStarted]);
 
-  const selectedJob = backupJobs.jobs.find((job) => job.id === selectedJobId) ?? null;
+  // Keep the drawer on the last known job if it drops out of the loaded/polled list.
+  const listedJob = backupJobs.jobs.find((job) => job.id === selectedJobId) ?? null;
+  const [lastJob, setLastJob] = useState<BackupJob | null>(null);
+  if (listedJob && listedJob !== lastJob) setLastJob(listedJob);
+  const selectedJob = listedJob ?? (lastJob?.id === selectedJobId ? lastJob : null);
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -156,7 +160,7 @@ export default function AdminBackupPage() {
         <ModalDialog className="modal modal-end" labelledBy="backup-job-details-heading" onClose={() => setSelectedJobId(null)}>
           <div className="modal-box w-full sm:w-[520px] max-w-none h-full max-h-none rounded-none">
             <div className="flex justify-end">
-              <button type="button" className="btn btn-ghost btn-sm btn-square" aria-label="Close" onClick={() => setSelectedJobId(null)}>
+              <button type="button" className="btn btn-ghost btn-sm btn-square min-h-11 min-w-11" aria-label="Close" onClick={() => setSelectedJobId(null)}>
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>

@@ -444,7 +444,7 @@ export default function UserForm({ id, isSelf = false, onDone, onCancel, onLoadE
                   </span>
                   <button
                     type="button"
-                    className="btn btn-sm btn-outline btn-warning gap-2"
+                    className="btn btn-sm btn-outline btn-warning min-h-11 gap-2"
                     onClick={() => setResetOpen(true)}
                     disabled={isLoading}
                   >
@@ -527,6 +527,12 @@ export default function UserForm({ id, isSelf = false, onDone, onCancel, onLoadE
                 placeholder="At least 8 characters"
                 value={resetPassword}
                 onChange={(e) => setResetPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  // The dialog sits inside the user <form>: Enter here resets, never submits the user form.
+                  if (e.key !== 'Enter') return;
+                  e.preventDefault();
+                  void onResetPassword();
+                }}
                 disabled={resetting}
               />
             </label>

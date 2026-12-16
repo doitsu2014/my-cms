@@ -72,7 +72,10 @@ const matchesStatus = (user: AppUserModel, chip: StatusChip) =>
   chip === 'all' || (chip === 'banned' ? user.banned : !user.banned);
 
 function closeMenu(target: HTMLElement) {
-  target.closest('details')?.removeAttribute('open');
+  const menu = target.closest('details');
+  menu?.removeAttribute('open');
+  // Move focus to the still-visible trigger so a dialog opened from the menu returns focus there.
+  menu?.querySelector('summary')?.focus();
 }
 
 export default function AdminUsersListPage() {
@@ -132,7 +135,9 @@ export default function AdminUsersListPage() {
   };
 
   const handleDeleteClick = (user: AppUserModel) => setUserToDelete(user);
-  const cancelDelete = () => setUserToDelete(null);
+  const cancelDelete = () => {
+    if (!isDeleting) setUserToDelete(null);
+  };
 
   const confirmDelete = async () => {
     if (!userToDelete) return;
@@ -353,7 +358,7 @@ export default function AdminUsersListPage() {
             <div className="p-4">
               <div role="alert" className="alert alert-error">
                 <span>Could not load users.</span>
-                <button type="button" className="btn btn-sm" onClick={() => void loadUsers()}>
+                <button type="button" className="btn btn-sm min-h-11" onClick={() => void loadUsers()}>
                   Retry
                 </button>
               </div>
@@ -373,7 +378,7 @@ export default function AdminUsersListPage() {
                 <>
                   <h3 className="text-lg font-semibold mb-1">No users match your filters</h3>
                   <p className="text-base-content/60 text-center mb-4">Try adjusting your search or filter criteria</p>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>
+                  <button type="button" className="btn btn-ghost btn-sm min-h-11" onClick={clearFilters}>
                     Clear
                   </button>
                 </>
@@ -416,6 +421,7 @@ export default function AdminUsersListPage() {
                     <tr
                       key={user.id}
                       tabIndex={0}
+                      aria-label={`Open user ${user.email}`}
                       className="cursor-pointer hover:bg-base-200/40 transition-colors"
                       onClick={() => openUser(user.id)}
                       onKeyDown={(e) => {
@@ -563,7 +569,7 @@ export default function AdminUsersListPage() {
       )}
 
       {userToDelete && (
-        <ModalDialog role="alertdialog" labelledBy="delete-user-title" onClose={cancelDelete}>
+        <ModalDialog role="alertdialog" labelledBy="delete-user-title" dismissible={!isDeleting} onClose={cancelDelete}>
           <div className="modal-box">
             <h3 id="delete-user-title" className="font-bold text-lg">Confirm Deletion</h3>
             <p className="py-4">

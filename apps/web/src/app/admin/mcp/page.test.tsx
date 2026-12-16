@@ -228,6 +228,7 @@ describe('MCP connect page', () => {
   it('ac32_links_to_connected_apps_and_keeps_the_technical_details', () => {
     renderPage();
     expect(screen.getByRole('link', { name: 'View connected apps' })).toHaveAttribute('href', '/admin/authorization');
+    expect(screen.getByRole('link', { name: 'View connected apps' })).toHaveClass('min-h-11');
     const details = screen.getByText('Technical details').closest('details')!;
     expect(details).toHaveTextContent('/.well-known/oauth-protected-resource/mcp');
     expect(details).toHaveTextContent(/Upgrade note: the MCP initialize call requires a Bearer token/);

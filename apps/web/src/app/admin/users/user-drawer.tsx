@@ -46,7 +46,7 @@ export default function UserDrawer({ id, user, isSelf, badges, onClose, onDone, 
               </div>
             )}
           </div>
-          <button type="button" className="btn btn-ghost btn-sm btn-square" aria-label="Close" onClick={onClose}>
+          <button type="button" className="btn btn-ghost btn-sm btn-square min-h-11 min-w-11" aria-label="Close" onClick={onClose}>
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </header>
@@ -66,7 +66,7 @@ export default function UserDrawer({ id, user, isSelf, badges, onClose, onDone, 
               <h3 id="user-danger-title" className="font-semibold text-error">Danger zone</h3>
               <p className="text-sm text-base-content/70">Deleting a user cannot be undone.</p>
               <div>
-                <button type="button" className="btn btn-error btn-outline btn-sm gap-2" disabled={isSelf} onClick={() => onDelete(user)}>
+                <button type="button" className="btn btn-error btn-outline btn-sm min-h-11 gap-2" disabled={isSelf} onClick={() => onDelete(user)}>
                   <Trash2 className="w-4 h-4" aria-hidden="true" />
                   Delete user
                 </button>

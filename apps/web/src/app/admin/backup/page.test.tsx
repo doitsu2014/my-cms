@@ -167,6 +167,32 @@ describe('AdminBackupPage', () => {
     expect(within(drawer).getByRole('region', { name: /backup job details/i })).toHaveTextContent('job-1');
   });
 
+  it('keeps the job drawer open with the last known job when it drops out of the polled list, and updates when it returns', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      listMock.mockResolvedValue({ instances: [instance] });
+      vi.mocked(listBackupJobs)
+        .mockResolvedValueOnce({ jobs: [{ ...job, status: 'running' }], next_cursor: null })
+        .mockResolvedValueOnce({ jobs: [{ ...job, id: 'job-2', status: 'running' }], next_cursor: null })
+        .mockResolvedValue({ jobs: [{ ...job, status: 'succeeded' }], next_cursor: null });
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'job-1' }));
+      const details = () => within(screen.getByRole('dialog', { name: /backup job details/i })).getByRole('region', { name: /backup job details/i });
+      expect(details()).toHaveTextContent('job-1');
+      expect(within(screen.getByRole('dialog', { name: /backup job details/i })).getByRole('button', { name: 'Close' })).toHaveClass('min-h-11');
+
+      await vi.advanceTimersByTimeAsync(2000);
+      await screen.findByRole('button', { name: 'job-2' });
+      expect(screen.queryByRole('button', { name: 'job-1' })).not.toBeInTheDocument();
+      expect(details()).toHaveTextContent('job-1');
+
+      await vi.advanceTimersByTimeAsync(2000);
+      await waitFor(() => expect(details()).toHaveTextContent(/succeeded/i));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // Reviewer note 1: Retry stays reachable from the Restore tab while backup is disabled.
   it('offers Retry in restore step 1 when backup is disabled and instances fail to load', async () => {
     vi.mocked(getBackupStatus).mockResolvedValueOnce({

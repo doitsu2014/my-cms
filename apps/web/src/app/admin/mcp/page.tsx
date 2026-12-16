@@ -83,7 +83,7 @@ export default function AdminMcpConnectPage() {
           <h1 className="text-2xl font-bold mb-1">MCP connect</h1>
           <p className="text-base-content/60">Let AI apps read and edit your CMS content on your behalf.</p>
         </div>
-        <Link to="/admin/authorization" className="btn btn-sm">
+        <Link to="/admin/authorization" className="btn btn-sm min-h-11">
           View connected apps
         </Link>
       </div>

@@ -185,13 +185,13 @@ export default function RestorePanel({ token, instances, instancesState = 'ready
             <label className="label" htmlFor="restore-package-file"><span className="label-text font-medium">Backup package (.zip)</span></label>
             <input id="restore-package-file" type="file" accept=".zip,application/zip" className="file-input file-input-bordered w-full" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setPkg(null); setPreflight(null); setViewStep(2); }} />
           </div>
-          <button type="button" className="btn btn-sm btn-outline" disabled={busy || !targetId || !file} onClick={() => void upload()}>{busy && <span className="loading-spinner loading-xs" aria-hidden="true" />}Upload</button>
+          <button type="button" className="btn btn-sm btn-outline min-h-11" disabled={busy || !targetId || !file} onClick={() => void upload()}>{busy && <span className="loading-spinner loading-xs" aria-hidden="true" />}Upload</button>
           {pkg && <p className="text-sm">Package uploaded. Reference: {pkg.id}</p>}
         </div>
       )}
       {step === 3 && (
         <div className="space-y-3">
-          <button type="button" className="btn btn-sm btn-outline" disabled={busy || !pkg} onClick={() => void preflightNow()}>{busy && <span className="loading-spinner loading-xs" aria-hidden="true" />}Preflight</button>
+          <button type="button" className="btn btn-sm btn-outline min-h-11" disabled={busy || !pkg} onClick={() => void preflightNow()}>{busy && <span className="loading-spinner loading-xs" aria-hidden="true" />}Preflight</button>
           {preflight && <VerdictPanel preflight={preflight} />}
         </div>
       )}

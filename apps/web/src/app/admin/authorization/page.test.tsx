@@ -302,6 +302,12 @@ describe('Authorization page', () => {
     expect(within(empty).getByRole('link', { name: 'Connect an app' })).toHaveAttribute('href', '/admin/mcp');
   });
 
+  it('standalone actions meet the 44px touch target', async () => {
+    renderPage();
+    await screen.findByText('No apps are connected yet.');
+    for (const link of screen.getAllByRole('link', { name: 'Connect an app' })) expect(link).toHaveClass('min-h-11');
+  });
+
   // AC-26
   it('ac26_approve_is_neutral_and_revoke_is_destructive', async () => {
     auth.userInfo.roles = [UserRoleEnum.Administrator];
@@ -351,6 +357,7 @@ describe('Authorization page', () => {
     await user.click(screen.getByRole('button', { name: 'Show credential' }));
     expect(field).toHaveAttribute('type', 'text');
 
+    expect(screen.getByRole('button', { name: "I've copied it" })).toHaveClass('min-h-11');
     await user.click(screen.getByRole('button', { name: "I've copied it" }));
     expect(document.body.innerHTML).not.toContain('mcp_id.secret');
     expect(Array.from(document.querySelectorAll('input')).some((i) => i.value.includes('mcp_id.secret'))).toBe(false);

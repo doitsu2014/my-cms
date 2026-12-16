@@ -133,6 +133,24 @@ describe('UserForm', () => {
     expect(screen.queryByText("You can't ban your own account")).not.toBeInTheDocument();
   });
 
+  it('edit: Enter in the reset-password field resets the password and never submits the user form', async () => {
+    fetchMock.mockImplementation(async (_url, _token, init) =>
+      (init as RequestInit | undefined)?.method === 'POST'
+        ? reply({ data: { temporaryPassword: 'temp-123' } })
+        : reply({ data: user42 }),
+    );
+    const user = userEvent.setup();
+    const { onDone } = renderForm({ id: 'u-42' });
+    await waitFor(() => expect(screen.getByPlaceholderText('user@example.com')).toHaveValue('writer@example.com'));
+    await user.click(screen.getByRole('button', { name: 'Reset' }));
+    const dialog = screen.getByRole('dialog', { name: 'Reset password' });
+    await user.type(within(dialog).getByPlaceholderText('At least 8 characters'), 'brand-new-pass{Enter}');
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(calls('PUT')).toHaveLength(0);
+    expect(calls('POST')).toHaveLength(1);
+    expect(String(calls('POST')[0][0])).toMatch(/\/users\/u-42\/reset-password$/);
+  });
+
   it('cancel calls onCancel', async () => {
     const user = userEvent.setup();
     const { onCancel } = renderForm();
