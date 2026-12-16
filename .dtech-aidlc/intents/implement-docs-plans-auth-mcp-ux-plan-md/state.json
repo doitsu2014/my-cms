@@ -3,7 +3,7 @@
   "title": "implement @docs/plans/auth-mcp-ux-plan.md  and @docs/plans/auth-mcp-structure-report.md",
   "parent": null,
   "created": "2026-12-15T10:44:11.229Z",
-  "stage": "build",
+  "stage": "closed",
   "stages": {
     "plan": {
       "status": "approved",
@@ -175,6 +175,22 @@
       "identity_authenticated": false,
       "independence_authenticated": false,
       "note": "Independent agent implementation review: reject. Blocking: domain_mcp/tests/protocol.rs:274 oauth_and_legacy_bearers_work_and_revoke_blocks assert logs.contains(\"mcp request\") fails 4/7 runs at --test-threads=2 (1/4 at 1 thread) on staged tree vs 10/10 pass at HEAD - regression, likely tracing callsite interest cache with new test order (suspect credentials_list_carries_created_at); fix deterministically (e.g. tracing::callsite::rebuild_interest_cache() after set_default) and show >=10 consecutive green runs. Non-blocking: docs/features/mcp.md:29 Disconnect revokes tokens (not codes); admin-oauth.ts:346 refuse when expectedSub is null; admin-oauth.ts:214-222 5xx refresh should not clear tokens/show expired. All security checks, deviations 1-13, structure and AC greps otherwise verified correct."
+    },
+    {
+      "at": "2026-12-16T01:05:47.082Z",
+      "action": "close",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session",
+      "note": "User decision 2026-12-16: delivered by PRs #71 (aac9db8), #72 (ea36a0e, fixes for the Build review's blocking + non-blocking notes) and #73 (14f3efc, test container cleanup), all merged to main. Build gate could not be evidenced by the loop after merge (diff-from-HEAD model). Remaining work (Test-stage verification against main) continues in a child intent."
     }
-  ]
+  ],
+  "closed": {
+    "reason": "User decision 2026-12-16: delivered by PRs #71 (aac9db8), #72 (ea36a0e, fixes for the Build review's blocking + non-blocking notes) and #73 (14f3efc, test container cleanup), all merged to main. Build gate could not be evidenced by the loop after merge (diff-from-HEAD model). Remaining work (Test-stage verification against main) continues in a child intent.",
+    "at_stage": "build",
+    "by": "ductranhuu",
+    "origin": "claude-session",
+    "at": "2026-12-16T01:05:47.082Z"
+  }
 }
