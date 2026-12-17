@@ -13,7 +13,6 @@ fn gateway_env(database_url: &str, port: u16) -> Vec<(&'static str, String)> {
         ("SUPABASE_SERVICE_ROLE_KEY", "service-role-key-not-used".into()),
         ("SUPABASE_JWT_SECRET", "gotrue-jwt-secret-not-oauth-key!!".into()),
         ("AUTHORIZATION_AUDIENCE", "authenticated".into()),
-        ("OPENAI_API_KEY", "sk-test-not-used".into()),
         ("MEDIA_BUCKET", "media".into()),
         ("MEDIA_BASE_URL", "http://127.0.0.1:9/media".into()),
         ("MCP_CREDENTIAL_HMAC_KEY", "mcp-credential-hmac-key-32b-min!!".into()),

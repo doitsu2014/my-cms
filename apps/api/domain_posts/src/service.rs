@@ -40,12 +40,7 @@ impl DomainService for DomainPostService {
     }
 
     fn required_env(&self) -> &'static [&'static str] {
-        &[
-            "DATABASE_URL",
-            "SUPABASE_URL",
-            "SUPABASE_JWT_SECRET",
-            "OPENAI_API_KEY",
-        ]
+        &["DATABASE_URL", "SUPABASE_URL", "SUPABASE_JWT_SECRET"]
     }
 
     fn validate_config(&self) -> Result<(), DomainConfigError> {
@@ -81,5 +76,23 @@ impl DomainService for DomainPostService {
         crate::migrations_cli::run(conn)
             .await
             .map_err(|e| DomainConfigError::MigrationExecution(format!("domain_posts: {}", e)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_config_required_env_list() {
+        let service = DomainPostService::new();
+        assert_eq!(
+            service.required_env(),
+            ["DATABASE_URL", "SUPABASE_URL", "SUPABASE_JWT_SECRET"]
+        );
+        for var in service.required_env() {
+            std::env::set_var(var, "set-by-test");
+        }
+        assert!(service.validate_config().is_ok());
     }
 }

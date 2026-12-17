@@ -6,8 +6,8 @@ This documentation describes the system as it is implemented in this repository.
 
 - [Software architecture](architecture/software-architecture.md) — gateway,
   domain boundaries, routing, data, and deployment model.
-- [AI translation](features/ai-translation.md) — author workflow, background
-  jobs, quality safeguards, and pgvector reuse.
+- [Post translation](features/ai-translation.md) — MCP save flow,
+  validation rules, replace behaviour, and manual editing.
 - [Backup and restore](features/backup-restore.md) — admin-managed portable
   backups, ZIP import, instance selection, and restore safety contract.
 - [MCP](features/mcp.md) — Streamable HTTP MCP server for AI clients: OAuth

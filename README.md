@@ -15,7 +15,7 @@ The current backend is a **pluggable domain-service workspace**. One deployable 
 - **Editorial workflow** — a React 19 admin interface with DaisyUI, Tailwind CSS, TipTap, Apollo Client, Supabase authentication, and shared `editor-prose` rendering.
 - **Public reader** — the `ducth-dev-website` React application reads the public GraphQL API and renders the same prose package used by the admin.
 - **Domain-owned backend** — posts own content, categories, tags, translations, GraphQL contribution, and canonical migrations; media owns Supabase Storage access; users own Supabase Admin operations; auth owns JWT verification.
-- **AI translation** — HTML-aware post translation uses OpenAI and can reuse cached or vector-similar results. See [AI translation](docs/features/ai-translation.md).
+- **Post translation** — your own AI platform translates a post through MCP (`get_post`, then `save_post_translation`); the server validates and stores it and calls no AI provider. See [Post translation](docs/features/ai-translation.md).
 - **Self-hosted platform** — Docker Compose runs Supabase (PostgreSQL + pgvector, GoTrue, Storage, Kong, Studio, and supporting services), Traefik, Jaeger, the API, and both web apps.
 
 ## Architecture
@@ -35,7 +35,7 @@ flowchart TB
     subgraph API["my-cms-api gateway binary (Axum)"]
         Gateway["Gateway composition root\nhealth endpoints • startup checks\nshared middleware • migration orchestration"]
         Contract["domain_interface\nDomainService contract\nDomainContext • route and migration descriptors"]
-        Posts["domain_posts\nREST • GraphQL • categories • translation\nSeaORM entities and migrations"]
+        Posts["domain_posts\nREST • GraphQL • categories • translations\nSeaORM entities and migrations"]
         Auth["domain_auth\nSupabase JWT validation\nwriter/admin authorization"]
         Media["domain_media\nmedia and bucket APIs\nSupabase Storage adapter"]
         Users["domain_user\nuser administration\nSupabase Admin adapter"]
@@ -54,7 +54,6 @@ flowchart TB
     end
 
     Posts --> Database
-    Posts --> OpenAI["OpenAI\ntranslation and embeddings"]
     Auth --> GoTrue
     Users --> GoTrue
     Media --> Storage
@@ -68,7 +67,7 @@ At startup, the gateway creates one database connection and builds immutable and
 | Route group | Who can use it | Examples |
 | --- | --- | --- |
 | Public | Anyone | `/health`, public media, `/posts/graphql/immutable` |
-| Protected | CMS writers and administrators with a valid Supabase JWT | post and category CRUD, translation, `/posts/graphql/mutable`, media operations |
+| Protected | CMS writers and administrators with a valid Supabase JWT | post and category CRUD (with translations), `/posts/graphql/mutable`, media operations |
 | Administrator | CMS administrators with a valid Supabase JWT | user management and media bucket management |
 
 The gateway applies cross-cutting authentication and cookie handling once, rather than embedding them in every domain router. It also collects domain migration descriptors and runs their migrations against the shared connection. The operator CLI is available as `my-cms-api migrate up`, `down`, `status`, or `--list`.
@@ -83,7 +82,7 @@ my-cms/
 │   ├── api/                       Rust Cargo workspace
 │   │   ├── gateway/               `my-cms-api` composition root and migration CLI
 │   │   ├── domain_interface/      Stable contract for domain services
-│   │   ├── domain_posts/          Content, GraphQL, AI translation, migrations
+│   │   ├── domain_posts/          Content, GraphQL, translations, migrations
 │   │   ├── domain_auth/           Supabase JWT authentication
 │   │   ├── domain_media/          Media and bucket service
 │   │   └── domain_user/           User administration service
@@ -206,7 +205,7 @@ Backup tables use their own migration table, `seaql_migrations_backup`; the back
 
 - [Documentation index](docs/README.md) — entry point for current project documentation.
 - [Software architecture](docs/architecture/software-architecture.md) — workspace, gateway, and domain ownership details.
-- [AI translation](docs/features/ai-translation.md) — translation behavior, reuse strategy, and jobs.
+- [Post translation](docs/features/ai-translation.md) — MCP save flow, validation, and replace behaviour.
 - [Editor prose contract](docs/features/editor-prose-contract.md) — shared TipTap reader rendering across the admin and public website.
 - [Agent workflow](docs/development/agent-team.md) — Claude Code and AI-DLC delivery rules.
 - [Project knowledge](aidlc/spaces/default/knowledge/aidlc-shared/) — current requirements migrated from the removed spec tree.

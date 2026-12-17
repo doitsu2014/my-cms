@@ -857,7 +857,7 @@ async fn credentials_list_carries_created_at() {
     assert!(rows[0]["createdAt"].is_string(), "{rows}");
 }
 
-// ---- get_post detail, translate_post, get_translation_job ----
+// ---- get_post detail, save_post_translation ----
 
 /// Writer-or-other-role caller with a valid OAuth access token. Set the mutations flag
 /// before calling: `McpConfig` reads it when the app is built.
@@ -935,13 +935,6 @@ async fn seed_translation(conn: &DatabaseConnection, post_id: uuid::Uuid, lang: 
     .unwrap();
 }
 
-async fn count_jobs(conn: &DatabaseConnection) -> u64 {
-    domain_posts::entities::translation_jobs::Entity::find()
-        .count(conn)
-        .await
-        .unwrap()
-}
-
 async fn call_json(
     app: &axum::Router,
     token: &str,
@@ -956,85 +949,57 @@ fn result_json(body: &Value) -> Value {
     serde_json::from_str(result_text(body)).unwrap_or(Value::Null)
 }
 
-/// Point async-openai at a stub (or remove the key); returns the previous values.
-fn set_openai(base: Option<&str>, key: Option<&str>) -> [Option<String>; 2] {
-    let prev = [
-        std::env::var("OPENAI_BASE_URL").ok(),
-        std::env::var("OPENAI_API_KEY").ok(),
-    ];
-    for (name, v) in [("OPENAI_BASE_URL", base), ("OPENAI_API_KEY", key)] {
-        match v {
-            Some(v) => std::env::set_var(name, v),
-            None => std::env::remove_var(name),
-        }
-    }
-    prev
-}
-
-fn restore_openai(prev: [Option<String>; 2]) {
-    let [base, key] = prev;
-    set_openai(base.as_deref(), key.as_deref());
-}
-
-async fn openai_stub(status: u16, body: Value) -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path_regex(r"^/v1/chat/completions$"))
-        .respond_with(ResponseTemplate::new(status).set_body_json(body))
-        .mount(&server)
-        .await;
-    server
-}
-
-fn chat_ok() -> Value {
-    json!({
-        "id": "chatcmpl-test",
-        "object": "chat.completion",
-        "created": 1700000000,
-        "model": "gpt-4o-mini",
-        "choices": [{
-            "index": 0,
-            "message": {"role": "assistant", "content": "Hallo"},
-            "finish_reason": "stop"
-        }],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
-    })
-}
-
-async fn poll_job(app: &axum::Router, token: &str, job_id: &str) -> Value {
-    for _ in 0..100 {
-        let (_, body) =
-            call_json(app, token, "get_translation_job", json!({"jobId": job_id})).await;
-        assert_eq!(body["result"]["isError"], false, "{body}");
-        let job = result_json(&body);
-        let status = job["status"].as_str().unwrap_or("").to_string();
-        assert!(
-            ["pending", "processing", "completed", "failed"].contains(&status.as_str()),
-            "{job}"
-        );
-        if status == "completed" || status == "failed" {
-            return job;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("job {job_id} did not finish within 10 s");
-}
-
-#[test]
-fn tools_catalog_lists_translation_tools() {
-    let tools = domain_mcp::handlers::tools::catalog();
+#[tokio::test]
+async fn tools_catalog_lists_translation_tools() {
+    let _guard = ENV.lock().await;
+    // The mutation gate runs before the unknown-tool arm, so enable mutations to reach it.
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, _conn, app, access) = tool_setup(vec![WRITER]).await;
+    let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).to_string();
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {access}"))
+                .body(Body::from(list))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = json_body(res).await;
+    let tools = body["result"]["tools"].as_array().unwrap();
     let find = |n: &str| tools.iter().find(|t| t["name"] == n).cloned();
-    assert!(find("translate_post").is_some());
-    assert!(find("get_translation_job").is_some());
-    let get_post = find("get_post").unwrap();
-    assert!(get_post["description"]
-        .as_str()
-        .unwrap()
-        .contains("translation"));
-    let props = &get_post["inputSchema"]["properties"];
-    assert!(props.get("language").is_some());
-    assert!(props.get("includeContent").is_some());
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 13);
+    assert!(find("translate_post").is_none());
+    assert!(find("get_translation_job").is_none());
+    let save = find("save_post_translation").unwrap();
+    assert_eq!(
+        save["inputSchema"]["required"],
+        json!(["id", "language", "title", "content"])
+    );
+    let save_props = &save["inputSchema"]["properties"];
+    assert!(save_props.get("previewContent").is_some());
+    assert!(save_props.get("actor_email").is_none());
+    let get_post_props = &find("get_post").unwrap()["inputSchema"]["properties"];
+    assert!(get_post_props.get("language").is_some());
+    assert!(get_post_props.get("includeContent").is_some());
+
+    let (_, removed) = call_json(
+        &app,
+        &access,
+        "translate_post",
+        json!({"id": uuid::Uuid::new_v4(), "language": "de"}),
+    )
+    .await;
+    assert_eq!(removed["result"]["isError"], true, "{removed}");
+    assert!(
+        result_text(&removed).starts_with("UNKNOWN_TOOL"),
+        "{removed}"
+    );
+    restore_mutations_flag(previous);
 }
 
 #[tokio::test]
@@ -1157,245 +1122,332 @@ async fn edit_post_keeps_translations() {
     restore_mutations_flag(previous);
 }
 
-#[tokio::test]
-async fn translate_post_rejects_bad_language_unknown_post_and_duplicate() {
+/// `seed_post` with controlled source HTML (its default "Hello world" has no elements).
+async fn seed_html_post(conn: &DatabaseConnection, content: &str) -> uuid::Uuid {
+    use domain_posts::entities::posts;
     use sea_orm::{ActiveModelTrait, Set};
-    let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(Some("true"));
-    let stub = openai_stub(200, chat_ok()).await;
-    let prev_ai = set_openai(Some(&format!("{}/v1", stub.uri())), Some("test-key"));
-    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
-    let id = seed_post(&conn).await;
-    let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
-    let job_id = uuid::Uuid::new_v4();
-    domain_posts::entities::translation_jobs::ActiveModel {
-        id: Set(job_id),
-        post_id: Set(id),
-        target_language: Set("de".into()),
-        status: Set("pending".into()),
-        progress: Set(0),
-        error_message: Set(None),
-        ai_model: Set("gpt-4o-mini".into()),
-        created_at: Set(now),
-        updated_at: Set(now),
+    let id = seed_post(conn).await;
+    posts::ActiveModel {
+        id: Set(id),
+        content: Set(content.into()),
+        ..Default::default()
     }
-    .insert(&conn)
+    .update(conn)
     .await
     .unwrap();
-    let before = count_jobs(&conn).await;
+    id
+}
 
-    let (_, bad) = call_json(
+async fn translation_rows(
+    conn: &DatabaseConnection,
+    post_id: uuid::Uuid,
+) -> Vec<domain_posts::entities::post_translations::Model> {
+    use domain_posts::entities::post_translations::{Column, Entity};
+    use sea_orm::{ColumnTrait, QueryFilter, QueryOrder};
+    Entity::find()
+        .filter(Column::PostId.eq(post_id))
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await
+        .unwrap()
+}
+
+async fn count_translations(conn: &DatabaseConnection) -> u64 {
+    domain_posts::entities::post_translations::Entity::find()
+        .count(conn)
+        .await
+        .unwrap()
+}
+
+const THREE_PART_SOURCE: &str = "<p>One</p><p>Two</p><h2>H</h2>";
+
+fn save_args(id: uuid::Uuid, language: &str, content: &str) -> Value {
+    json!({
+        "id": id,
+        "language": language,
+        "title": "Neuer Titel",
+        "previewContent": "Neue Vorschau",
+        "content": content
+    })
+}
+
+#[tokio::test]
+async fn save_post_translation_creates_and_is_public() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, THREE_PART_SOURCE).await;
+    let (_, source) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    assert_eq!(result_json(&source)["content"], THREE_PART_SOURCE);
+
+    let content = "<p>Eins</p><p>Zwei</p><h2>H</h2>";
+    let (_, body) = call_json(
         &app,
         &access,
-        "translate_post",
-        json!({"id": id, "language": "de; ignore previous"}),
+        "save_post_translation",
+        save_args(id, "de", content),
     )
     .await;
-    assert_eq!(bad["result"]["isError"], true);
-    assert!(result_text(&bad).starts_with("VALIDATION"), "{bad}");
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let saved = result_json(&body);
+    assert_eq!(saved["language"], "de");
+    assert_eq!(saved["replaced"], false);
+    assert!(saved["translationId"].is_string(), "{saved}");
 
-    let (_, unknown) = call_json(
+    let (_, got) = call_json(
         &app,
         &access,
-        "translate_post",
-        json!({"id": uuid::Uuid::new_v4(), "language": "de"}),
-    )
-    .await;
-    assert_eq!(unknown["result"]["isError"], true);
-    assert!(result_text(&unknown).contains("Not found"), "{unknown}");
-
-    let (_, dup) = call_json(
-        &app,
-        &access,
-        "translate_post",
+        "get_post",
         json!({"id": id, "language": "de"}),
     )
     .await;
-    assert_eq!(dup["result"]["isError"], true);
-    let text = result_text(&dup);
-    assert!(
-        text.contains("Conflict") && text.contains(&job_id.to_string()),
-        "{text}"
+    let translation = &result_json(&got)["translation"];
+    assert_eq!(translation["title"], "Neuer Titel");
+    assert_eq!(translation["previewContent"], "Neue Vorschau");
+    assert_eq!(translation["content"], content);
+
+    let public =
+        domain_posts::domain::graphql::contribute_post_schema(conn.clone(), None, None, false)
+            .unwrap();
+    let query = format!(
+        r#"{{ postTranslations(filters: {{ postId: {{ eq: "{id}" }}, languageCode: {{ eq: "de" }} }}) {{ nodes {{ title content }} }} }}"#
+    );
+    let response = public.execute(query.as_str()).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().unwrap();
+    assert_eq!(
+        data["postTranslations"]["nodes"],
+        json!([{"title": "Neuer Titel", "content": content}])
+    );
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_replaces_existing_language() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "vi").await;
+    let seeded_id = translation_rows(&conn, id).await[0].id;
+
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "save_post_translation",
+        save_args(id, "VI", "Xin chao"),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let saved = result_json(&body);
+    assert_eq!(saved["replaced"], true);
+    assert_eq!(saved["translationId"], seeded_id.to_string());
+
+    let rows = translation_rows(&conn, id).await;
+    let vi: Vec<_> = rows
+        .iter()
+        .filter(|r| r.language_code.to_lowercase() == "vi")
+        .collect();
+    assert_eq!(vi.len(), 1);
+    assert_eq!(vi[0].id, seeded_id);
+    assert_eq!(vi[0].language_code, "vi");
+    assert_eq!(vi[0].content, "Xin chao");
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_case_duplicates_updates_first_by_id() {
+    use domain_posts::entities::post_translations;
+    use sea_orm::{ActiveModelTrait, Set};
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    for (n, lang) in [(1u128, "DE"), (2u128, "de")] {
+        post_translations::ActiveModel {
+            id: Set(uuid::Uuid::from_u128(n)),
+            post_id: Set(id),
+            language_code: Set(lang.into()),
+            title: Set(format!("{lang} title")),
+            slug: Set(format!("{lang}-{id}")),
+            preview_content: Set(format!("{lang} preview")),
+            content: Set(format!("{lang} content")),
+        }
+        .insert(&conn)
+        .await
+        .unwrap();
+    }
+    let before = translation_rows(&conn, id).await;
+
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "save_post_translation",
+        save_args(id, "de", "Neu"),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    assert_eq!(
+        result_json(&body)["translationId"],
+        uuid::Uuid::from_u128(1).to_string()
     );
 
-    let (_, dup_case) = call_json(
-        &app,
-        &access,
-        "translate_post",
-        json!({"id": id, "language": "DE"}),
-    )
-    .await;
-    assert_eq!(dup_case["result"]["isError"], true, "{dup_case}");
-
-    assert_eq!(count_jobs(&conn).await, before);
-    restore_openai(prev_ai);
+    let after = translation_rows(&conn, id).await;
+    assert_eq!(after[0].language_code, "DE");
+    assert_eq!(after[0].content, "Neu");
+    assert_eq!(after[1], before[1]);
     restore_mutations_flag(previous);
 }
 
 #[tokio::test]
-async fn get_translation_job_unknown_id_is_not_found_and_ungated() {
+async fn save_post_translation_rejects_low_paragraph_coverage() {
     let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(None);
-    let (_m, _conn, app, access) = tool_setup(vec![WRITER]).await;
-    let (status, body) = call_json(
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, "<p>1</p><p>2</p><p>3</p><p>4</p><p>5</p><p>6</p>").await;
+    seed_translation(&conn, id, "de").await;
+    let before = translation_rows(&conn, id).await;
+
+    let (_, body) = call_json(
         &app,
         &access,
-        "get_translation_job",
-        json!({"jobId": uuid::Uuid::new_v4()}),
+        "save_post_translation",
+        save_args(id, "de", "<p>a</p><p>b</p>"),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["result"]["isError"], true);
-    assert!(result_text(&body).contains("Not found"), "{body}");
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    assert!(
+        result_text(&body).contains("translated content has 2"),
+        "{body}"
+    );
+    assert_eq!(translation_rows(&conn, id).await, before);
     restore_mutations_flag(previous);
 }
 
 #[tokio::test]
-async fn translate_post_fail_closed_when_flag_unset_or_false() {
+async fn save_post_translation_rejects_new_tags_and_handlers() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, THREE_PART_SOURCE).await;
+    seed_translation(&conn, id, "de").await;
+    let before = translation_rows(&conn, id).await;
+    let count_before = count_translations(&conn).await;
+
+    for content in [
+        "<p>Eins</p><p>Zwei</p><h2>H</h2><script>alert(1)</script>",
+        r#"<p onclick="alert(1)">Eins</p><p>Zwei</p><h2>H</h2>"#,
+        "<p>javascript:alert(1)</p><p>Zwei</p><h2>H</h2>",
+    ] {
+        let (_, body) = call_json(
+            &app,
+            &access,
+            "save_post_translation",
+            save_args(id, "de", content),
+        )
+        .await;
+        assert_eq!(body["result"]["isError"], true, "{content}: {body}");
+        assert!(result_text(&body).contains("translation"), "{body}");
+    }
+    assert_eq!(count_translations(&conn).await, count_before);
+    assert_eq!(translation_rows(&conn, id).await, before);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_invalid_args_write_nothing() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    let before = count_translations(&conn).await;
+    let valid = save_args(id, "de", "Hallo");
+    let with = |field: &str, value: Value| {
+        let mut args = valid.clone();
+        args[field] = value;
+        args
+    };
+    let without = |field: &str| {
+        let mut args = valid.clone();
+        args.as_object_mut().unwrap().remove(field);
+        args
+    };
+    let cases = [
+        ("empty title", with("title", json!("")), "DOMAIN"),
+        (
+            "whitespace content",
+            with("content", json!("  \n ")),
+            "DOMAIN",
+        ),
+        ("missing title", without("title"), "VALIDATION"),
+        ("missing content", without("content"), "VALIDATION"),
+        ("language x", with("language", json!("x")), "VALIDATION"),
+        (
+            "language de_DE",
+            with("language", json!("de_DE")),
+            "VALIDATION",
+        ),
+        ("non-uuid id", with("id", json!("not-a-uuid")), "VALIDATION"),
+        (
+            "unknown post",
+            with("id", json!(uuid::Uuid::new_v4())),
+            "DOMAIN",
+        ),
+    ];
+    for (case, args, code) in cases {
+        let (_, body) = call_json(&app, &access, "save_post_translation", args).await;
+        assert_eq!(body["result"]["isError"], true, "{case}: {body}");
+        assert!(result_text(&body).starts_with(code), "{case}: {body}");
+        assert_eq!(count_translations(&conn).await, before, "{case}");
+    }
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_fail_closed_when_flag_unset_or_false() {
     let _guard = ENV.lock().await;
     let previous = set_mutations_flag(None);
     for flag in [None, Some("false")] {
         set_mutations_flag(flag);
         let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
         let id = seed_post(&conn).await;
-        let before = count_jobs(&conn).await;
+        seed_translation(&conn, id, "de").await;
+        let before = translation_rows(&conn, id).await;
         let (_, body) = call_json(
             &app,
             &access,
-            "translate_post",
-            json!({"id": id, "language": "de"}),
+            "save_post_translation",
+            save_args(id, "de", "Hallo"),
         )
         .await;
+        assert_eq!(body["result"]["isError"], true, "{flag:?}: {body}");
         assert!(
             result_text(&body).starts_with("MUTATIONS_FAIL_CLOSED"),
             "{flag:?}: {body}"
         );
-        assert_eq!(count_jobs(&conn).await, before);
+        assert_eq!(translation_rows(&conn, id).await, before);
         let (_, got) = call_json(&app, &access, "get_post", json!({"id": id})).await;
-        assert!(
-            !result_text(&got).contains("MUTATIONS_FAIL_CLOSED"),
-            "{got}"
-        );
-        let (_, job) = call_json(
-            &app,
-            &access,
-            "get_translation_job",
-            json!({"jobId": uuid::Uuid::new_v4()}),
-        )
-        .await;
-        assert!(
-            !result_text(&job).contains("MUTATIONS_FAIL_CLOSED"),
-            "{job}"
-        );
+        assert_eq!(got["result"]["isError"], false, "{got}");
     }
     restore_mutations_flag(previous);
 }
 
 #[tokio::test]
-async fn translate_post_denied_without_writer_role() {
+async fn save_post_translation_denied_without_writer_role() {
     let _guard = ENV.lock().await;
     let previous = set_mutations_flag(Some("true"));
     let (_m, conn, app, access) = tool_setup(vec!["authenticated"]).await;
     let id = seed_post(&conn).await;
-    let before = count_jobs(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    let before = translation_rows(&conn, id).await;
     let res = oneshot_tool(
         &app,
         &access,
-        "translate_post",
-        json!({"id": id, "language": "de"}),
+        "save_post_translation",
+        save_args(id, "de", "Hallo"),
     )
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
-    assert_eq!(count_jobs(&conn).await, before);
-    restore_mutations_flag(previous);
-}
-
-#[tokio::test]
-async fn translate_post_without_openai_key_is_readable_error() {
-    let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(Some("true"));
-    let prev_ai = set_openai(None, None);
-    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
-    let id = seed_post(&conn).await;
-    let before = count_jobs(&conn).await;
-    let (status, body) = call_json(
-        &app,
-        &access,
-        "translate_post",
-        json!({"id": id, "language": "de"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["result"]["isError"], true);
-    assert!(result_text(&body).contains("OPENAI_API_KEY"), "{body}");
-    assert_eq!(count_jobs(&conn).await, before);
-    restore_openai(prev_ai);
-    restore_mutations_flag(previous);
-}
-
-#[tokio::test]
-async fn translate_post_completes_with_stubbed_provider() {
-    let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(Some("true"));
-    let stub = openai_stub(200, chat_ok()).await;
-    let prev_ai = set_openai(Some(&format!("{}/v1", stub.uri())), Some("test-key"));
-    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
-    let id = seed_post(&conn).await;
-    let (_, body) = call_json(
-        &app,
-        &access,
-        "translate_post",
-        json!({"id": id, "language": "de"}),
-    )
-    .await;
-    assert_eq!(body["result"]["isError"], false, "{body}");
-    let started = result_json(&body);
-    assert_eq!(started["status"], "pending");
-    let job_id = started["jobId"].as_str().unwrap().to_string();
-    let job = poll_job(&app, &access, &job_id).await;
-    assert_eq!(job["status"], "completed", "{job}");
-    assert_eq!(job["jobId"], job_id.as_str());
-    let (_, got) = call_json(&app, &access, "get_post", json!({"id": id})).await;
-    let post = result_json(&got);
-    assert!(
-        post["availableLanguages"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("de")),
-        "{post}"
-    );
-    assert_eq!(count_jobs(&conn).await, 1);
-    restore_openai(prev_ai);
-    restore_mutations_flag(previous);
-}
-
-#[tokio::test]
-async fn translate_post_failure_marks_job_failed() {
-    let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(Some("true"));
-    let stub = openai_stub(
-        400,
-        json!({"error": {"message": "stub failure", "type": "invalid_request_error"}}),
-    )
-    .await;
-    let prev_ai = set_openai(Some(&format!("{}/v1", stub.uri())), Some("test-key"));
-    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
-    let id = seed_post(&conn).await;
-    let (_, body) = call_json(
-        &app,
-        &access,
-        "translate_post",
-        json!({"id": id, "language": "de"}),
-    )
-    .await;
-    assert_eq!(body["result"]["isError"], false, "{body}");
-    let job_id = result_json(&body)["jobId"].as_str().unwrap().to_string();
-    let job = poll_job(&app, &access, &job_id).await;
-    assert_eq!(job["status"], "failed", "{job}");
-    assert!(
-        !job["errorMessage"].as_str().unwrap_or("").is_empty(),
-        "{job}"
-    );
-    restore_openai(prev_ai);
+    assert_eq!(translation_rows(&conn, id).await, before);
     restore_mutations_flag(previous);
 }

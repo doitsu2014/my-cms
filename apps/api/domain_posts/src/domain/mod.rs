@@ -14,4 +14,3 @@ pub mod layers;
 pub mod postgres;
 pub mod response;
 pub mod storage;
-pub mod vector_store;

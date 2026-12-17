@@ -15,7 +15,7 @@ flowchart LR
   subgraph API["apps/api — one deployable Rust workspace"]
     Gateway["gateway\ncomposition root"]
     Interface["domain_interface\nstable domain contract"]
-    Posts["domain_posts\nposts, categories, AI translation, GraphQL"]
+    Posts["domain_posts\nposts, categories, translations, GraphQL"]
     Auth["domain_auth\nauthorization server + CMS token layer"]
     Media["domain_media\nstorage and buckets"]
     Users["domain_user\nSupabase GoTrue administration"]
@@ -25,11 +25,10 @@ flowchart LR
     Interface --> Media
     Interface --> Users
   end
-  Posts --> DB[("Supabase PostgreSQL\nSeaORM + pgvector")]
+  Posts --> DB[("Supabase PostgreSQL\nSeaORM")]
   Media --> Storage["Supabase Storage"]
   Users --> GoTrue["Supabase GoTrue"]
   Auth --> GoTrue
-  Posts --> OpenAI["OpenAI chat + embeddings"]
 ```
 
 The public website and admin are separate React/RSBuild applications. They
@@ -43,7 +42,7 @@ startup. The current manifest registers:
 
 | Domain | Responsibility | External state |
 | --- | --- | --- |
-| `domain_posts` | Posts, categories, tags, translations, AI model catalogue, jobs, REST and GraphQL | CMS PostgreSQL and OpenAI |
+| `domain_posts` | Posts, categories, tags, translations (including validation of translations pushed through MCP), REST and GraphQL | CMS PostgreSQL |
 | `domain_auth` | OAuth 2.1 authorization server (`/oauth/*`, first-party `cms-admin` and MCP clients, Connected apps, managed in the admin **Authorization** page `/admin/authorization`), `CmsTokenLayer` for the admin mounts | CMS PostgreSQL (OAuth tables) and the Supabase GoTrue admin API for live role lookups |
 | `domain_media` | Media upload/read/delete and bucket management | Supabase Storage |
 | `domain_user` | Administrative user operations | Supabase GoTrue management API |
@@ -75,7 +74,7 @@ The gateway merges the router first, then applies the policy exactly once:
 | Mount | Who can call it | Examples |
 | --- | --- | --- |
 | Public | Anyone | `/`, `/health`, `/healthz`, immutable post GraphQL |
-| Protected | `writer` or `administrator` role | Post/category CRUD, post translation, AI model list, mutable post GraphQL |
+| Protected | `writer` or `administrator` role | Post/category CRUD, mutable post GraphQL |
 | Administrator | `administrator` role | Domain-owned administration routes such as bucket and user management |
 | AdministratorIngress | `administrator` role, behind ingress limits | The `/backup/**` routes of `domain_backup` |
 
@@ -216,8 +215,8 @@ domain support (domain/) → SeaORM entity or external integration
 ```
 
 HTTP adapters extract Axum state and request data, call a handler, and return
-the project response envelope. Business rules, database operations, OpenAI
-calls, and translation validation belong in handlers/domain—not in gateway or
+the project response envelope. Business rules, database operations and
+translation validation belong in handlers/domain—not in gateway or
 route definitions. Migrations and SeaORM entities remain owned by the domain
 that owns the data.
 
@@ -234,15 +233,10 @@ of the process rather than recreated per request.
   looked up live through the GoTrue admin API. User administration uses the
   Supabase service-role client, which must remain server-side.
 - Media bytes and bucket policy live in Supabase Storage.
-- `domain_posts` can call OpenAI for translation chat completions and
-  embeddings. The optional `pgvector` extension stores translation embeddings
-  in PostgreSQL for high-similarity reuse.
+- `domain_posts` calls no AI provider. Translations arrive through the
+  `domain_mcp` tool `save_post_translation` (or manual admin editing) and are
+  validated in `domain_posts` before they are stored.
 - `domain_mcp` calls `domain_posts` only through `domain_posts::commands`.
-
-An unavailable pgvector extension does not prevent the API migration from
-completing: the embeddings table is skipped and translation continues without
-semantic reuse. A missing `OPENAI_API_KEY`, by contrast, prevents the post
-domain from passing configuration validation.
 
 ## Rules for extending the system
 

@@ -4,7 +4,7 @@
 //! moved the category entities (`categories`, `category_tags`,
 //! `category_translations`, `CategoryType` enum) into this module alongside
 //! the post-aggregate entities (`posts`, `post_tags`, `post_translations`,
-//! `translation_jobs`, `tags`, `test_fulltext`). The canonical entity set is
+//! `tags`, `test_fulltext`). The canonical entity set is
 //! the one declared here; `application_core::entities` is now a re-export
 //! shim that forwards to this module.
 
@@ -21,4 +21,3 @@ pub mod posts;
 pub mod sea_orm_active_enums;
 pub mod tags;
 pub mod test_fulltext;
-pub mod translation_jobs;

@@ -109,7 +109,7 @@ pub enum DomainConfigError {
     /// A required environment variable is missing or invalid.
     #[error("missing or invalid environment variable: {0}")]
     MissingEnv(&'static str),
-    /// An external dependency (database, storage, OpenAI, …) is unreachable.
+    /// An external dependency (database, storage, …) is unreachable.
     #[error("unreachable dependency: {0}")]
     UnreachableDependency(&'static str),
     /// The domain's configuration failed validation.

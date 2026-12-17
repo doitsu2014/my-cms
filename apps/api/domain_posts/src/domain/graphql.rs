@@ -63,8 +63,8 @@ pub fn contribute_post_schema(
 /// the prior `application_core::graphql::query_root::schema` entity list.
 ///
 /// Once each non-post domain is extracted, this set will shrink to only
-/// the post-aggregate entities (`posts`, `post_tags`, `post_translations`,
-/// `translation_jobs`). Until then the post domain contributes the full
+/// the post-aggregate entities (`posts`, `post_tags`, `post_translations`).
+/// Until then the post domain contributes the full
 /// historical set.
 pub const POST_GRAPHQL_ENTITIES: &[&str] = &[
     "categories",

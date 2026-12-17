@@ -1,0 +1,229 @@
+{
+  "id": "migrate-ai-translation-from-domain-posts",
+  "title": "Migrate AI translation from domain_posts to domain_mcp; drop OpenAI key — the user's AI platform translates via MCP tools and pushes results back",
+  "parent": null,
+  "created": "2026-12-17T04:08:10.859Z",
+  "stage": "maintain",
+  "stages": {
+    "plan": {
+      "status": "approved",
+      "by": "ductranhuu",
+      "origin": "claude-session",
+      "at": "2026-12-17T04:12:34.539Z"
+    },
+    "design": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:ed2d595a28ce9332:42694",
+      "note": "Independent agent review: back note addressed; ACs mutually consistent. Non-blocking: AC4 will require fixing doc comments in translation_validator.rs:6 and entities/mod.rs:7; AC5(b) needs a stub DomainContext; AC8 must look up seeded row id.",
+      "at": "2026-12-17T05:14:41.111Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "build": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "build:fnv1a64:e33084a447771e26:30:plan:fnv1a64:a33e9cd3f5a16c22:37262",
+      "note": "Independent agent review of commits ed1ed60..a28f69a (HEAD a28f69a, clean tree): approve. All targeted/workspace/web tests and Docker migration tests pass; AC greps as specified. AC19 fmt/clippy fail only on pre-existing debt in untouched files (identical at base). Follow-ups: CHANGELOG Added line still lists translate_post/get_translation_job; handler regex misses non-whitespace-preceded on*= and entity-encoded javascript: (spec-level gap).",
+      "at": "2026-12-17T05:55:11.112Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "test": {
+      "status": "approved",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "revision": "fnv1a64:42905b5158d33c30:11125",
+      "note": "Independent agent review: approve. AC1-AC18, AC20 pass with evidence; AC19 fails literally on pre-existing fmt/clippy debt in untouched code (no new findings verified) - needs human waiver or follow-up; AC16 manual round-trip not run (needs live Supabase); flaky domain_backup fs_namespace_lock tests (unchanged crate).",
+      "at": "2026-12-17T06:08:30.789Z",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    "deploy": {
+      "status": "approved",
+      "by": "ductranhuu",
+      "origin": "claude-session",
+      "at": "2026-12-17T06:36:10.550Z",
+      "revision": "fnv1a64:d12eea87a9ea5818:4264"
+    },
+    "maintain": {
+      "status": "pending"
+    }
+  },
+  "history": [
+    {
+      "at": "2026-12-17T04:08:10.859Z",
+      "action": "start",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-17T04:10:10.020Z",
+      "action": "report",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-17T04:12:34.540Z",
+      "action": "approve",
+      "stage": "plan",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-17T04:23:58.015Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-17T04:26:22.581Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:02b5bbcc206ddf99:36040",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: approve. Non-blocking for build: (1) refuse on*=/javascript: only when absent from source (code samples), with unit test; (2) remove pub mod translate in src/api/post/mod.rs and fix handlers/post/translate/mod.rs doc; (3) confirm actual status of unknown gateway route for AC5."
+    },
+    {
+      "at": "2026-12-17T04:36:25.286Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-17T04:38:17.503Z",
+      "action": "reject",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:f5be069755bf8496:35558",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Plan reject: (1) AC5 grep over domain_posts/src/api would match the planned test in api/post/graphql/tests.rs and api/category/mod.rs:5 doc line; move literal-404 bare-router route test to gateway/src/main.rs, reword category/mod.rs:5, recheck AC5 grep. (3) tighten R8c: compare on* handler-name sets and javascript: counts source vs translation."
+    },
+    {
+      "at": "2026-12-17T04:41:54.255Z",
+      "action": "back",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session",
+      "note": "Spec contradicts itself: AC1 test name validate_config_passes_without_openai_key (and its OPENAI_API_KEY assertion) breaks the AC2 and AC4 greps. Amend AC2/AC4 to exclude the AC1 test or rename the test. Reword AC5: the full gateway answers removed routes with 403, not 404; accept the post-router 404 plus same-as-nonexistent-path check. Write down the HTML exception: on*= handlers and javascript: allowed in a translation only where the source has them."
+    },
+    {
+      "at": "2026-12-17T05:12:43.649Z",
+      "action": "report",
+      "stage": "design",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-17T05:14:41.111Z",
+      "action": "approve",
+      "stage": "design",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:ed2d595a28ce9332:42694",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: back note addressed; ACs mutually consistent. Non-blocking: AC4 will require fixing doc comments in translation_validator.rs:6 and entities/mod.rs:7; AC5(b) needs a stub DomainContext; AC8 must look up seeded row id."
+    },
+    {
+      "at": "2026-12-17T05:19:51.590Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-17T05:21:33.815Z",
+      "action": "plan-accept",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "plan:fnv1a64:a33e9cd3f5a16c22:37262",
+      "identity_authenticated": false,
+      "independence_authenticated": false
+    },
+    {
+      "at": "2026-12-17T05:46:54.268Z",
+      "action": "report",
+      "stage": "build",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-17T05:55:11.112Z",
+      "action": "approve",
+      "stage": "build",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "build:fnv1a64:e33084a447771e26:30:plan:fnv1a64:a33e9cd3f5a16c22:37262",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review of commits ed1ed60..a28f69a (HEAD a28f69a, clean tree): approve. All targeted/workspace/web tests and Docker migration tests pass; AC greps as specified. AC19 fmt/clippy fail only on pre-existing debt in untouched files (identical at base). Follow-ups: CHANGELOG Added line still lists translate_post/get_translation_job; handler regex misses non-whitespace-preceded on*= and entity-encoded javascript: (spec-level gap)."
+    },
+    {
+      "at": "2026-12-17T06:06:59.724Z",
+      "action": "report",
+      "stage": "test",
+      "by": "ductranhuu",
+      "via": "cli",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-17T06:08:30.789Z",
+      "action": "approve",
+      "stage": "test",
+      "by": "delegated-agent-reviewer",
+      "via": "agent-review",
+      "origin": "workflow",
+      "revision": "fnv1a64:42905b5158d33c30:11125",
+      "identity_authenticated": false,
+      "independence_authenticated": false,
+      "note": "Independent agent review: approve. AC1-AC18, AC20 pass with evidence; AC19 fails literally on pre-existing fmt/clippy debt in untouched code (no new findings verified) - needs human waiver or follow-up; AC16 manual round-trip not run (needs live Supabase); flaky domain_backup fs_namespace_lock tests (unchanged crate)."
+    },
+    {
+      "at": "2026-12-17T06:35:33.057Z",
+      "action": "report",
+      "stage": "deploy",
+      "by": "ductranhuu",
+      "via": "mcp",
+      "origin": "claude-session"
+    },
+    {
+      "at": "2026-12-17T06:36:10.550Z",
+      "action": "approve",
+      "stage": "deploy",
+      "by": "ductranhuu",
+      "via": "ask",
+      "origin": "claude-session",
+      "decision": "approve",
+      "actor": "local",
+      "revision": "fnv1a64:d12eea87a9ea5818:4264",
+      "reason": null
+    }
+  ]
+}
