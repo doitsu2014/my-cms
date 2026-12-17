@@ -1,6 +1,6 @@
 # MCP resource (OAuth + CMS-issued fallback credentials)
 
-Status: Streamable HTTP resource at `/mcp` (MCP JSON-RPC **2025-03-26**). Authorization practice selected for this CMS: **MCP Authorization, 2025-06-18** plus the RFCs named in the `improve-oauth-solution` spec (RFC 6749 authorization-code, RFC 6750, RFC 7636 S256, RFC 8414, RFC 8707, RFC 9728, RFC 7009, RFC 7591 public DCR, RFC 9700 BCP). This is a product selection, **not** a conformance certificate. Image generation is omitted. Human security review has **not** occurred. All mutations are disabled, regardless of request headers or network location.
+Status: Streamable HTTP resource at `/mcp` (MCP JSON-RPC **2025-03-26**). Authorization practice selected for this CMS: **MCP Authorization, 2025-06-18** plus the RFCs named in the `improve-oauth-solution` spec (RFC 6749 authorization-code, RFC 6750, RFC 7636 S256, RFC 8414, RFC 8707, RFC 9728, RFC 7009, RFC 7591 public DCR, RFC 9700 BCP). This is a product selection, **not** a conformance certificate. Image generation is omitted. Mutating tools are refused unless `MCP_MUTATIONS_ENABLED=true`, and `true` is allowed only after a named human signs off [mcp-security-review.md](mcp-security-review.md); that sign-off is still empty, so mutations stay disabled. Request headers and network location never enable them.
 
 The CMS OAuth authorization server issues tokens for two audiences: the MCP resource (`MCP_RESOURCE_URL`, scope `mcp:read`) and the admin API (`CMS_API_RESOURCE_URL`, default `OAUTH_ISSUER`, scope `cms:api`), the latter only to the first-party client `cms-admin` (the admin app). A token for one audience is refused by the other. See "Admin sign-in" in [software-architecture.md](../architecture/software-architecture.md).
 
@@ -39,6 +39,28 @@ Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoT
 | `assign_tags_to_post` | mutating | Replace a post's tags. |
 | `assign_tags_to_category` | mutating | Replace a category's tags. |
 | `translate_post` | mutating | Start a background AI translation of post `id` into `language` (e.g. `de`, `pt-BR`), server default model, an existing translation is reused, not replaced. Returns `{jobId, status: "pending"}`. Refused while a `pending`/`processing` job for the same post and language was updated in the last 15 minutes. Needs `OPENAI_API_KEY` on the server. |
+
+### Arguments
+
+Every tool's `inputSchema` in `tools/list` names its fields and the required ones. Field names are camelCase. Results are a single text content item holding JSON (or the new id for create tools).
+
+| Tool | Required | Optional |
+|---|---|---|
+| `list_posts` | — | `published`, `limit` (default 20, max 100), `offset` |
+| `get_post` | `id` | `language`, `includeContent` (default `true`) |
+| `list_categories` | — | — |
+| `get_translation_job` | `jobId` | — |
+| `create_post` | `title`, `content`, `categoryId` | `previewContent`, `published` (default `false`), `tagNames`, `thumbnailPaths` (default `[]`) |
+| `edit_post` | `id` | `title`, `content`, `previewContent`, `categoryId`, `published`, `tagNames`, `thumbnailPaths`, `rowVersion` |
+| `publish_post` | `id` | `rowVersion` |
+| `create_category` | `displayName`, `categoryType` (`Blog` or `Other`) | `parentId`, `tagNames` |
+| `edit_category` | `id` | `displayName`, `categoryType`, `parentId`, `tagNames`, `rowVersion` |
+| `create_tag` | `name` | — |
+| `rename_tag` | `id`, `name` | — |
+| `assign_tags_to_post` / `assign_tags_to_category` | `id`, `tagNames` | — |
+| `translate_post` | `id`, `language` | — |
+
+Edits are partial: the server reads the current record and lays the given fields over it, so an omitted `tagNames` keeps the existing tags. `rowVersion` is an optional optimistic-concurrency check; without it the current version is used. Edits never change translations (use `translate_post`). `list_posts` pages in memory after loading every post (`apps/api/domain_mcp/src/handlers/tools.rs`); fine for this CMS's size, move paging into SQL if the post count grows large.
 
 Translate flow: call `translate_post {id, language}`, poll `get_translation_job {jobId}` until `completed` or `failed`, then read `get_post {id, language}`.
 

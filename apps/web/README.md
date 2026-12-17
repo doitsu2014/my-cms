@@ -107,6 +107,19 @@ pnpm lint
 pnpm format
 ```
 
+### Modal dialogs
+
+Use `ModalDialog` (`src/app/admin/components/modal-dialog.tsx`) for every modal. Mount it only while open: it calls the native `showModal()`, wires Escape/backdrop to `onClose` (blocked while `dismissible={false}`), and returns focus to the opener on unmount.
+
+To focus a child when the dialog opens, mark it `data-autofocus` (e.g. Cancel on a destructive confirm). Do **not** use React's `autoFocus` inside a dialog: it fires while the `<dialog>` is still closed and unrendered, so browsers (and jsdom 31 in tests) ignore it.
+
+```tsx
+<ModalDialog role="alertdialog" labelledBy="delete-title" onClose={cancel}>
+  …
+  <button type="button" className="btn btn-ghost" data-autofocus onClick={cancel}>Cancel</button>
+</ModalDialog>
+```
+
 ## Environment Variables
 
 (To be documented after migration)
