@@ -28,7 +28,6 @@ import { RichTextEditor } from '../components/inputs/rich-text-editor/rich-text-
 import ThumbnailsInput from '../components/inputs/thumbnail-input';
 import { getApiUrl, authenticatedFetch } from '@/config/api.config';
 import { useAuth } from '@/auth/AuthContext';
-import type { OpenAIModel } from '@/domains/ai-model';
 
 const AVAILABLE_LANGUAGES = [{ code: 'vi', displayName: 'Vietnamese (vi)' }];
 
@@ -51,19 +50,6 @@ export default function BlogForm({ id }: { id?: string }) {
   const [previewContentOpen, setPreviewContentOpen] = useState(true);
   const [fullArticleOpen, setFullArticleOpen] = useState(true);
   const [fabOpen, setFabOpen] = useState(false);
-  
-  // Translation modal state
-  const [isTranslating, setIsTranslating] = useState(false);
-  const [showTranslateModal, setShowTranslateModal] = useState(false);
-  const [selectedTranslateLanguage, setSelectedTranslateLanguage] = useState('');
-  const [retranslatingIndex, setRetranslatingIndex] = useState<number | null>(null);
-  const [showRetranslateDialog, setShowRetranslateDialog] = useState(false);
-  const [retranslateLanguage, setRetranslateLanguage] = useState('');
-  
-  // AI model selection state
-  const [aiModels, setAiModels] = useState<OpenAIModel[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>('gpt-4o-mini');
-  const [loadingModels, setLoadingModels] = useState(false);
 
   const {
     register,
@@ -149,26 +135,6 @@ export default function BlogForm({ id }: { id?: string }) {
     }
   }, [id, token, reset]);
 
-  // Fetch AI models
-  const fetchAIModels = async () => {
-    setLoadingModels(true);
-    try {
-      const response = await authenticatedFetch(
-        getApiUrl('/ai/models'),
-        token,
-        { cache: 'no-store' }
-      );
-      if (response.ok) {
-        const result = await response.json();
-        setAiModels(result.data.models);
-      }
-    } catch (error) {
-      console.error('Error fetching AI models:', error);
-    } finally {
-      setLoadingModels(false);
-    }
-  };
-
   useEffect(() => {
     if (id) {
       reloadPostData();
@@ -189,14 +155,6 @@ export default function BlogForm({ id }: { id?: string }) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per id/token; reloadPostData is stable enough here
   }, [id, reset, token]);
-
-  // Fetch AI models when modal is opened
-  useEffect(() => {
-    if ((showTranslateModal || showRetranslateDialog) && aiModels.length === 0) {
-      fetchAIModels();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetch models only when a translate dialog opens
-  }, [showTranslateModal, showRetranslateDialog]);
 
   useEffect(() => {
     const fetchCategories = async () => {
@@ -349,145 +307,6 @@ export default function BlogForm({ id }: { id?: string }) {
       return;
     }
     await reloadPostData();
-  };
-
-  const handleTranslatePost = async () => {
-    if (!id || !selectedTranslateLanguage) {
-      toast.error('Please select a language to translate to');
-      return;
-    }
-
-    setIsTranslating(true);
-    try {
-      const response = await authenticatedFetch(
-        getApiUrl(`/posts/${id}/translate/background`),
-        token,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            targetLanguage: selectedTranslateLanguage,
-            forceRetranslate: false,
-            model: selectedModel,
-          }),
-        },
-      );
-
-      if (response.ok) {
-        const result = await response.json();
-        const jobId = result.data?.translationId;
-        
-        if (jobId) {
-          toast.info('Translation started in background...');
-          
-          // The server-side job continues independently. The author can
-          // explicitly refresh content when they are ready to replace the form.
-          setShowTranslateModal(false);
-          setSelectedTranslateLanguage('');
-          setIsTranslating(false);
-        }
-      } else {
-        let errorMessage = 'Failed to start translation';
-        try {
-          const errorData = await response.json();
-          if (errorData.message) {
-            errorMessage = errorData.message;
-          }
-        } catch {
-          // If parsing JSON fails, use default error message
-        }
-        toast.error(errorMessage);
-        setIsTranslating(false);
-      }
-    } catch (error) {
-      console.error('Error translating post:', error);
-      toast.error('Network error. Please try again.');
-      setIsTranslating(false);
-    }
-  };
-
-  const handleRetranslateTranslation = async (index: number) => {
-    if (!id) {
-      toast.error('Post ID is required to re-translate');
-      return;
-    }
-
-    const translation = translations[index];
-    if (!translation || !translation.languageCode) {
-      toast.error('Please select a language for this translation');
-      return;
-    }
-    
-    // Show model selection dialog
-    setRetranslatingIndex(index);
-    setRetranslateLanguage(translation.languageCode);
-    setShowRetranslateDialog(true);
-  };
-  
-  const confirmRetranslate = async () => {
-    if (!id || retranslatingIndex === null) return;
-    
-    const translation = translations[retranslatingIndex];
-    setShowRetranslateDialog(false);
-    
-    try {
-      const response = await authenticatedFetch(
-        getApiUrl(`/posts/${id}/translate/background`),
-        token,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            targetLanguage: translation.languageCode,
-            forceRetranslate: true,
-            model: selectedModel,
-          }),
-        },
-      );
-
-      if (response.ok) {
-        const result = await response.json();
-        const jobId = result.data?.translationId;
-        
-        if (jobId) {
-          toast.info(`Re-translation started for ${translation.languageCode.toUpperCase()}...`);
-          setRetranslatingIndex(null);
-          
-        }
-      } else {
-        let errorMessage = 'Failed to re-translate';
-        try {
-          const errorData = await response.json();
-          if (errorData.message) {
-            errorMessage = errorData.message;
-          }
-        } catch {
-          // If parsing JSON fails, use default error message
-        }
-        toast.error(errorMessage);
-        setRetranslatingIndex(null);
-      }
-    } catch (error) {
-      console.error('Error re-translating:', error);
-      toast.error('Network error. Please try again.');
-      setRetranslatingIndex(null);
-    }
-  };
-
-  const isRetranslateDisabled = (index: number) => {
-    const translation = translations[index];
-    if (!translation?.languageCode) return true;
-    
-    return isLoading || retranslatingIndex === index;
-  };
-
-  const getAvailableTranslationLanguages = () => {
-    const usedLanguages = translations?.map((t) => t.languageCode) || [];
-    return AVAILABLE_LANGUAGES.filter((lang) => !usedLanguages.includes(lang.code));
   };
 
   return (
@@ -805,17 +624,6 @@ export default function BlogForm({ id }: { id?: string }) {
                   Refresh content
                 </button>
               )}
-              {id && getAvailableTranslationLanguages().length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary gap-1"
-                  onClick={() => setShowTranslateModal(true)}
-                  disabled={isLoading || isTranslating}
-                >
-                  <Sparkles className="w-4 h-4" />
-                  AI Translate
-                </button>
-              )}
               <button
                 type="button"
                 className="btn btn-sm btn-neutral btn-outline gap-1"
@@ -881,31 +689,6 @@ export default function BlogForm({ id }: { id?: string }) {
                         Translation #{index + 1}
                       </span>
                       <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost text-primary hover:bg-primary/10 gap-1"
-                          onClick={() => handleRetranslateTranslation(index)}
-                          disabled={isRetranslateDisabled(index)}
-                        title="Re-translate this translation using AI"
-                      >
-                        {(() => {
-                            if (retranslatingIndex === index) {
-                              return (
-                                <>
-                                  <span className="loading loading-spinner loading-xs"></span>
-                                  Re-translating...
-                                </>
-                              );
-                            }
-                            
-                            return (
-                              <>
-                                <RotateCw className="w-4 h-4" />
-                                Re-translate
-                              </>
-                            );
-                          })()}
-                        </button>
                         <button
                           type="button"
                           className="btn btn-sm btn-ghost text-error hover:bg-error/10 gap-1"
@@ -1070,242 +853,6 @@ export default function BlogForm({ id }: { id?: string }) {
           <Plus className="w-5 h-5" />
         </button>
       </div>
-
-      {/* Translation Modal */}
-      {showTranslateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-base-100 rounded-2xl shadow-xl max-w-md w-full mx-4 p-6 space-y-4 animate-in fade-in zoom-in duration-200">
-            <div className="flex items-center gap-3">
-              <div className="bg-primary/10 p-3 rounded-xl">
-                <Sparkles className="w-6 h-6 text-primary" />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold">AI Translation</h3>
-                <p className="text-sm text-base-content/60">Translate this post automatically</p>
-              </div>
-            </div>
-
-            {isTranslating ? (
-              <div className="py-8 space-y-4">
-                <div className="flex flex-col items-center gap-4">
-                  <div className="relative">
-                    <div className="w-16 h-16 border-4 border-primary/20 border-t-primary rounded-full animate-spin"></div>
-                    <Sparkles className="w-6 h-6 text-primary absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" />
-                  </div>
-                  <div className="text-center space-y-2">
-                    <p className="font-medium">Translating your post...</p>
-                    <p className="text-sm text-base-content/60">Starting background translation...</p>
-                  </div>
-                </div>
-                <div 
-                  className="w-full bg-base-200 rounded-full h-2 overflow-hidden" 
-                  role="progressbar" 
-                  aria-label="Translation in progress"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                >
-                  <div className="h-full bg-gradient-to-r from-primary via-secondary to-accent animate-pulse"></div>
-                  <span className="sr-only">Starting background translation</span>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="form-control w-full">
-                  <label className="label">
-                    <span className="label-text font-medium">Target Language</span>
-                  </label>
-                  <select
-                    className="select select-bordered w-full focus:select-primary"
-                    value={selectedTranslateLanguage}
-                    onChange={(e) => setSelectedTranslateLanguage(e.target.value)}
-                  >
-                    <option value="">Select a language</option>
-                    {getAvailableTranslationLanguages().map((lang) => (
-                      <option key={lang.code} value={lang.code}>
-                        {lang.displayName}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="label">
-                    <span className="label-text-alt text-base-content/60">
-                      AI will translate the title, preview, and content
-                    </span>
-                  </label>
-                </div>
-
-                <div className="form-control w-full">
-                  <label className="label">
-                    <span className="label-text font-medium">AI Model</span>
-                  </label>
-                  {loadingModels ? (
-                    <div className="flex items-center justify-center p-4">
-                      <span className="loading loading-spinner loading-sm"></span>
-                      <span className="ml-2 text-sm">Loading models...</span>
-                    </div>
-                  ) : (
-                    <>
-                      <select
-                        className="select select-bordered w-full focus:select-primary"
-                        value={selectedModel}
-                        onChange={(e) => setSelectedModel(e.target.value)}
-                      >
-                        {aiModels.map((model) => (
-                          <option key={model.id} value={model.id}>
-                            {model.name} - ${model.inputPricePer1m.toFixed(2)}/${model.outputPricePer1m.toFixed(2)} per 1M tokens
-                            {model.isRecommended ? ' ⭐' : ''}
-                          </option>
-                        ))}
-                      </select>
-                      <label className="label">
-                        <span className="label-text-alt text-base-content/60">
-                          {(() => {
-                            const currentModel = aiModels.find(m => m.id === selectedModel);
-                            if (!currentModel) return null;
-                            
-                            if (currentModel.isRecommended) {
-                              return (
-                                <span className="text-warning font-medium">
-                                  ⭐ Recommended: {currentModel.recommendationReason}
-                                </span>
-                              );
-                            }
-                            
-                            return (
-                              <span>
-                                Input: ${currentModel.inputPricePer1m.toFixed(2)}/1M tokens, 
-                                Output: ${currentModel.outputPricePer1m.toFixed(2)}/1M tokens
-                              </span>
-                            );
-                          })()}
-                        </span>
-                      </label>
-                    </>
-                  )}
-                </div>
-
-                <div className="flex gap-2 justify-end pt-2">
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => {
-                      setShowTranslateModal(false);
-                      setSelectedTranslateLanguage('');
-                    }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary gap-2"
-                    onClick={handleTranslatePost}
-                    disabled={!selectedTranslateLanguage || isTranslating}
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    {isTranslating ? 'Translating...' : 'Start Translation'}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-      
-      {/* Re-translate Model Selection Dialog */}
-      {showRetranslateDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-base-100 rounded-2xl shadow-xl max-w-md w-full mx-4 p-6 space-y-4 animate-in fade-in zoom-in duration-200">
-            <div className="flex items-center gap-3">
-              <div className="bg-warning/10 p-3 rounded-xl">
-                <RotateCw className="w-6 h-6 text-warning" />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold">Re-translate Confirmation</h3>
-                <p className="text-sm text-base-content/60">
-                  Choose AI model for {retranslateLanguage.toUpperCase()} translation
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-warning/5 border border-warning/20 rounded-xl p-4">
-              <p className="text-sm text-base-content/80">
-                This will replace the existing translation with a new AI-generated version.
-              </p>
-            </div>
-
-            <div className="form-control w-full">
-              <label className="label">
-                <span className="label-text font-medium">AI Model</span>
-              </label>
-              {loadingModels ? (
-                <div className="flex items-center justify-center p-4">
-                  <span className="loading loading-spinner loading-sm"></span>
-                  <span className="ml-2 text-sm">Loading models...</span>
-                </div>
-              ) : (
-                <>
-                  <select
-                    className="select select-bordered w-full focus:select-primary"
-                    value={selectedModel}
-                    onChange={(e) => setSelectedModel(e.target.value)}
-                  >
-                    {aiModels.map((model) => (
-                      <option key={model.id} value={model.id}>
-                        {model.name} - ${model.inputPricePer1m.toFixed(2)}/${model.outputPricePer1m.toFixed(2)} per 1M tokens
-                        {model.isRecommended ? ' ⭐' : ''}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="label">
-                    <span className="label-text-alt text-base-content/60">
-                      {(() => {
-                        const currentModel = aiModels.find(m => m.id === selectedModel);
-                        if (!currentModel) return null;
-                        
-                        if (currentModel.isRecommended) {
-                          return (
-                            <span className="text-warning font-medium">
-                              ⭐ Recommended: {currentModel.recommendationReason}
-                            </span>
-                          );
-                        }
-                        
-                        return (
-                          <span>
-                            Input: ${currentModel.inputPricePer1m.toFixed(2)}/1M tokens, 
-                            Output: ${currentModel.outputPricePer1m.toFixed(2)}/1M tokens
-                          </span>
-                        );
-                      })()}
-                    </span>
-                  </label>
-                </>
-              )}
-            </div>
-
-            <div className="flex gap-2 justify-end pt-2">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => {
-                  setShowRetranslateDialog(false);
-                  setRetranslatingIndex(null);
-                  setRetranslateLanguage('');
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-warning gap-2"
-                onClick={confirmRetranslate}
-              >
-                <RotateCw className="w-4 h-4" />
-                Re-translate
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </form>
   );
 }
