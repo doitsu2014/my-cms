@@ -125,3 +125,111 @@ async fn database_with_only_posts_applied_upgrades_cleanly() {
 
     assert_each_domain_owns_its_records(&conn).await;
 }
+
+const DROPPED_TABLES: &str =
+    "SELECT to_regclass('public.translation_jobs')::text AS jobs, to_regclass('public.embeddings')::text AS embeddings";
+
+/// `(translation_jobs, embeddings)` as `to_regclass` sees them (`None` = absent).
+async fn ai_tables(conn: &DatabaseConnection) -> (Option<String>, Option<String>) {
+    let row = conn
+        .query_one(Statement::from_string(
+            DbBackend::Postgres,
+            DROPPED_TABLES.to_owned(),
+        ))
+        .await
+        .unwrap()
+        .expect("one row");
+    (
+        row.try_get("", "jobs").unwrap(),
+        row.try_get("", "embeddings").unwrap(),
+    )
+}
+
+async fn post_translations_snapshot(conn: &DatabaseConnection) -> Vec<String> {
+    conn.query_all(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT t::text AS row FROM post_translations t ORDER BY id".to_owned(),
+    ))
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.try_get::<String>("", "row").unwrap())
+    .collect()
+}
+
+const SEED_AI_TRANSLATION_DATA: &str = r#"
+INSERT INTO categories (id, display_name, slug, category_type, created_by, created_at, row_version)
+VALUES ('00000000-0000-0000-0000-0000000000c1', 'Cat', 'cat', 'Blog', 'test', now(), 1);
+INSERT INTO posts (id, title, preview_content, content, thumbnail_paths, slug, published,
+                   created_by, created_at, category_id, row_version)
+VALUES ('00000000-0000-0000-0000-0000000000a1', 'Hello', 'Short', '<p>Hello</p>', '{}', 'hello',
+        false, 'test', now(), '00000000-0000-0000-0000-0000000000c1', 1);
+INSERT INTO post_translations (id, post_id, language_code, title, slug, preview_content, content)
+VALUES ('00000000-0000-0000-0000-0000000000d1', '00000000-0000-0000-0000-0000000000a1', 'de',
+        'Hallo', 'hallo', 'Kurz', '<p>Hallo</p>'),
+       ('00000000-0000-0000-0000-0000000000d2', '00000000-0000-0000-0000-0000000000a1', 'vi',
+        'Xin chao', 'xin-chao', 'Ngan', '<p>Xin chao</p>');
+INSERT INTO translation_jobs (id, post_id, target_language, status, progress, error_message,
+                              ai_model, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000a1', 'fr',
+        'completed', 100, NULL, 'model', now(), now());
+INSERT INTO embeddings (id, post_id, language_code, translation_id, embedding, title, content_preview)
+VALUES ('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000a1', 'de',
+        '00000000-0000-0000-0000-0000000000d1', array_fill(0, ARRAY[1536])::vector, 'Hallo', 'Kurz');
+"#;
+
+const DROP_MIGRATION_ID: &str = "m20261217_000001_drop_ai_translation";
+
+#[tokio::test]
+#[ignore = "requires Docker for PostgreSQL testcontainer"]
+async fn drop_ai_translation_keeps_post_translations() {
+    use domain_posts::migrations::{Migrator, MigratorTrait};
+    let space = setup_test_space_with_pgvector().await;
+    let conn = connect_untouched(&space).await;
+    // Stop at m20261210_000001_tags_normalized_unique, the head before the drop.
+    Migrator::up(&conn, Some(5))
+        .await
+        .expect("migrate to the previous head");
+    conn.execute_unprepared(SEED_AI_TRANSLATION_DATA)
+        .await
+        .expect("seed rows in every affected table");
+    let before = post_translations_snapshot(&conn).await;
+    assert_eq!(before.len(), 2);
+    assert!(
+        ai_tables(&conn).await.1.is_some(),
+        "pgvector created embeddings"
+    );
+
+    run_orchestrator(&posts_and_seo(), &conn)
+        .await
+        .expect("the drop migration applies");
+    assert_eq!(ai_tables(&conn).await, (None, None));
+    assert_eq!(post_translations_snapshot(&conn).await, before);
+    assert!(recorded_versions(&conn, "seaql_migrations")
+        .await
+        .contains(&DROP_MIGRATION_ID.to_string()));
+
+    run_orchestrator(&posts_and_seo(), &conn)
+        .await
+        .expect("second run is a no-op");
+    assert_eq!(post_translations_snapshot(&conn).await, before);
+
+    Migrator::down(&conn, Some(1)).await.expect("down restores");
+    let (jobs, embeddings) = ai_tables(&conn).await;
+    assert!(jobs.is_some() && embeddings.is_some());
+    Migrator::up(&conn, None).await.expect("up drops again");
+    assert_eq!(ai_tables(&conn).await, (None, None));
+}
+
+#[tokio::test]
+#[ignore = "requires Docker for PostgreSQL testcontainer"]
+async fn drop_ai_translation_succeeds_without_pgvector() {
+    use test_helpers::{setup_test_space, ContainerAsyncPostgresEx};
+    let space = setup_test_space().await;
+    // Runs the full posts migrator on a plain PostgreSQL image (no pgvector).
+    let conn = space.postgres.get_database_connection().await;
+    assert!(recorded_versions(&conn, "seaql_migrations")
+        .await
+        .contains(&DROP_MIGRATION_ID.to_string()));
+    assert_eq!(ai_tables(&conn).await, (None, None));
+}
