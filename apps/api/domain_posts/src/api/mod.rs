@@ -12,14 +12,9 @@
 //! `/posts/graphql/{immutable,mutable}`.
 
 use async_graphql_axum::GraphQL;
-use axum::{
-    extract::DefaultBodyLimit,
-    routing::{get, post},
-    Router,
-};
+use axum::{extract::DefaultBodyLimit, routing::get, Router};
 use domain_interface::{DomainContext, Mount, RouteRegistration};
 
-pub mod ai;
 pub mod category;
 pub mod post;
 
@@ -35,9 +30,7 @@ fn public_router(ctx: &DomainContext) -> Router<DomainContext> {
     )
 }
 
-/// Build the post domain's protected router — `/posts/**`,
-/// `/posts/{post_id}/translate`, `/posts/{post_id}/translate/background`,
-/// `/posts/{post_id}/translate/jobs`, `/posts/{post_id}/translate/jobs/{job_id}`.
+/// Build the post domain's protected router — `/posts` and `/posts/{post_id}`.
 /// The auth layer is applied at the gateway or standalone-binary boundary
 /// with the role vector
 /// `["my-headless-cms-writer", "my-headless-cms-administrator"]`.
@@ -59,22 +52,6 @@ fn protected_router(_ctx: &DomainContext) -> Router<DomainContext> {
         .route(
             "/posts/{post_id}",
             get(post::read::read_handler::api_get_post),
-        )
-        .route(
-            "/posts/{post_id}/translate",
-            post(post::translate::translate_handler::api_translate_post),
-        )
-        .route(
-            "/posts/{post_id}/translate/background",
-            post(post::translate::translate_handler::api_translate_post_background),
-        )
-        .route(
-            "/posts/{post_id}/translate/jobs/{job_id}",
-            get(post::translate::job_handler::api_get_job_status),
-        )
-        .route(
-            "/posts/{post_id}/translate/jobs",
-            get(post::translate::job_handler::api_get_active_jobs),
         )
 }
 
@@ -106,15 +83,6 @@ fn category_router(_ctx: &DomainContext) -> Router<DomainContext> {
             "/categories/{category_id}",
             get(category::read::read_handler::api_get_category),
         )
-}
-
-/// Build the AI router — `GET /ai/models`. Returns the curated OpenAI model
-/// catalogue. Lives under `Mount::Protected`.
-fn ai_router(_ctx: &DomainContext) -> Router<DomainContext> {
-    Router::new().route(
-        "/ai/models",
-        get(ai::models::models_handler::api_get_openai_models),
-    )
 }
 
 /// Build the post domain's administrator router — currently empty.
@@ -164,14 +132,65 @@ pub fn routes(ctx: &DomainContext) -> Vec<RouteRegistration> {
             prefix: "/categories",
         },
         RouteRegistration {
-            mount: Mount::Protected,
-            router: ai_router(ctx),
-            prefix: "/ai",
-        },
-        RouteRegistration {
             mount: Mount::Administrator,
             router: administrator_router(ctx),
             prefix: "/posts-admin",
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use async_graphql::dynamic::{Field, FieldFuture, Object, Schema, TypeRef};
+    use axum::{body::Body, http::Request, http::StatusCode};
+    use tower::ServiceExt;
+
+    use super::*;
+
+    fn stub_context() -> DomainContext {
+        let query = Object::new("Query").field(Field::new(
+            "health",
+            TypeRef::named(TypeRef::STRING),
+            |_| FieldFuture::new(async { Ok(Some(async_graphql::Value::from("ok"))) }),
+        ));
+        let schema = Schema::build("Query", None, None)
+            .register(query)
+            .finish()
+            .expect("schema");
+        DomainContext {
+            conn: Arc::new(sea_orm::DatabaseConnection::Disconnected),
+            graphql_immutable: Arc::new(schema.clone()),
+            graphql_mutable: Arc::new(schema),
+        }
+    }
+
+    #[tokio::test]
+    async fn removed_ai_routes_are_not_routed() {
+        let ctx = stub_context();
+        let app = routes(&ctx)
+            .into_iter()
+            .fold(Router::new(), |app, registration| {
+                app.merge(registration.router)
+            })
+            .with_state(ctx);
+        let id = uuid::Uuid::new_v4();
+        let removed = [
+            ("POST", format!("/posts/{id}/translate")),
+            ("POST", format!("/posts/{id}/translate/background")),
+            ("GET", format!("/posts/{id}/translate/jobs")),
+            ("GET", format!("/posts/{id}/translate/jobs/{id}")),
+            ("GET", "/ai/models".to_string()),
+        ];
+        for (method, uri) in removed {
+            let request = Request::builder()
+                .method(method)
+                .uri(&uri)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {uri}");
+        }
+    }
 }

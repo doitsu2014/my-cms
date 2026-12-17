@@ -2436,6 +2436,33 @@ mod tests {
         (status, body_text(response).await)
     }
 
+    /// The removed server-AI routes answer exactly like a path that never existed.
+    #[tokio::test]
+    async fn removed_ai_routes_answer_like_unknown_paths() {
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let services: Vec<Box<dyn DomainService>> = vec![Box::new(DomainPostService::new())];
+        let app = compose_for_test(&services, &ctx, IngressLimits::OWNER_APPROVED);
+        let writer = cms_token(&conn, WRITER_SUB).await;
+        let status_with = |method: &'static str, uri: String| {
+            let request = request(method, &uri, &[bearer(&writer)]);
+            let app = app.clone();
+            async move { app.oneshot(request).await.unwrap().status() }
+        };
+        let id = uuid::Uuid::new_v4();
+        let unknown = status_with("GET", format!("/posts/{id}/no-such-route")).await;
+        for (method, uri) in [
+            ("POST", format!("/posts/{id}/translate")),
+            ("POST", format!("/posts/{id}/translate/background")),
+            ("GET", format!("/posts/{id}/translate/jobs")),
+            ("GET", format!("/posts/{id}/translate/jobs/{id}")),
+            ("GET", "/ai/models".to_string()),
+        ] {
+            let status = status_with(method, uri.clone()).await;
+            assert_eq!(status, unknown, "{method} {uri}");
+        }
+    }
+
     /// Without a valid OAuth configuration the gateway refuses to compose (fail closed).
     #[test]
     fn missing_oauth_config_refuses_to_compose() {
