@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- MCP: `get_post` now returns `availableLanguages` and takes `language` (one translation) and `includeContent` (drop bodies); new tools `translate_post` (mutating, background AI translation) and `get_translation_job` (read-only job status). See the Tools table in `docs/features/mcp.md`.
+- MCP: `get_post` now returns `availableLanguages` and takes `language` (one translation) and `includeContent` (drop bodies). See the Tools table in `docs/features/mcp.md`.
 - MCP: new mutating tool `save_post_translation` (`id`, `language`, `title`, `content`, optional `previewContent`) saves a translation produced by the client's own AI. It creates the language or replaces the existing one (matched case-insensitively) after checking paragraph coverage and HTML structure against the source (element names limited to the source's; `on*=` handlers and `javascript:` URLs only where the source has them, by count). See `docs/features/ai-translation.md`.
 
 ### Changed
