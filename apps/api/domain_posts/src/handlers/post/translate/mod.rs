@@ -16,4 +16,6 @@ pub mod translation_validator;
 pub use translate_handler::{PostTranslateHandler, PostTranslateHandlerTrait};
 pub use translate_request::TranslatePostRequest;
 pub use translate_response::TranslatePostResponse;
-pub use translation_validator::{count_paragraph_tags, validate_paragraph_coverage};
+pub use translation_validator::{
+    count_paragraph_tags, validate_html_structure, validate_paragraph_coverage,
+};
