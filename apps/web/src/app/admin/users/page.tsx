@@ -578,7 +578,7 @@ export default function AdminUsersListPage() {
               undone.
             </p>
             <div className="modal-action">
-              <button type="button" className="btn btn-ghost" autoFocus onClick={cancelDelete} disabled={isDeleting}>
+              <button type="button" className="btn btn-ghost" data-autofocus onClick={cancelDelete} disabled={isDeleting}>
                 Cancel
               </button>
               <button type="button" className="btn btn-error" onClick={() => void confirmDelete()} disabled={isDeleting}>

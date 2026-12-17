@@ -540,7 +540,7 @@ export default function UserForm({ id, isSelf = false, onDone, onCancel, onLoadE
               <button
                 type="button"
                 className="btn btn-ghost"
-                autoFocus
+                data-autofocus
                 onClick={() => {
                   setResetOpen(false);
                   setResetPassword('');
