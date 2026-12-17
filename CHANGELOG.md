@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - MCP: `get_post` now returns `availableLanguages` and takes `language` (one translation) and `includeContent` (drop bodies); new tools `translate_post` (mutating, background AI translation) and `get_translation_job` (read-only job status). See the Tools table in `docs/features/mcp.md`.
+- MCP: new mutating tool `save_post_translation` (`id`, `language`, `title`, `content`, optional `previewContent`) saves a translation produced by the client's own AI. It creates the language or replaces the existing one (matched case-insensitively) after checking paragraph coverage and HTML structure against the source (element names limited to the source's; `on*=` handlers and `javascript:` URLs only where the source has them, by count). See `docs/features/ai-translation.md`.
 
 ### Changed
 
@@ -33,3 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Admin **MCP connect** page shows the MCP server URL with a copy button and the `initialize` upgrade note; the **Authorization** page (`/admin/authorization`) shows errors for failed list and revoke requests.
 
 - `merge-graphql-into-posts-domain`: GraphQL endpoint moved from `/graphql/{immutable,mutable}` to `/posts/graphql/{immutable,mutable}`. The post domain (`domain_posts`) is now the sole owner of the GraphQL HTTP surface — the playground handlers and `Arc<Schema>` wiring live under `apps/api/domain_posts/src/api/post/graphql/`. The mutable mount now accepts the Supabase app roles `my-headless-cms-writer` and `my-headless-cms-administrator` (the gateway's pre-change administrator-only gate was widened to writer + administrator so all three deployment modes expose identical authorization behaviour). Operators upgrading during a deploy window should set `PUBLIC_GRAPHQL_API_URL=http://localhost:8989/posts/graphql` (or rely on the new default) and remove any reverse-proxy rewrite from the old path.
+
+### Removed
+
+- **Breaking:** server-side AI translation. The API no longer calls OpenAI and no longer needs `OPENAI_API_KEY`; the variable is removed from `.env.example` files, the docker-swarm compose file and the `my-cms-api` Helm chart. Operators: remove the deployed secret (swarm env, Helm `secretData`) and revoke the key.
+- **Breaking (HTTP):** `POST /posts/{post_id}/translate`, `POST /posts/{post_id}/translate/background`, `GET /posts/{post_id}/translate/jobs`, `GET /posts/{post_id}/translate/jobs/{job_id}` and `GET /ai/models` are removed; they now answer like any unknown path.
+- **Breaking (MCP):** the `translate_post` and `get_translation_job` tools are removed (`UNKNOWN_TOOL`); use `get_post` and `save_post_translation`.
+- Admin: the **AI Translate** and **Re-translate** buttons and their model dialogs are removed from the post form; translations are still edited by hand in the **Translations** tab.
+- Database: new post-domain migration `m20261217_000001_drop_ai_translation` drops the `translation_jobs` and `embeddings` tables (job history and embeddings are deleted; `post_translations` is untouched; the `vector` extension is kept). Take a backup before upgrading. Restore requires matching migration heads, so backups taken before this migration cannot be restored on an upgraded instance: take a fresh backup right after upgrading.

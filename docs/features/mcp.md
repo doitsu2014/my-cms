@@ -21,14 +21,13 @@ Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoT
 
 ## Tools
 
-`tools/list` returns these 14 tools. Read-only tools always run; mutating tools are refused with `MUTATIONS_FAIL_CLOSED` unless `MCP_MUTATIONS_ENABLED=true`. Every call needs a caller with the writer or administrator role.
+`tools/list` returns these 13 tools. Read-only tools always run; mutating tools are refused with `MUTATIONS_FAIL_CLOSED` unless `MCP_MUTATIONS_ENABLED=true`. Every call needs a caller with the writer or administrator role.
 
 | Tool | Kind | Purpose |
 |---|---|---|
 | `list_posts` | read-only | Newest-first page of post summaries (`published`, `limit` 1-100, `offset`); no content. |
 | `get_post` | read-only | One post by `id`: content, tags, category, publish state, `translations[]` and `availableLanguages` (sorted codes). `language` returns only that translation as `translation` (no source body, no `translations`; unknown code is `LANGUAGE_NOT_FOUND` with the available list). `includeContent: false` drops the `content` bodies (previews stay). |
 | `list_categories` | read-only | Categories (ids for `categoryId`). |
-| `get_translation_job` | read-only | One translation job by `jobId`: `status` (`pending`, `processing`, `completed`, `failed`), `progress`, `errorMessage`, `aiModel`, timestamps. |
 | `create_post` | mutating | Create a post. |
 | `edit_post` | mutating | Edit a post; only the fields given change (translations are kept). |
 | `publish_post` | mutating | Publish a post. |
@@ -38,7 +37,7 @@ Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoT
 | `rename_tag` | mutating | Rename a standalone tag. |
 | `assign_tags_to_post` | mutating | Replace a post's tags. |
 | `assign_tags_to_category` | mutating | Replace a category's tags. |
-| `translate_post` | mutating | Start a background AI translation of post `id` into `language` (e.g. `de`, `pt-BR`), server default model, an existing translation is reused, not replaced. Returns `{jobId, status: "pending"}`. Refused while a `pending`/`processing` job for the same post and language was updated in the last 15 minutes. Needs `OPENAI_API_KEY` on the server. |
+| `save_post_translation` | mutating | Save a translation you produced for post `id` in `language` (e.g. `de`, `pt-BR`; read the source with `get_post {id}`). Creates the language or replaces the existing one (matched case-insensitively). The server checks paragraph coverage and HTML structure against the source. Returns `{translationId, language, replaced}`. |
 
 ### Arguments
 
@@ -49,7 +48,6 @@ Every tool's `inputSchema` in `tools/list` names its fields and the required one
 | `list_posts` | — | `published`, `limit` (default 20, max 100), `offset` |
 | `get_post` | `id` | `language`, `includeContent` (default `true`) |
 | `list_categories` | — | — |
-| `get_translation_job` | `jobId` | — |
 | `create_post` | `title`, `content`, `categoryId` | `previewContent`, `published` (default `false`), `tagNames`, `thumbnailPaths` (default `[]`) |
 | `edit_post` | `id` | `title`, `content`, `previewContent`, `categoryId`, `published`, `tagNames`, `thumbnailPaths`, `rowVersion` |
 | `publish_post` | `id` | `rowVersion` |
@@ -58,13 +56,13 @@ Every tool's `inputSchema` in `tools/list` names its fields and the required one
 | `create_tag` | `name` | — |
 | `rename_tag` | `id`, `name` | — |
 | `assign_tags_to_post` / `assign_tags_to_category` | `id`, `tagNames` | — |
-| `translate_post` | `id`, `language` | — |
+| `save_post_translation` | `id`, `language`, `title`, `content` | `previewContent` |
 
-Edits are partial: the server reads the current record and lays the given fields over it, so an omitted `tagNames` keeps the existing tags. `rowVersion` is an optional optimistic-concurrency check; without it the current version is used. Edits never change translations (use `translate_post`). `list_posts` pages in memory after loading every post (`apps/api/domain_mcp/src/handlers/tools.rs`); fine for this CMS's size, move paging into SQL if the post count grows large.
+Edits are partial: the server reads the current record and lays the given fields over it, so an omitted `tagNames` keeps the existing tags. `rowVersion` is an optional optimistic-concurrency check; without it the current version is used. Edits never change translations (use `save_post_translation`). `list_posts` pages in memory after loading every post (`apps/api/domain_mcp/src/handlers/tools.rs`); fine for this CMS's size, move paging into SQL if the post count grows large.
 
-Translate flow: call `translate_post {id, language}`, poll `get_translation_job {jobId}` until `completed` or `failed`, then read `get_post {id, language}`.
+Translate flow: read the source with `get_post {id}`, translate it with your own AI, save it with `save_post_translation {id, language, title, previewContent, content}`, then read `get_post {id, language}`. The server calls no AI provider. Validation and replace rules: [ai-translation.md](ai-translation.md).
 
-`translate_post` sends post content to OpenAI and is **outside the scope of the current security review** in [mcp-security-review.md](mcp-security-review.md) (prepared for the earlier mutating tools). Add it to that review before enabling mutations in a shared environment.
+`save_post_translation` writes HTML that the public site renders; its threats and mitigations are the **Translation write** row of [mcp-security-review.md](mcp-security-review.md).
 
 ## Operator notes
 
