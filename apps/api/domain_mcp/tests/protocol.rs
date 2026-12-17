@@ -1026,6 +1026,14 @@ fn tools_catalog_lists_translation_tools() {
     let find = |n: &str| tools.iter().find(|t| t["name"] == n).cloned();
     assert!(find("translate_post").is_some());
     assert!(find("get_translation_job").is_some());
+    let save = find("save_post_translation").unwrap();
+    assert_eq!(
+        save["inputSchema"]["required"],
+        json!(["id", "language", "title", "content"])
+    );
+    let save_props = &save["inputSchema"]["properties"];
+    assert!(save_props.get("previewContent").is_some());
+    assert!(save_props.get("actor_email").is_none());
     let get_post = find("get_post").unwrap();
     assert!(get_post["description"]
         .as_str()
@@ -1034,7 +1042,7 @@ fn tools_catalog_lists_translation_tools() {
     let props = &get_post["inputSchema"]["properties"];
     assert!(props.get("language").is_some());
     assert!(props.get("includeContent").is_some());
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 15);
 }
 
 #[tokio::test]
@@ -1397,5 +1405,337 @@ async fn translate_post_failure_marks_job_failed() {
         "{job}"
     );
     restore_openai(prev_ai);
+    restore_mutations_flag(previous);
+}
+
+// ---- save_post_translation ----
+
+/// `seed_post` with controlled source HTML (its default "Hello world" has no elements).
+async fn seed_html_post(conn: &DatabaseConnection, content: &str) -> uuid::Uuid {
+    use domain_posts::entities::posts;
+    use sea_orm::{ActiveModelTrait, Set};
+    let id = seed_post(conn).await;
+    posts::ActiveModel {
+        id: Set(id),
+        content: Set(content.into()),
+        ..Default::default()
+    }
+    .update(conn)
+    .await
+    .unwrap();
+    id
+}
+
+async fn translation_rows(
+    conn: &DatabaseConnection,
+    post_id: uuid::Uuid,
+) -> Vec<domain_posts::entities::post_translations::Model> {
+    use domain_posts::entities::post_translations::{Column, Entity};
+    use sea_orm::{ColumnTrait, QueryFilter, QueryOrder};
+    Entity::find()
+        .filter(Column::PostId.eq(post_id))
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await
+        .unwrap()
+}
+
+async fn count_translations(conn: &DatabaseConnection) -> u64 {
+    domain_posts::entities::post_translations::Entity::find()
+        .count(conn)
+        .await
+        .unwrap()
+}
+
+const THREE_PART_SOURCE: &str = "<p>One</p><p>Two</p><h2>H</h2>";
+
+fn save_args(id: uuid::Uuid, language: &str, content: &str) -> Value {
+    json!({
+        "id": id,
+        "language": language,
+        "title": "Neuer Titel",
+        "previewContent": "Neue Vorschau",
+        "content": content
+    })
+}
+
+#[tokio::test]
+async fn save_post_translation_creates_and_is_public() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, THREE_PART_SOURCE).await;
+    let (_, source) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    assert_eq!(result_json(&source)["content"], THREE_PART_SOURCE);
+
+    let content = "<p>Eins</p><p>Zwei</p><h2>H</h2>";
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "save_post_translation",
+        save_args(id, "de", content),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let saved = result_json(&body);
+    assert_eq!(saved["language"], "de");
+    assert_eq!(saved["replaced"], false);
+    assert!(saved["translationId"].is_string(), "{saved}");
+
+    let (_, got) = call_json(
+        &app,
+        &access,
+        "get_post",
+        json!({"id": id, "language": "de"}),
+    )
+    .await;
+    let translation = &result_json(&got)["translation"];
+    assert_eq!(translation["title"], "Neuer Titel");
+    assert_eq!(translation["previewContent"], "Neue Vorschau");
+    assert_eq!(translation["content"], content);
+
+    let public =
+        domain_posts::domain::graphql::contribute_post_schema(conn.clone(), None, None, false)
+            .unwrap();
+    let query = format!(
+        r#"{{ postTranslations(filters: {{ postId: {{ eq: "{id}" }}, languageCode: {{ eq: "de" }} }}) {{ nodes {{ title content }} }} }}"#
+    );
+    let response = public.execute(query.as_str()).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().unwrap();
+    assert_eq!(
+        data["postTranslations"]["nodes"],
+        json!([{"title": "Neuer Titel", "content": content}])
+    );
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_replaces_existing_language() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "vi").await;
+    let seeded_id = translation_rows(&conn, id).await[0].id;
+
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "save_post_translation",
+        save_args(id, "VI", "Xin chao"),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let saved = result_json(&body);
+    assert_eq!(saved["replaced"], true);
+    assert_eq!(saved["translationId"], seeded_id.to_string());
+
+    let rows = translation_rows(&conn, id).await;
+    let vi: Vec<_> = rows
+        .iter()
+        .filter(|r| r.language_code.to_lowercase() == "vi")
+        .collect();
+    assert_eq!(vi.len(), 1);
+    assert_eq!(vi[0].id, seeded_id);
+    assert_eq!(vi[0].language_code, "vi");
+    assert_eq!(vi[0].content, "Xin chao");
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_case_duplicates_updates_first_by_id() {
+    use domain_posts::entities::post_translations;
+    use sea_orm::{ActiveModelTrait, Set};
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    for (n, lang) in [(1u128, "DE"), (2u128, "de")] {
+        post_translations::ActiveModel {
+            id: Set(uuid::Uuid::from_u128(n)),
+            post_id: Set(id),
+            language_code: Set(lang.into()),
+            title: Set(format!("{lang} title")),
+            slug: Set(format!("{lang}-{id}")),
+            preview_content: Set(format!("{lang} preview")),
+            content: Set(format!("{lang} content")),
+        }
+        .insert(&conn)
+        .await
+        .unwrap();
+    }
+    let before = translation_rows(&conn, id).await;
+
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "save_post_translation",
+        save_args(id, "de", "Neu"),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    assert_eq!(
+        result_json(&body)["translationId"],
+        uuid::Uuid::from_u128(1).to_string()
+    );
+
+    let after = translation_rows(&conn, id).await;
+    assert_eq!(after[0].language_code, "DE");
+    assert_eq!(after[0].content, "Neu");
+    assert_eq!(after[1], before[1]);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_rejects_low_paragraph_coverage() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, "<p>1</p><p>2</p><p>3</p><p>4</p><p>5</p><p>6</p>").await;
+    seed_translation(&conn, id, "de").await;
+    let before = translation_rows(&conn, id).await;
+
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "save_post_translation",
+        save_args(id, "de", "<p>a</p><p>b</p>"),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    assert!(
+        result_text(&body).contains("translated content has 2"),
+        "{body}"
+    );
+    assert_eq!(translation_rows(&conn, id).await, before);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_rejects_new_tags_and_handlers() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, THREE_PART_SOURCE).await;
+    seed_translation(&conn, id, "de").await;
+    let before = translation_rows(&conn, id).await;
+    let count_before = count_translations(&conn).await;
+
+    for content in [
+        "<p>Eins</p><p>Zwei</p><h2>H</h2><script>alert(1)</script>",
+        r#"<p onclick="alert(1)">Eins</p><p>Zwei</p><h2>H</h2>"#,
+        "<p>javascript:alert(1)</p><p>Zwei</p><h2>H</h2>",
+    ] {
+        let (_, body) = call_json(
+            &app,
+            &access,
+            "save_post_translation",
+            save_args(id, "de", content),
+        )
+        .await;
+        assert_eq!(body["result"]["isError"], true, "{content}: {body}");
+        assert!(result_text(&body).contains("translation"), "{body}");
+    }
+    assert_eq!(count_translations(&conn).await, count_before);
+    assert_eq!(translation_rows(&conn, id).await, before);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_invalid_args_write_nothing() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    let before = count_translations(&conn).await;
+    let valid = save_args(id, "de", "Hallo");
+    let with = |field: &str, value: Value| {
+        let mut args = valid.clone();
+        args[field] = value;
+        args
+    };
+    let without = |field: &str| {
+        let mut args = valid.clone();
+        args.as_object_mut().unwrap().remove(field);
+        args
+    };
+    let cases = [
+        ("empty title", with("title", json!("")), "DOMAIN"),
+        (
+            "whitespace content",
+            with("content", json!("  \n ")),
+            "DOMAIN",
+        ),
+        ("missing title", without("title"), "VALIDATION"),
+        ("missing content", without("content"), "VALIDATION"),
+        ("language x", with("language", json!("x")), "VALIDATION"),
+        (
+            "language de_DE",
+            with("language", json!("de_DE")),
+            "VALIDATION",
+        ),
+        ("non-uuid id", with("id", json!("not-a-uuid")), "VALIDATION"),
+        (
+            "unknown post",
+            with("id", json!(uuid::Uuid::new_v4())),
+            "DOMAIN",
+        ),
+    ];
+    for (case, args, code) in cases {
+        let (_, body) = call_json(&app, &access, "save_post_translation", args).await;
+        assert_eq!(body["result"]["isError"], true, "{case}: {body}");
+        assert!(result_text(&body).starts_with(code), "{case}: {body}");
+        assert_eq!(count_translations(&conn).await, before, "{case}");
+    }
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_fail_closed_when_flag_unset_or_false() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    for flag in [None, Some("false")] {
+        set_mutations_flag(flag);
+        let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+        let id = seed_post(&conn).await;
+        seed_translation(&conn, id, "de").await;
+        let before = translation_rows(&conn, id).await;
+        let (_, body) = call_json(
+            &app,
+            &access,
+            "save_post_translation",
+            save_args(id, "de", "Hallo"),
+        )
+        .await;
+        assert_eq!(body["result"]["isError"], true, "{flag:?}: {body}");
+        assert!(
+            result_text(&body).starts_with("MUTATIONS_FAIL_CLOSED"),
+            "{flag:?}: {body}"
+        );
+        assert_eq!(translation_rows(&conn, id).await, before);
+        let (_, got) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+        assert_eq!(got["result"]["isError"], false, "{got}");
+    }
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn save_post_translation_denied_without_writer_role() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec!["authenticated"]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    let before = translation_rows(&conn, id).await;
+    let res = oneshot_tool(
+        &app,
+        &access,
+        "save_post_translation",
+        save_args(id, "de", "Hallo"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(translation_rows(&conn, id).await, before);
     restore_mutations_flag(previous);
 }

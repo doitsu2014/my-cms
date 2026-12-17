@@ -8,11 +8,13 @@
 //! entity set moves to `domain_posts::entities` in Task 4.6.
 
 pub mod jobs;
+pub mod save;
 pub mod translate_handler;
 pub mod translate_request;
 pub mod translate_response;
 pub mod translation_validator;
 
+pub use save::{save_post_translation, SavePostTranslationRequest, SavedPostTranslation};
 pub use translate_handler::{PostTranslateHandler, PostTranslateHandlerTrait};
 pub use translate_request::TranslatePostRequest;
 pub use translate_response::TranslatePostResponse;

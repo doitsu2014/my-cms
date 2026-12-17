@@ -1,11 +1,11 @@
 use domain_interface::{AuthenticatedActor, DomainContext};
 use domain_posts::commands::{
-    create_standalone_tag, get_translation_job, rename_standalone_tag, start_translation_job,
-    AppError, CategoryCreateHandler, CategoryCreateHandlerTrait, CategoryModifyHandler,
-    CategoryModifyHandlerTrait, CategoryReadHandler, CategoryReadHandlerTrait,
-    CreateCategoryRequest, CreatePostRequest, ModifyCategoryRequest, ModifyPostRequest,
-    PostCreateHandler, PostCreateHandlerTrait, PostModifyHandler, PostModifyHandlerTrait,
-    PostReadHandler, PostReadHandlerTrait,
+    create_standalone_tag, get_translation_job, rename_standalone_tag, save_post_translation,
+    start_translation_job, AppError, CategoryCreateHandler, CategoryCreateHandlerTrait,
+    CategoryModifyHandler, CategoryModifyHandlerTrait, CategoryReadHandler,
+    CategoryReadHandlerTrait, CreateCategoryRequest, CreatePostRequest, ModifyCategoryRequest,
+    ModifyPostRequest, PostCreateHandler, PostCreateHandlerTrait, PostModifyHandler,
+    PostModifyHandlerTrait, PostReadHandler, PostReadHandlerTrait, SavePostTranslationRequest,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -69,6 +69,7 @@ pub fn catalog() -> Vec<Value> {
         tool("assign_tags_to_post", "Replace a post's tags (transactional with update)", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"])),
         tool("assign_tags_to_category", "Replace a category's tags", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"])),
         tool("translate_post", "Start an AI translation of a post into a language (background job, server default model; an existing translation for that language is reused, not replaced). Returns jobId; poll get_translation_job.", obj(json!({"id": id, "language": {"type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"}}), &["id", "language"])),
+        tool("save_post_translation", "Save a translation of a post that you produced (read the source with get_post {id}). Creates the language or replaces the existing one. The server checks paragraph coverage and HTML structure against the source.", obj(json!({"id": id, "language": {"type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"}, "title": {"type": "string"}, "previewContent": {"type": "string"}, "content": {"type": "string"}}), &["id", "language", "title", "content"])),
         tool("get_translation_job", "Read a translation job: status pending|processing|completed|failed, progress and errorMessage.", obj(json!({"jobId": id}), &["jobId"])),
     ]
 }
@@ -121,6 +122,7 @@ pub async fn call(
         "edit_category" | "assign_tags_to_category" => mutate_edit_category(ctx, actor, args).await,
         "create_tag" => mutate_create_tag(ctx, actor, args).await,
         "rename_tag" => mutate_rename_tag(ctx, actor, args).await,
+        "save_post_translation" => mutate_save_translation(ctx, actor, args).await,
         other => err("UNKNOWN_TOOL", &format!("unknown tool {other}")),
     }
 }
@@ -266,8 +268,8 @@ fn post_view(mut post: Value, args: &Value) -> Result<Value, Value> {
     Ok(post)
 }
 
-/// Same rule as the `translate_post` schema pattern `^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`.
-/// Trust boundary: the code goes into the OpenAI prompt.
+/// Same rule as the `save_post_translation` schema pattern `^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`.
+/// Trust boundary: the code is stored and appears in public URLs.
 fn valid_language(s: &str) -> bool {
     let mut parts = s.split('-');
     let first_ok = parts
@@ -448,6 +450,50 @@ async fn mutate_rename_tag(ctx: &DomainContext, actor: &AuthenticatedActor, args
     };
     match rename_standalone_tag(ctx.conn.as_ref(), id, name, actor.email.clone()).await {
         Ok(id) => ok(&id.to_string()),
+        Err(e) => app_err(e),
+    }
+}
+
+async fn mutate_save_translation(
+    ctx: &DomainContext,
+    actor: &AuthenticatedActor,
+    args: Value,
+) -> Value {
+    let post_id = match arg_id(&args) {
+        Ok(id) => id,
+        Err(e) => return e,
+    };
+    let Some(language) = args
+        .get("language")
+        .and_then(Value::as_str)
+        .filter(|l| valid_language(l))
+    else {
+        return err("VALIDATION", "language (e.g. de, vi, pt-BR) required");
+    };
+    let text = |field: &str| args.get(field).and_then(Value::as_str).map(str::to_string);
+    let (Some(title), Some(content)) = (text("title"), text("content")) else {
+        return err("VALIDATION", "title and content (strings) required");
+    };
+    let req = SavePostTranslationRequest {
+        post_id,
+        language_code: language.to_string(),
+        title,
+        preview_content: text("previewContent"),
+        content,
+    };
+    match save_post_translation(
+        ctx.conn.as_ref(),
+        req,
+        actor.email.clone().unwrap_or_default(),
+    )
+    .await
+    {
+        Ok(saved) => ok(&json!({
+            "translationId": saved.translation_id,
+            "language": saved.language_code,
+            "replaced": saved.replaced
+        })
+        .to_string()),
         Err(e) => app_err(e),
     }
 }

@@ -19,4 +19,7 @@ pub use crate::handlers::post::modify::{
 };
 pub use crate::handlers::post::read::{PostReadHandler, PostReadHandlerTrait};
 pub use crate::handlers::post::translate::jobs::{get_translation_job, start_translation_job};
+pub use crate::handlers::post::translate::save::{
+    save_post_translation, SavePostTranslationRequest, SavedPostTranslation,
+};
 pub use crate::handlers::tag_helper::{create_standalone_tag, rename_standalone_tag};
