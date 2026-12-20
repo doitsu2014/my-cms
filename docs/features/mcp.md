@@ -74,10 +74,29 @@ Writes need `MCP_MUTATIONS_ENABLED=true`, which is allowed only after the named 
 
 ## Diagnosing "get_post returns basic fields" / "cannot edit"
 
-- (a) Version: confirm the running image or tag is a build that includes #77 and #78 (full `get_post`, `save_post_translation`).
-- (b) `MUTATIONS_FAIL_CLOSED` means the mutation flag is off; see the sign-off rule above.
-- (c) Reconnect or refresh the connector so the client fetches `tools/list` again, and enable the write tools in the client. For large posts use `includeContent: false` or `language`.
-- (d) Report anything still wrong as a new intent.
+Run the five requests below against the deployment in question, then read the outcome table. Use a non-production deployment, or production only after the sign-off in [mcp-security-review.md](mcp-security-review.md). The token comes from the environment, never from this page: `export MCP_TOKEN=<access token>`, `export MCP_URL=<MCP_RESOURCE_URL>`, `export POST_ID=<post uuid>`, `export ROW_VERSION=<rowVersion from step 3>`, `export CONTENT=<full revised body, JSON-safe text>`. Step 4 is a write; it only changes data when the mutation flag is on.
+
+```sh
+call() { curl -sS "$MCP_URL" -H "Authorization: Bearer $MCP_TOKEN" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$1"; echo; }
+
+# 1. initialize: note serverInfo.version
+call '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"diag","version":"0"}}}'
+# 2. tools/list: every tool should carry annotations; edit_post should be listed
+call '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+# 3. get_post: expect content, previewContent, rowVersion, translations, availableLanguages
+call "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_post\",\"arguments\":{\"id\":\"$POST_ID\"}}}"
+# 4. edit_post: sends CONTENT as the whole body and ROW_VERSION from step 3
+call "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"edit_post\",\"arguments\":{\"id\":\"$POST_ID\",\"content\":\"$CONTENT\",\"rowVersion\":$ROW_VERSION}}}"
+# 5. get_post again: content should equal $CONTENT and rowVersion should be one higher
+call "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get_post\",\"arguments\":{\"id\":\"$POST_ID\"}}}"
+```
+
+| What you see | Cause | Action |
+|---|---|---|
+| (a) `serverInfo.version` or the image tag predates #77/#78, or step 3 has no `availableLanguages` | Old build | Upgrade the image to a build that includes #77 and #78 (full `get_post`, `save_post_translation`). |
+| (b) Step 4 returns `MUTATIONS_FAIL_CLOSED` | Mutation flag off | Expected until the named human sign-off in [mcp-security-review.md](mcp-security-review.md); only then set `MCP_MUTATIONS_ENABLED=true`. |
+| (c) Steps 3 to 5 show the full post and the saved content, but the client shows less | Client side | Reconnect or refresh the connector so it fetches `tools/list` again, and enable the write tools in the client. For large posts use `includeContent: false` or `language`. |
+| (d) Anything else (other errors, step 5 does not show the change) | Not explained here | Open a new intent with the recorded responses. |
 
 ## Operator notes
 
