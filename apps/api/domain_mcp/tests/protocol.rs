@@ -1451,3 +1451,222 @@ async fn save_post_translation_denied_without_writer_role() {
     assert_eq!(translation_rows(&conn, id).await, before);
     restore_mutations_flag(previous);
 }
+
+// ---- get_post / edit_post contract for AI harnesses ----
+
+async fn post_row(
+    conn: &DatabaseConnection,
+    id: uuid::Uuid,
+) -> domain_posts::entities::posts::Model {
+    domain_posts::entities::posts::Entity::find_by_id(id)
+        .one(conn)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn get_post_returns_full_post_fields() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    let category_id = post_row(&conn, id).await.category_id;
+    seed_translation(&conn, id, "vi").await;
+    seed_translation(&conn, id, "de").await;
+    let (_, edited) = call_json(
+        &app,
+        &access,
+        "edit_post",
+        json!({"id": id, "tagNames": ["alpha"]}),
+    )
+    .await;
+    assert_eq!(edited["result"]["isError"], false, "{edited}");
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let post = result_json(&body);
+    assert!(!post["content"].as_str().unwrap().is_empty());
+    assert!(!post["previewContent"].as_str().unwrap().is_empty());
+    assert_eq!(post["tagNames"], json!(["alpha"]));
+    assert_eq!(post["categoryId"], json!(category_id));
+    assert!(post["published"].is_boolean());
+    assert!(post["rowVersion"].is_i64());
+    assert_eq!(post["translations"].as_array().unwrap().len(), 2);
+    assert_eq!(post["availableLanguages"], json!(["de", "vi"]));
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn edit_post_content_round_trips_through_get_post() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    let (_, before) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let before = result_json(&before);
+    let (_, edited) = call_json(
+        &app,
+        &access,
+        "edit_post",
+        json!({"id": id, "content": "<p>Revised body</p>", "rowVersion": before["rowVersion"]}),
+    )
+    .await;
+    assert_eq!(edited["result"]["isError"], false, "{edited}");
+    let (_, after) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let after = result_json(&after);
+    assert_eq!(after["content"], "<p>Revised body</p>");
+    assert_eq!(
+        after["rowVersion"].as_i64().unwrap(),
+        before["rowVersion"].as_i64().unwrap() + 1
+    );
+    assert_eq!(after["title"], before["title"]);
+    assert_eq!(after["tagNames"], before["tagNames"]);
+    assert_eq!(after["categoryId"], before["categoryId"]);
+    assert_eq!(after["translations"].as_array().unwrap().len(), 1);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn edit_post_current_row_version_succeeds_and_stale_is_rejected() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    let (_, first) = call_json(
+        &app,
+        &access,
+        "edit_post",
+        json!({"id": id, "content": "first", "rowVersion": 1}),
+    )
+    .await;
+    assert_eq!(first["result"]["isError"], false, "{first}");
+    let (_, stale) = call_json(
+        &app,
+        &access,
+        "edit_post",
+        json!({"id": id, "content": "second", "rowVersion": 1}),
+    )
+    .await;
+    assert_eq!(stale["result"]["isError"], true, "{stale}");
+    assert!(
+        result_text(&stale).contains("Row version is not matched"),
+        "{stale}"
+    );
+    assert_eq!(post_row(&conn, id).await.content, "first");
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn edit_post_fail_closed_when_flag_unset_or_false() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    for flag in [None, Some("false")] {
+        set_mutations_flag(flag);
+        let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+        let id = seed_post(&conn).await;
+        let before = post_row(&conn, id).await;
+        let (_, body) = call_json(
+            &app,
+            &access,
+            "edit_post",
+            json!({"id": id, "content": "changed"}),
+        )
+        .await;
+        assert_eq!(body["result"]["isError"], true, "{flag:?}: {body}");
+        assert!(
+            result_text(&body).starts_with("MUTATIONS_FAIL_CLOSED"),
+            "{flag:?}: {body}"
+        );
+        let after = post_row(&conn, id).await;
+        assert_eq!(after.content, before.content);
+        assert_eq!(after.row_version, before.row_version);
+    }
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn edit_post_denied_without_writer_role() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec!["authenticated"]).await;
+    let id = seed_post(&conn).await;
+    let before = post_row(&conn, id).await;
+    let res = oneshot_tool(
+        &app,
+        &access,
+        "edit_post",
+        json!({"id": id, "content": "changed"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(post_row(&conn, id).await, before);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn edit_post_rejects_translations_argument() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    seed_translation(&conn, id, "vi").await;
+    let before = post_row(&conn, id).await;
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "edit_post",
+        json!({"id": id, "translations": []}),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    assert!(result_text(&body).starts_with("VALIDATION"), "{body}");
+    assert_eq!(count_translations(&conn).await, 2);
+    assert_eq!(post_row(&conn, id).await.row_version, before.row_version);
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn edit_post_ignores_unadvertised_fields() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    let (_, got) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let mut args = result_json(&got);
+    let before = post_row(&conn, id).await;
+    let slug = args["slug"].clone();
+    let args_obj = args.as_object_mut().unwrap();
+    args_obj.remove("translations");
+    args_obj.insert("content".into(), json!("echoed and changed"));
+    args_obj.insert("createdBy".into(), json!("attacker"));
+    let (_, body) = call_json(&app, &access, "edit_post", args).await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let after = post_row(&conn, id).await;
+    assert_eq!(after.content, "echoed and changed");
+    assert_eq!(after.created_by, before.created_by);
+    assert_eq!(after.title, before.title);
+    assert_eq!(after.slug, before.slug);
+    assert_eq!(slug, json!(before.slug));
+    assert_eq!(count_translations(&conn).await, 1);
+    restore_mutations_flag(previous);
+}
+
+#[test]
+fn tools_catalog_has_annotations() {
+    let tools = domain_mcp::handlers::tools::catalog();
+    for t in &tools {
+        let name = t["name"].as_str().unwrap();
+        let hint = &t["annotations"]["readOnlyHint"];
+        assert!(hint.is_boolean(), "{name}: readOnlyHint missing: {t}");
+        let expected = ["list_posts", "get_post", "list_categories"].contains(&name);
+        assert_eq!(hint.as_bool().unwrap(), expected, "{name}");
+    }
+    let edit = tools.iter().find(|t| t["name"] == "edit_post").unwrap();
+    assert_eq!(edit["annotations"]["destructiveHint"], true);
+    let description = edit["description"].as_str().unwrap();
+    assert!(description.contains("rowVersion"));
+    assert!(description.contains("save_post_translation"));
+}
