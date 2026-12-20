@@ -12,6 +12,18 @@ use uuid::Uuid;
 
 const LIST_DEFAULT: usize = 20;
 const LIST_MAX: usize = 100;
+/// Fields `edit_post` advertises; anything else the caller sends is dropped.
+const EDIT_POST_FIELDS: &[&str] = &[
+    "id",
+    "title",
+    "content",
+    "previewContent",
+    "categoryId",
+    "published",
+    "tagNames",
+    "thumbnailPaths",
+    "rowVersion",
+];
 
 pub fn catalog() -> Vec<Value> {
     let id = json!({"type": "string", "format": "uuid"});
@@ -301,9 +313,27 @@ async fn mutate_create_post(ctx: &DomainContext, actor: &AuthenticatedActor, arg
     }
 }
 
+/// Keeps only the allowed keys of an object argument.
+fn pick_fields(args: &Value, allowed: &[&str]) -> Value {
+    let picked = args
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| allowed.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    Value::Object(picked)
+}
+
 async fn mutate_edit_post(ctx: &DomainContext, actor: &AuthenticatedActor, args: Value) -> Value {
+    if args.get("translations").is_some() {
+        return err(
+            "VALIDATION",
+            "edit_post does not change translations; use save_post_translation",
+        );
+    }
     let merged = match current_post(ctx, &args).await {
-        Ok(post) => overlay(post, &args),
+        Ok(post) => overlay(post, &pick_fields(&args, EDIT_POST_FIELDS)),
         Err(e) => return e,
     };
     let Ok(body) = serde_json::from_value::<ModifyPostRequest>(merged) else {
