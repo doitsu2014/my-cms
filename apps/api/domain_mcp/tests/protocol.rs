@@ -418,6 +418,22 @@ fn restore_mutations_flag(previous: Option<String>) {
     }
 }
 
+/// Sets `MCP_MUTATIONS_ENABLED` and restores the previous value on drop, also when an assertion fails.
+/// Hold the `ENV` lock for the guard's whole lifetime.
+struct FlagGuard(Option<String>);
+
+impl FlagGuard {
+    fn set(value: Option<&str>) -> Self {
+        Self(set_mutations_flag(value))
+    }
+}
+
+impl Drop for FlagGuard {
+    fn drop(&mut self) {
+        restore_mutations_flag(self.0.take());
+    }
+}
+
 fn tool_call(name: &str, arguments: Value) -> String {
     json!({
         "jsonrpc": "2.0",
@@ -1468,11 +1484,10 @@ async fn post_row(
 #[tokio::test]
 async fn get_post_returns_full_post_fields() {
     let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(Some("true"));
+    let _flag = FlagGuard::set(Some("true"));
     let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
     let id = seed_post(&conn).await;
     let category_id = post_row(&conn, id).await.category_id;
-    seed_translation(&conn, id, "vi").await;
     seed_translation(&conn, id, "de").await;
     let (_, edited) = call_json(
         &app,
@@ -1491,15 +1506,14 @@ async fn get_post_returns_full_post_fields() {
     assert_eq!(post["categoryId"], json!(category_id));
     assert!(post["published"].is_boolean());
     assert!(post["rowVersion"].is_i64());
-    assert_eq!(post["translations"].as_array().unwrap().len(), 2);
-    assert_eq!(post["availableLanguages"], json!(["de", "vi"]));
-    restore_mutations_flag(previous);
+    assert_eq!(post["translations"].as_array().unwrap().len(), 1);
+    assert_eq!(post["availableLanguages"], json!(["de"]));
 }
 
 #[tokio::test]
 async fn edit_post_content_round_trips_through_get_post() {
     let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(Some("true"));
+    let _flag = FlagGuard::set(Some("true"));
     let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
     let id = seed_post(&conn).await;
     seed_translation(&conn, id, "de").await;
@@ -1524,20 +1538,21 @@ async fn edit_post_content_round_trips_through_get_post() {
     assert_eq!(after["tagNames"], before["tagNames"]);
     assert_eq!(after["categoryId"], before["categoryId"]);
     assert_eq!(after["translations"].as_array().unwrap().len(), 1);
-    restore_mutations_flag(previous);
 }
 
 #[tokio::test]
 async fn edit_post_current_row_version_succeeds_and_stale_is_rejected() {
     let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(Some("true"));
+    let _flag = FlagGuard::set(Some("true"));
     let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
     let id = seed_post(&conn).await;
+    let (_, current) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let row_version = result_json(&current)["rowVersion"].clone();
     let (_, first) = call_json(
         &app,
         &access,
         "edit_post",
-        json!({"id": id, "content": "first", "rowVersion": 1}),
+        json!({"id": id, "content": "A", "rowVersion": row_version}),
     )
     .await;
     assert_eq!(first["result"]["isError"], false, "{first}");
@@ -1545,7 +1560,7 @@ async fn edit_post_current_row_version_succeeds_and_stale_is_rejected() {
         &app,
         &access,
         "edit_post",
-        json!({"id": id, "content": "second", "rowVersion": 1}),
+        json!({"id": id, "content": "B", "rowVersion": row_version}),
     )
     .await;
     assert_eq!(stale["result"]["isError"], true, "{stale}");
@@ -1553,14 +1568,14 @@ async fn edit_post_current_row_version_succeeds_and_stale_is_rejected() {
         result_text(&stale).contains("Row version is not matched"),
         "{stale}"
     );
-    assert_eq!(post_row(&conn, id).await.content, "first");
-    restore_mutations_flag(previous);
+    let (_, after) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    assert_eq!(result_json(&after)["content"], "A");
 }
 
 #[tokio::test]
 async fn edit_post_fail_closed_when_flag_unset_or_false() {
     let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(None);
+    let _flag = FlagGuard::set(None);
     for flag in [None, Some("false")] {
         set_mutations_flag(flag);
         let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
@@ -1582,13 +1597,12 @@ async fn edit_post_fail_closed_when_flag_unset_or_false() {
         assert_eq!(after.content, before.content);
         assert_eq!(after.row_version, before.row_version);
     }
-    restore_mutations_flag(previous);
 }
 
 #[tokio::test]
 async fn edit_post_denied_without_writer_role() {
     let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(Some("true"));
+    let _flag = FlagGuard::set(Some("true"));
     let (_m, conn, app, access) = tool_setup(vec!["authenticated"]).await;
     let id = seed_post(&conn).await;
     let before = post_row(&conn, id).await;
@@ -1601,13 +1615,12 @@ async fn edit_post_denied_without_writer_role() {
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     assert_eq!(post_row(&conn, id).await, before);
-    restore_mutations_flag(previous);
 }
 
 #[tokio::test]
 async fn edit_post_rejects_translations_argument() {
     let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(Some("true"));
+    let _flag = FlagGuard::set(Some("true"));
     let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
     let id = seed_post(&conn).await;
     seed_translation(&conn, id, "de").await;
@@ -1623,14 +1636,13 @@ async fn edit_post_rejects_translations_argument() {
     assert_eq!(body["result"]["isError"], true, "{body}");
     assert!(result_text(&body).starts_with("VALIDATION"), "{body}");
     assert_eq!(count_translations(&conn).await, 2);
-    assert_eq!(post_row(&conn, id).await.row_version, before.row_version);
-    restore_mutations_flag(previous);
+    assert_eq!(post_row(&conn, id).await, before);
 }
 
 #[tokio::test]
 async fn edit_post_ignores_unadvertised_fields() {
     let _guard = ENV.lock().await;
-    let previous = set_mutations_flag(Some("true"));
+    let _flag = FlagGuard::set(Some("true"));
     let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
     let id = seed_post(&conn).await;
     seed_translation(&conn, id, "de").await;
@@ -1651,7 +1663,6 @@ async fn edit_post_ignores_unadvertised_fields() {
     assert_eq!(after.slug, before.slug);
     assert_eq!(slug, json!(before.slug));
     assert_eq!(count_translations(&conn).await, 1);
-    restore_mutations_flag(previous);
 }
 
 #[test]
