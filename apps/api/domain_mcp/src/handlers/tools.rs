@@ -38,9 +38,9 @@ pub fn catalog() -> Vec<Value> {
                 "limit": {"type": "integer", "minimum": 1, "maximum": LIST_MAX},
                 "offset": {"type": "integer", "minimum": 0}
             }
-        })),
-        tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}}), &["id"])),
-        tool("list_categories", "List categories (use an id as categoryId for create_post)", json!({"type": "object", "properties": {}})),
+        }), read_only()),
+        tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies. Use rowVersion from this result when calling edit_post.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}}), &["id"]), read_only()),
+        tool("list_categories", "List categories (use an id as categoryId for create_post)", json!({"type": "object", "properties": {}}), read_only()),
         tool("create_post", "Create a post", obj(json!({
             "title": {"type": "string"},
             "content": {"type": "string"},
@@ -49,8 +49,8 @@ pub fn catalog() -> Vec<Value> {
             "published": {"type": "boolean", "default": false},
             "tagNames": tags,
             "thumbnailPaths": {"type": "array", "items": {"type": "string"}, "default": []}
-        }), &["title", "content", "categoryId"])),
-        tool("edit_post", "Edit a post; only the fields given change", obj(json!({
+        }), &["title", "content", "categoryId"]), write(false, false)),
+        tool("edit_post", "Edit a post's source-language fields; only the fields given change. content replaces the whole body: read it with get_post, revise, and send the full text. Pass rowVersion from get_post so a concurrent edit is rejected instead of overwritten. Translations are not edited here; use save_post_translation.", obj(json!({
             "id": id,
             "title": {"type": "string"},
             "content": {"type": "string"},
@@ -60,14 +60,14 @@ pub fn catalog() -> Vec<Value> {
             "tagNames": tags,
             "thumbnailPaths": {"type": "array", "items": {"type": "string"}},
             "rowVersion": row_version
-        }), &["id"])),
-        tool("publish_post", "Publish a post", obj(json!({"id": id, "rowVersion": row_version}), &["id"])),
+        }), &["id"]), write(true, true)),
+        tool("publish_post", "Publish a post", obj(json!({"id": id, "rowVersion": row_version}), &["id"]), write(false, true)),
         tool("create_category", "Create a category", obj(json!({
             "displayName": {"type": "string"},
             "categoryType": category_type,
             "parentId": id,
             "tagNames": tags
-        }), &["displayName", "categoryType"])),
+        }), &["displayName", "categoryType"]), write(false, false)),
         tool("edit_category", "Edit a category; only the fields given change", obj(json!({
             "id": id,
             "displayName": {"type": "string"},
@@ -75,12 +75,12 @@ pub fn catalog() -> Vec<Value> {
             "parentId": id,
             "tagNames": tags,
             "rowVersion": row_version
-        }), &["id"])),
-        tool("create_tag", "Standalone tag create (trim + case-insensitive unique)", obj(json!({"name": {"type": "string"}}), &["name"])),
-        tool("rename_tag", "Standalone tag rename", obj(json!({"id": id, "name": {"type": "string"}}), &["id", "name"])),
-        tool("assign_tags_to_post", "Replace a post's tags (transactional with update)", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"])),
-        tool("assign_tags_to_category", "Replace a category's tags", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"])),
-        tool("save_post_translation", "Save a translation of a post that you produced (read the source with get_post {id}). Creates the language or replaces the existing one. The server checks paragraph coverage and HTML structure against the source.", obj(json!({"id": id, "language": {"type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"}, "title": {"type": "string"}, "previewContent": {"type": "string"}, "content": {"type": "string"}}), &["id", "language", "title", "content"])),
+        }), &["id"]), write(true, true)),
+        tool("create_tag", "Standalone tag create (trim + case-insensitive unique)", obj(json!({"name": {"type": "string"}}), &["name"]), write(false, false)),
+        tool("rename_tag", "Standalone tag rename", obj(json!({"id": id, "name": {"type": "string"}}), &["id", "name"]), write(true, true)),
+        tool("assign_tags_to_post", "Replace a post's tags (transactional with update)", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"]), write(true, true)),
+        tool("assign_tags_to_category", "Replace a category's tags", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"]), write(true, true)),
+        tool("save_post_translation", "Save a translation of a post that you produced (read the source with get_post {id}). Creates the language or replaces the existing one. The server checks paragraph coverage and HTML structure against the source.", obj(json!({"id": id, "language": {"type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"}, "title": {"type": "string"}, "previewContent": {"type": "string"}, "content": {"type": "string"}}), &["id", "language", "title", "content"]), write(true, true)),
     ]
 }
 
@@ -88,11 +88,26 @@ fn obj(properties: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": properties, "required": required})
 }
 
-fn tool(name: &str, description: &str, input_schema: Value) -> Value {
+fn tool(name: &str, description: &str, input_schema: Value, annotations: Value) -> Value {
     json!({
         "name": name,
         "description": description,
-        "inputSchema": input_schema
+        "inputSchema": input_schema,
+        "annotations": annotations
+    })
+}
+
+fn read_only() -> Value {
+    json!({"readOnlyHint": true})
+}
+
+/// Write-tool hints. `idempotent` means repeating the same call leaves the same end state;
+/// `edit_post` without `rowVersion` is last-writer-wins but still idempotent in effect.
+fn write(destructive: bool, idempotent: bool) -> Value {
+    json!({
+        "readOnlyHint": false,
+        "destructiveHint": destructive,
+        "idempotentHint": idempotent
     })
 }
 
