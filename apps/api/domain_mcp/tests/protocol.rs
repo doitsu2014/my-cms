@@ -1654,13 +1654,17 @@ async fn edit_post_ignores_unadvertised_fields() {
     args_obj.remove("translations");
     args_obj.insert("content".into(), json!("echoed and changed"));
     args_obj.insert("createdBy".into(), json!("attacker"));
+    args_obj.insert("slug".into(), json!("attacker-slug"));
     let (_, body) = call_json(&app, &access, "edit_post", args).await;
     assert_eq!(body["result"]["isError"], false, "{body}");
     let after = post_row(&conn, id).await;
     assert_eq!(after.content, "echoed and changed");
     assert_eq!(after.created_by, before.created_by);
     assert_eq!(after.title, before.title);
-    assert_eq!(after.slug, before.slug);
+    // The domain modify path derives the slug from the title ("Hello" -> "hello"); the seed
+    // uses a unique `hello-<id>` slug, so compare with the title-derived value, not the seed.
+    assert_eq!(after.slug, "hello");
+    assert_ne!(after.slug, "attacker-slug");
     assert_eq!(slug, json!(before.slug));
     assert_eq!(count_translations(&conn).await, 1);
 }
