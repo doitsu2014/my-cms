@@ -21,7 +21,7 @@ Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoT
 
 ## Tools
 
-`tools/list` returns these 13 tools. Read-only tools always run; mutating tools are refused with `MUTATIONS_FAIL_CLOSED` unless `MCP_MUTATIONS_ENABLED=true`. Every call needs a caller with the writer or administrator role.
+`tools/list` returns these 13 tools, each with `annotations` (`readOnlyHint`, and for write tools `destructiveHint` and `idempotentHint`) that clients use to decide approval prompts. Read-only tools always run; mutating tools are refused with `MUTATIONS_FAIL_CLOSED` unless `MCP_MUTATIONS_ENABLED=true`. Every call needs a caller with the writer or administrator role.
 
 | Tool | Kind | Purpose |
 |---|---|---|
@@ -29,7 +29,7 @@ Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoT
 | `get_post` | read-only | One post by `id`: content, tags, category, publish state, `translations[]` and `availableLanguages` (sorted codes). `language` returns only that translation as `translation` (no source body, no `translations`; unknown code is `LANGUAGE_NOT_FOUND` with the available list). `includeContent: false` drops the `content` bodies (previews stay). |
 | `list_categories` | read-only | Categories (ids for `categoryId`). |
 | `create_post` | mutating | Create a post. |
-| `edit_post` | mutating | Edit a post; only the fields given change (translations are kept). |
+| `edit_post` | mutating | Edit a post's source-language fields; only the fields given change. `content` replaces the whole body (read it with `get_post`, revise, send the full text); pass `rowVersion` from `get_post` so a concurrent edit is rejected. Translations are kept; a `translations` argument is refused with `VALIDATION` (use `save_post_translation`). |
 | `publish_post` | mutating | Publish a post. |
 | `create_category` | mutating | Create a category. |
 | `edit_category` | mutating | Edit a category; only the fields given change. |
@@ -63,6 +63,21 @@ Edits are partial: the server reads the current record and lays the given fields
 Translate flow: read the source with `get_post {id}`, translate it with your own AI, save it with `save_post_translation {id, language, title, previewContent, content}`, then read `get_post {id, language}`. The server calls no AI provider. Validation and replace rules: [ai-translation.md](ai-translation.md).
 
 `save_post_translation` writes HTML that the public site renders; its threats and mitigations are the **Translation write** row of [mcp-security-review.md](mcp-security-review.md).
+
+## Read, revise, save with an AI harness
+
+1. `get_post {id}` returns the full post (`content`, `previewContent`, `tagNames`, `categoryId`, `published`, `rowVersion`, `translations[]`, `availableLanguages`).
+2. Revise the text, then `edit_post {id, content, rowVersion}` with the full revised body and the `rowVersion` from step 1. A stale `rowVersion` is rejected (`Row version is not matched`); read again and retry.
+3. `get_post {id}` to confirm. For another language use `save_post_translation`; `edit_post` never changes translations.
+
+Writes need `MCP_MUTATIONS_ENABLED=true`, which is allowed only after the named human sign-off in [mcp-security-review.md](mcp-security-review.md). Until then `edit_post` returns `MUTATIONS_FAIL_CLOSED`.
+
+## Diagnosing "get_post returns basic fields" / "cannot edit"
+
+- (a) Version: confirm the running image or tag is a build that includes #77 and #78 (full `get_post`, `save_post_translation`).
+- (b) `MUTATIONS_FAIL_CLOSED` means the mutation flag is off; see the sign-off rule above.
+- (c) Reconnect or refresh the connector so the client fetches `tools/list` again, and enable the write tools in the client. For large posts use `includeContent: false` or `language`.
+- (d) Report anything still wrong as a new intent.
 
 ## Operator notes
 
