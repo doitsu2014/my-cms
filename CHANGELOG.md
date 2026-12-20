@@ -11,8 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - MCP: `get_post` now returns `availableLanguages` and takes `language` (one translation) and `includeContent` (drop bodies). See the Tools table in `docs/features/mcp.md`.
 - MCP: new mutating tool `save_post_translation` (`id`, `language`, `title`, `content`, optional `previewContent`) saves a translation produced by the client's own AI. It creates the language or replaces the existing one (matched case-insensitively) after checking paragraph coverage and HTML structure against the source (element names limited to the source's; `on*=` handlers and `javascript:` URLs only where the source has them, by count). See `docs/features/ai-translation.md`.
+- MCP: every tool in `tools/list` now carries `annotations` (`readOnlyHint`; write tools also `destructiveHint`, `idempotentHint`), and the `get_post` / `edit_post` descriptions explain the read, revise, save flow with `rowVersion`. See "Read, revise, save with an AI harness" in `docs/features/mcp.md`.
 
 ### Changed
+
+- MCP: `edit_post` (and `publish_post`, `assign_tags_to_post`) now ignores fields it does not advertise and refuses a `translations` argument with `VALIDATION`; use `save_post_translation` to change translations.
 
 - Dependencies, CI and coverage: Rust and JavaScript dependencies raised to their latest releases (held-back packages and the reasons are in `docs/development/dependencies.md`); Rust pinned to 1.97 via `apps/api/rust-toolchain.toml`; Node 24 images; CI now runs all Rust tests (including the Docker and Supabase real-stack tests) with `cargo-llvm-cov`, adds lint/typecheck/build/test jobs for the three JS packages, and uploads coverage to Codecov only (Coveralls removed).
 

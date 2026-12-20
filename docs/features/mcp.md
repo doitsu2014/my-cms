@@ -21,7 +21,7 @@ Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoT
 
 ## Tools
 
-`tools/list` returns these 13 tools. Read-only tools always run; mutating tools are refused with `MUTATIONS_FAIL_CLOSED` unless `MCP_MUTATIONS_ENABLED=true`. Every call needs a caller with the writer or administrator role.
+`tools/list` returns these 13 tools, each with `annotations` (`readOnlyHint`, and for write tools `destructiveHint` and `idempotentHint`) that clients use to decide approval prompts. Read-only tools always run; mutating tools are refused with `MUTATIONS_FAIL_CLOSED` unless `MCP_MUTATIONS_ENABLED=true`. Every call needs a caller with the writer or administrator role.
 
 | Tool | Kind | Purpose |
 |---|---|---|
@@ -29,7 +29,7 @@ Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoT
 | `get_post` | read-only | One post by `id`: content, tags, category, publish state, `translations[]` and `availableLanguages` (sorted codes). `language` returns only that translation as `translation` (no source body, no `translations`; unknown code is `LANGUAGE_NOT_FOUND` with the available list). `includeContent: false` drops the `content` bodies (previews stay). |
 | `list_categories` | read-only | Categories (ids for `categoryId`). |
 | `create_post` | mutating | Create a post. |
-| `edit_post` | mutating | Edit a post; only the fields given change (translations are kept). |
+| `edit_post` | mutating | Edit a post's source-language fields; only the fields given change. `content` replaces the whole body (read it with `get_post`, revise, send the full text); pass `rowVersion` from `get_post` so a concurrent edit is rejected. Translations are kept; a `translations` argument is refused with `VALIDATION` (use `save_post_translation`). |
 | `publish_post` | mutating | Publish a post. |
 | `create_category` | mutating | Create a category. |
 | `edit_category` | mutating | Edit a category; only the fields given change. |
@@ -63,6 +63,40 @@ Edits are partial: the server reads the current record and lays the given fields
 Translate flow: read the source with `get_post {id}`, translate it with your own AI, save it with `save_post_translation {id, language, title, previewContent, content}`, then read `get_post {id, language}`. The server calls no AI provider. Validation and replace rules: [ai-translation.md](ai-translation.md).
 
 `save_post_translation` writes HTML that the public site renders; its threats and mitigations are the **Translation write** row of [mcp-security-review.md](mcp-security-review.md).
+
+## Read, revise, save with an AI harness
+
+1. `get_post {id}` returns the full post (`content`, `previewContent`, `tagNames`, `categoryId`, `published`, `rowVersion`, `translations[]`, `availableLanguages`).
+2. Revise the text, then `edit_post {id, content, rowVersion}` with the full revised body and the `rowVersion` from step 1. A stale `rowVersion` is rejected (`Row version is not matched`); read again and retry.
+3. `get_post {id}` to confirm. For another language use `save_post_translation`; `edit_post` never changes translations.
+
+Writes need `MCP_MUTATIONS_ENABLED=true`, which is allowed only after the named human sign-off in [mcp-security-review.md](mcp-security-review.md). Until then `edit_post` returns `MUTATIONS_FAIL_CLOSED`.
+
+## Diagnosing "get_post returns basic fields" / "cannot edit"
+
+Run the five requests below against the deployment in question, then read the outcome table. Use a non-production deployment, or production only after the sign-off in [mcp-security-review.md](mcp-security-review.md). The token comes from the environment, never from this page: `export MCP_TOKEN=<access token>`, `export MCP_URL=<MCP_RESOURCE_URL>`, `export POST_ID=<post uuid>`, `export ROW_VERSION=<rowVersion from step 3>`, `export CONTENT=<full revised body, JSON-safe text>`. Step 4 is a write; it only changes data when the mutation flag is on.
+
+```sh
+call() { curl -sS "$MCP_URL" -H "Authorization: Bearer $MCP_TOKEN" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$1"; echo; }
+
+# 1. initialize: note serverInfo.version
+call '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"diag","version":"0"}}}'
+# 2. tools/list: every tool should carry annotations; edit_post should be listed
+call '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+# 3. get_post: expect content, previewContent, rowVersion, translations, availableLanguages
+call "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_post\",\"arguments\":{\"id\":\"$POST_ID\"}}}"
+# 4. edit_post: sends CONTENT as the whole body and ROW_VERSION from step 3
+call "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"edit_post\",\"arguments\":{\"id\":\"$POST_ID\",\"content\":\"$CONTENT\",\"rowVersion\":$ROW_VERSION}}}"
+# 5. get_post again: content should equal $CONTENT and rowVersion should be one higher
+call "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get_post\",\"arguments\":{\"id\":\"$POST_ID\"}}}"
+```
+
+| What you see | Cause | Action |
+|---|---|---|
+| (a) `serverInfo.version` or the image tag predates #77/#78, or step 3 has no `availableLanguages` | Old build | Upgrade the image to a build that includes #77 and #78 (full `get_post`, `save_post_translation`). |
+| (b) Step 4 returns `MUTATIONS_FAIL_CLOSED` | Mutation flag off | Expected until the named human sign-off in [mcp-security-review.md](mcp-security-review.md); only then set `MCP_MUTATIONS_ENABLED=true`. |
+| (c) Steps 3 to 5 show the full post and the saved content, but the client shows less | Client side | Reconnect or refresh the connector so it fetches `tools/list` again, and enable the write tools in the client. For large posts use `includeContent: false` or `language`. |
+| (d) Anything else (other errors, step 5 does not show the change) | Not explained here | Open a new intent with the recorded responses. |
 
 ## Operator notes
 
