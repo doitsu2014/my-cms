@@ -1121,6 +1121,81 @@ async fn get_post_include_content_false_omits_bodies() {
     restore_mutations_flag(previous);
 }
 
+/// One `get_post` call must always answer with a non-empty text result, never `{}` or nothing.
+/// Each case: (label, arguments, expected error-code prefix or None for success).
+async fn assert_get_post_answers(
+    app: &axum::Router,
+    token: &str,
+    label: &str,
+    args: Value,
+    expected_error: Option<&str>,
+) {
+    let (status, body) = call_json(app, token, "get_post", args).await;
+    assert_eq!(status, StatusCode::OK, "{label}: {body}");
+    let text = result_text(&body);
+    assert!(!text.is_empty(), "{label}: empty result text: {body}");
+    assert_ne!(text, "{}", "{label}: {body}");
+    match expected_error {
+        Some(code) => {
+            assert_eq!(body["result"]["isError"], true, "{label}: {body}");
+            assert!(text.starts_with(code), "{label}: {text}");
+        }
+        None => {
+            assert_eq!(body["result"]["isError"], false, "{label}: {body}");
+            assert!(result_json(&body).get("id").is_some(), "{label}: {text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn get_post_never_returns_empty_result() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    let cases = [
+        ("default", json!({"id": id}), None),
+        ("language", json!({"id": id, "language": "de"}), None),
+        (
+            "no content",
+            json!({"id": id, "includeContent": false}),
+            None,
+        ),
+        (
+            "language and no content",
+            json!({"id": id, "language": "de", "includeContent": false}),
+            None,
+        ),
+        (
+            "unknown language",
+            json!({"id": id, "language": "fr"}),
+            Some("LANGUAGE_NOT_FOUND"),
+        ),
+        ("missing id", json!({}), Some("VALIDATION")),
+        ("bad id", json!({"id": "not-a-uuid"}), Some("VALIDATION")),
+        (
+            "unknown post",
+            json!({"id": uuid::Uuid::new_v4()}),
+            Some("NOT_FOUND"),
+        ),
+        (
+            "language not a string",
+            json!({"id": id, "language": 5}),
+            Some("VALIDATION"),
+        ),
+        (
+            "includeContent not a boolean",
+            json!({"id": id, "includeContent": "false"}),
+            Some("VALIDATION"),
+        ),
+    ];
+    for (label, args, expected) in cases {
+        assert_get_post_answers(&app, &access, label, args, expected).await;
+    }
+    restore_mutations_flag(previous);
+}
+
 #[tokio::test]
 async fn edit_post_keeps_translations() {
     let _guard = ENV.lock().await;
