@@ -1219,19 +1219,24 @@ async fn get_post_include_content_false_has_pinned_shape() {
     .await;
     let post = result_json(&body);
     let (_, full) = call_json(&app, &access, "get_post", json!({"id": id})).await;
-    let mut expected = sorted_keys(&result_json(&full));
+    let full_json = result_json(&full);
+    let mut expected = sorted_keys(&full_json);
     expected.retain(|k| k != "content");
     expected.push("contentOmitted".into());
     expected.sort();
     assert_eq!(sorted_keys(&post), expected, "{post}");
     assert_eq!(post["contentOmitted"], true);
     assert_eq!(post["availableLanguages"], json!(["de"]));
-    let translation_keys = sorted_keys(&post["translations"][0]);
+    let mut expected_translation = sorted_keys(&full_json["translations"][0]);
+    expected_translation.retain(|k| k != "content");
     assert_eq!(
-        translation_keys,
-        ["languageCode", "previewContent", "slug", "title"]
+        sorted_keys(&post["translations"][0]),
+        expected_translation,
+        "{post}"
     );
-    assert!(result_json(&full).get("contentOmitted").is_none());
+    assert!(post["translations"][0].get("content").is_none());
+    assert!(post["translations"][0].get("previewContent").is_some());
+    assert!(full_json.get("contentOmitted").is_none());
     restore_mutations_flag(previous);
 }
 
