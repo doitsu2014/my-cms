@@ -1389,6 +1389,31 @@ async fn get_post_long_real_size_post_returns_full_body() {
 }
 
 #[tokio::test]
+async fn initialize_server_version_carries_build_sha_or_unknown() {
+    let _guard = ENV.lock().await;
+    let (_m, _conn, app, access) = tool_setup(vec![WRITER]).await;
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {access}"))
+                .body(Body::from(init_body()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = json_body(res).await;
+    let version = body["result"]["serverInfo"]["version"].as_str().unwrap();
+    let (_, suffix) = version.split_once('+').expect(version);
+    assert!(
+        suffix == "unknown" || (suffix.len() == 7 && suffix.chars().all(|c| c.is_ascii_hexdigit())),
+        "{version}"
+    );
+}
+
+#[tokio::test]
 async fn edit_post_keeps_translations() {
     let _guard = ENV.lock().await;
     let previous = set_mutations_flag(Some("true"));
