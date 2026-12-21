@@ -1265,7 +1265,18 @@ async fn get_post_language_include_content_false_has_pinned_shape() {
 }
 
 const LONG_BODY_MIN_CHARS: usize = 40_000;
-const LONG_POST_TAGS: [&str; 5] = ["go", "web", "rust", "cms", "mcp"];
+const LONG_POST_TITLE: &str = "A Practical Clean Architecture for Go Web APIs";
+const LONG_POST_TAGS: [&str; 5] = [
+    "Go",
+    "Web API",
+    "Clean Architecture",
+    "Microservices",
+    "Tutorial",
+];
+
+fn slugify(name: &str) -> String {
+    name.to_lowercase().replace(' ', "-")
+}
 
 /// HTML of at least `LONG_BODY_MIN_CHARS` chars with code blocks, braces, backslashes, quotes,
 /// tabs, Vietnamese text and emoji. Deterministic: `salt` only labels the sections.
@@ -1294,7 +1305,7 @@ async fn seed_long_post(conn: &DatabaseConnection) -> (uuid::Uuid, String) {
     let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
     posts::ActiveModel {
         id: Set(id),
-        title: Set("Go: a long post".into()),
+        title: Set(LONG_POST_TITLE.into()),
         published: Set(true),
         row_version: Set(4),
         ..Default::default()
@@ -1307,7 +1318,7 @@ async fn seed_long_post(conn: &DatabaseConnection) -> (uuid::Uuid, String) {
         tags::ActiveModel {
             id: Set(tag_id),
             name: Set(format!("{name}-{tag_id}")),
-            slug: Set(format!("{name}-{tag_id}")),
+            slug: Set(format!("{}-{tag_id}", slugify(name))),
             created_by: Set("test".into()),
             created_at: Set(now),
             last_modified_by: Set(None),
@@ -1376,7 +1387,7 @@ async fn get_post_long_real_size_post_returns_full_body() {
     let post = result_json(&body);
     assert_eq!(post["content"], source.as_str());
     assert_eq!(post["rowVersion"], 4);
-    assert_eq!(post["title"], "Go: a long post");
+    assert_eq!(post["title"], LONG_POST_TITLE);
     assert_eq!(post["published"], true);
     let tag_names = post["tagNames"].as_array().unwrap();
     assert_eq!(tag_names.len(), LONG_POST_TAGS.len());
