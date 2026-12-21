@@ -39,7 +39,7 @@ pub fn catalog() -> Vec<Value> {
                 "offset": {"type": "integer", "minimum": 0}
             }
         }), read_only()),
-        tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies. Use rowVersion from this result when calling edit_post.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}}), &["id"]), read_only()),
+        tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies (the result then has contentOmitted: true). Use rowVersion from this result when calling edit_post.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}}), &["id"]), read_only()),
         tool("list_categories", "List categories (use an id as categoryId for create_post)", json!({"type": "object", "properties": {}}), read_only()),
         tool("create_post", "Create a post", obj(json!({
             "title": {"type": "string"},
@@ -309,23 +309,29 @@ fn post_view(mut post: Value, args: &Value) -> Result<Value, Value> {
         );
     }
     if args.get("includeContent") == Some(&Value::Bool(false)) {
-        root.remove("content");
-        for t in root
-            .get_mut("translations")
-            .and_then(Value::as_array_mut)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(t) = t.as_object_mut() {
-                t.remove("content");
-            }
-        }
-        if let Some(t) = root.get_mut("translation").and_then(Value::as_object_mut) {
-            t.remove("content");
-        }
+        strip_content_bodies(root);
     }
     root.insert("availableLanguages".into(), json!(langs));
     Ok(post)
+}
+
+/// Drops every content body (source and translations) and flags the omission.
+fn strip_content_bodies(root: &mut serde_json::Map<String, Value>) {
+    root.remove("content");
+    root.insert("contentOmitted".into(), Value::Bool(true));
+    for t in root
+        .get_mut("translations")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(t) = t.as_object_mut() {
+            t.remove("content");
+        }
+    }
+    if let Some(t) = root.get_mut("translation").and_then(Value::as_object_mut) {
+        t.remove("content");
+    }
 }
 
 /// Same rule as the `save_post_translation` schema pattern `^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`.

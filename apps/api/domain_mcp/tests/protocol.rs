@@ -1111,6 +1111,7 @@ async fn get_post_include_content_false_omits_bodies() {
     .await;
     assert_eq!(body["result"]["isError"], false, "{body}");
     let post = result_json(&body);
+    assert_eq!(post["contentOmitted"], true);
     assert!(post.get("content").is_none());
     assert_eq!(post["title"], "Hello");
     assert_eq!(post["previewContent"], "Short hello");
@@ -1193,6 +1194,73 @@ async fn get_post_never_returns_empty_result() {
     for (label, args, expected) in cases {
         assert_get_post_answers(&app, &access, label, args, expected).await;
     }
+    restore_mutations_flag(previous);
+}
+
+fn sorted_keys(value: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    keys
+}
+
+#[tokio::test]
+async fn get_post_include_content_false_has_pinned_shape() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "get_post",
+        json!({"id": id, "includeContent": false}),
+    )
+    .await;
+    let post = result_json(&body);
+    let (_, full) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let mut expected = sorted_keys(&result_json(&full));
+    expected.retain(|k| k != "content");
+    expected.push("contentOmitted".into());
+    expected.sort();
+    assert_eq!(sorted_keys(&post), expected, "{post}");
+    assert_eq!(post["contentOmitted"], true);
+    assert_eq!(post["availableLanguages"], json!(["de"]));
+    let translation_keys = sorted_keys(&post["translations"][0]);
+    assert_eq!(
+        translation_keys,
+        ["languageCode", "previewContent", "slug", "title"]
+    );
+    assert!(result_json(&full).get("contentOmitted").is_none());
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn get_post_language_include_content_false_has_pinned_shape() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    seed_translation(&conn, id, "vi").await;
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "get_post",
+        json!({"id": id, "language": "de", "includeContent": false}),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let post = result_json(&body);
+    assert_eq!(post["contentOmitted"], true);
+    assert!(post.get("content").is_none());
+    assert!(post.get("translations").is_none());
+    assert_eq!(post["availableLanguages"], json!(["de", "vi"]));
+    assert_eq!(
+        sorted_keys(&post["translation"]),
+        ["languageCode", "previewContent", "slug", "title"]
+    );
+    assert_eq!(post["translation"]["languageCode"], "de");
     restore_mutations_flag(previous);
 }
 
