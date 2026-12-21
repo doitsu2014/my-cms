@@ -1264,6 +1264,130 @@ async fn get_post_language_include_content_false_has_pinned_shape() {
     restore_mutations_flag(previous);
 }
 
+const LONG_BODY_MIN_CHARS: usize = 40_000;
+const LONG_POST_TAGS: [&str; 5] = ["go", "web", "rust", "cms", "mcp"];
+
+/// HTML of at least `LONG_BODY_MIN_CHARS` chars with code blocks, braces, backslashes, quotes,
+/// tabs, Vietnamese text and emoji. Deterministic: `salt` only labels the sections.
+fn long_html_body(salt: &str) -> String {
+    let section = |n: usize| {
+        format!(
+            "<h2>{salt} phần {n}: Xin chào thế giới \u{1F680}</h2>\n\
+             <p>Đây là đoạn văn \"tiếng Việt\" với đường dẫn C:\\temp\\{n} và emoji \u{1F600}.</p>\n\
+             <pre><code class=\"language-go\">func main() {{\n\tfmt.Println(\"hi \\n {n}\")\n\tif x := map[string]int{{}}; len(x) == 0 {{\n\t\treturn\n\t}}\n}}\n</code></pre>\n"
+        )
+    };
+    let mut body = String::new();
+    let mut n = 0;
+    while body.chars().count() < LONG_BODY_MIN_CHARS {
+        n += 1;
+        body.push_str(&section(n));
+    }
+    body
+}
+
+async fn seed_long_post(conn: &DatabaseConnection) -> (uuid::Uuid, String) {
+    use domain_posts::entities::{post_tags, posts, tags};
+    use sea_orm::{ActiveModelTrait, Set};
+    let source = long_html_body("source");
+    let id = seed_html_post(conn, &source).await;
+    let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
+    posts::ActiveModel {
+        id: Set(id),
+        title: Set("Go: a long post".into()),
+        published: Set(true),
+        row_version: Set(4),
+        ..Default::default()
+    }
+    .update(conn)
+    .await
+    .unwrap();
+    for name in LONG_POST_TAGS {
+        let tag_id = uuid::Uuid::new_v4();
+        tags::ActiveModel {
+            id: Set(tag_id),
+            name: Set(format!("{name}-{tag_id}")),
+            slug: Set(format!("{name}-{tag_id}")),
+            created_by: Set("test".into()),
+            created_at: Set(now),
+            last_modified_by: Set(None),
+            last_modified_at: Set(None),
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+        post_tags::ActiveModel {
+            post_id: Set(id),
+            tag_id: Set(tag_id),
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+    }
+    for lang in ["vi", "de"] {
+        seed_translation(conn, id, lang).await;
+        set_translation_content(conn, id, lang, long_html_body(lang)).await;
+    }
+    (id, source)
+}
+
+async fn set_translation_content(
+    conn: &DatabaseConnection,
+    post_id: uuid::Uuid,
+    lang: &str,
+    content: String,
+) {
+    use domain_posts::entities::post_translations::{ActiveModel, Entity};
+    use sea_orm::{ActiveModelTrait, ColumnTrait, QueryFilter, Set};
+    let row = Entity::find()
+        .filter(domain_posts::entities::post_translations::Column::PostId.eq(post_id))
+        .filter(domain_posts::entities::post_translations::Column::LanguageCode.eq(lang))
+        .one(conn)
+        .await
+        .unwrap()
+        .unwrap();
+    ActiveModel {
+        id: Set(row.id),
+        content: Set(content),
+        ..Default::default()
+    }
+    .update(conn)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn get_post_long_real_size_post_returns_full_body() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let (id, source) = seed_long_post(&conn).await;
+    let (status, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["result"]["isError"], false, "isError");
+    let text = result_text(&body);
+    // E6 input: measured size of the result text for the plan's Diagnosis table.
+    eprintln!(
+        "E6 get_post result text: {} bytes, source content {} chars",
+        text.len(),
+        source.chars().count()
+    );
+    assert!(source.chars().count() >= LONG_BODY_MIN_CHARS);
+    let post = result_json(&body);
+    assert_eq!(post["content"], source.as_str());
+    assert_eq!(post["rowVersion"], 4);
+    assert_eq!(post["title"], "Go: a long post");
+    assert_eq!(post["published"], true);
+    let tag_names = post["tagNames"].as_array().unwrap();
+    assert_eq!(tag_names.len(), LONG_POST_TAGS.len());
+    assert_eq!(post["availableLanguages"], json!(["de", "vi"]));
+    for t in post["translations"].as_array().unwrap() {
+        let lang = t["languageCode"].as_str().unwrap();
+        assert_eq!(t["content"], long_html_body(lang).as_str());
+    }
+    restore_mutations_flag(previous);
+}
+
 #[tokio::test]
 async fn edit_post_keeps_translations() {
     let _guard = ENV.lock().await;
