@@ -127,13 +127,7 @@ pub async fn call(
     }
     match name {
         "list_posts" => list_posts(ctx, &args).await,
-        "get_post" => match current_post(ctx, &args)
-            .await
-            .and_then(|p| post_view(p, &args))
-        {
-            Ok(post) => ok(&post.to_string()),
-            Err(e) => e,
-        },
+        "get_post" => get_post(ctx, &args).await,
         "list_categories" => list_categories(ctx).await,
         "create_post" => mutate_create_post(ctx, actor, args).await,
         "edit_post" | "assign_tags_to_post" => mutate_edit_post(ctx, actor, args).await,
@@ -221,6 +215,52 @@ async fn current_post(ctx: &DomainContext, args: &Value) -> Result<Value, Value>
         .await
         .map_err(app_err)?;
     serde_json::to_value(post).map_err(|e| err("INTERNAL", &e.to_string()))
+}
+
+/// `get_post`: validates optional arguments, loads the post and renders it. Always answers
+/// with a non-empty result: an unknown id is `NOT_FOUND`, a wrong argument type is `VALIDATION`.
+async fn get_post(ctx: &DomainContext, args: &Value) -> Value {
+    if let Err(e) = validate_get_post_args(args) {
+        return e;
+    }
+    let id = match arg_id(args) {
+        Ok(id) => id,
+        Err(e) => return e,
+    };
+    let handler = PostReadHandler {
+        db: ctx.conn.clone(),
+    };
+    let loaded = match handler.handle_get_post(id).await {
+        Ok(post) => post,
+        Err(AppError::NotFound) => return err("NOT_FOUND", &format!("post {id} not found")),
+        Err(e) => return app_err(e),
+    };
+    let loaded = match serde_json::to_value(loaded) {
+        Ok(v) => v,
+        Err(e) => return err("INTERNAL", &e.to_string()),
+    };
+    match post_view(loaded, args) {
+        Ok(post) => non_empty(ok(&post.to_string())),
+        Err(e) => e,
+    }
+}
+
+fn validate_get_post_args(args: &Value) -> Result<(), Value> {
+    if args.get("language").is_some_and(|v| !v.is_string()) {
+        return Err(err("VALIDATION", "language must be a string"));
+    }
+    if args.get("includeContent").is_some_and(|v| !v.is_boolean()) {
+        return Err(err("VALIDATION", "includeContent must be a boolean"));
+    }
+    Ok(())
+}
+
+/// Last-resort guard: a tool result never carries empty text.
+fn non_empty(result: Value) -> Value {
+    if result["content"][0]["text"] == "" {
+        return err("INTERNAL", "empty get_post result");
+    }
+    result
 }
 
 /// `get_post` output: adds `availableLanguages`; `language` narrows to one translation,
