@@ -26,7 +26,7 @@ Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoT
 | Tool | Kind | Purpose |
 |---|---|---|
 | `list_posts` | read-only | Newest-first page of post summaries (`published`, `limit` 1-100, `offset`); no content. |
-| `get_post` | read-only | One post by `id`: content, tags, category, publish state, `translations[]` and `availableLanguages` (sorted codes). `language` returns only that translation as `translation` (no source body, no `translations`; unknown code is `LANGUAGE_NOT_FOUND` with the available list). `includeContent: false` drops the `content` bodies (previews stay). |
+| `get_post` | read-only | One post by `id`: content, tags, category, publish state, `translations[]` and `availableLanguages` (sorted codes). `language` returns only that translation as `translation` (no source body, no `translations`; unknown code is `LANGUAGE_NOT_FOUND` with the available list). `includeContent: false` drops the `content` bodies (previews stay) and adds `contentOmitted: true` (the key is absent otherwise). An unknown `id` is `NOT_FOUND: post <id> not found`; a non-string `language` or non-boolean `includeContent` is `VALIDATION`. |
 | `list_categories` | read-only | Categories (ids for `categoryId`). |
 | `create_post` | mutating | Create a post. |
 | `edit_post` | mutating | Edit a post's source-language fields; only the fields given change. `content` replaces the whole body (read it with `get_post`, revise, send the full text); pass `rowVersion` from `get_post` so a concurrent edit is rejected. Translations are kept; a `translations` argument is refused with `VALIDATION` (use `save_post_translation`). |
@@ -97,6 +97,20 @@ call "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name
 | (b) Step 4 returns `MUTATIONS_FAIL_CLOSED` | Mutation flag off | Expected until the named human sign-off in [mcp-security-review.md](mcp-security-review.md); only then set `MCP_MUTATIONS_ENABLED=true`. |
 | (c) Steps 3 to 5 show the full post and the saved content, but the client shows less | Client side | Reconnect or refresh the connector so it fetches `tools/list` again, and enable the write tools in the client. For large posts use `includeContent: false` or `language`. |
 | (d) Anything else (other errors, step 5 does not show the change) | Not explained here | Open a new intent with the recorded responses. |
+
+### Build version
+
+`initialize` reports `serverInfo.version` as `<crate version>+<short commit sha>` (for example `0.1.1+0123456`). The sha is baked in at image build time from `MY_CMS_BUILD_SHA` (the release workflow passes the commit). `+unknown` means the image was built without it (local build or an old pipeline); compare the sha with the commit you expect to be deployed.
+
+### Troubleshooting: `get_post` shows `{}` or no content
+
+Collect facts before changing anything, and never paste the token.
+
+1. **Which build?** Run step 1 of the diagnosis above and read `serverInfo.version`. A version without `+sha`, or a sha older than the fix you expect, is an old build. Workaround: redeploy the current image.
+2. **What does the server really send?** Fetch the raw JSON-RPC response with `curl` (step 3 above, token from `$MCP_TOKEN`) or with MCP Inspector, and look at the HTTP status and `result.content[0].text`. If that text holds the full post, the server is fine and the client is hiding it (steps 3 and 4). The server no longer answers a `get_post` call with an empty text: failures come back as `isError: true` with a code (`NOT_FOUND`, `VALIDATION`, `LANGUAGE_NOT_FOUND`).
+3. **Stale tool catalog.** The client may hold an older `tools/list`. Workaround: reconnect or refresh the connector so it fetches the catalog again.
+4. **Client output-size limit.** A long post with translations can be larger than the client shows (a 40 000 character body is covered by a test, but clients may truncate or collapse large results). Workaround: `get_post {id, includeContent: false}` for the metadata and translation list, then `get_post {id, language}` for one translation. The source body is only returned with the default arguments, so a client that cannot show it needs a larger output limit.
+5. **Arguments.** `includeContent: false` returns no `content` on purpose (`contentOmitted: true`); `language` returns `translation` and no source `content`. Drop both arguments to get the full post. Wrong argument types are rejected with `VALIDATION`.
 
 ## Operator notes
 
