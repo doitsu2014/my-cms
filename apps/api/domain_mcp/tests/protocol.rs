@@ -1111,6 +1111,7 @@ async fn get_post_include_content_false_omits_bodies() {
     .await;
     assert_eq!(body["result"]["isError"], false, "{body}");
     let post = result_json(&body);
+    assert_eq!(post["contentOmitted"], true);
     assert!(post.get("content").is_none());
     assert_eq!(post["title"], "Hello");
     assert_eq!(post["previewContent"], "Short hello");
@@ -1119,6 +1120,313 @@ async fn get_post_include_content_false_omits_bodies() {
         assert!(t.get("previewContent").is_some(), "{t}");
     }
     restore_mutations_flag(previous);
+}
+
+/// One `get_post` call must always answer with a non-empty text result, never `{}` or nothing.
+/// Each case: (label, arguments, expected error-code prefix or None for success).
+async fn assert_get_post_answers(
+    app: &axum::Router,
+    token: &str,
+    label: &str,
+    args: Value,
+    expected_error: Option<&str>,
+) {
+    let (status, body) = call_json(app, token, "get_post", args).await;
+    assert_eq!(status, StatusCode::OK, "{label}: {body}");
+    let text = result_text(&body);
+    assert!(!text.is_empty(), "{label}: empty result text: {body}");
+    assert_ne!(text, "{}", "{label}: {body}");
+    match expected_error {
+        Some(code) => {
+            assert_eq!(body["result"]["isError"], true, "{label}: {body}");
+            assert!(text.starts_with(code), "{label}: {text}");
+        }
+        None => {
+            assert_eq!(body["result"]["isError"], false, "{label}: {body}");
+            assert!(result_json(&body).get("id").is_some(), "{label}: {text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn get_post_never_returns_empty_result() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    let cases = [
+        ("default", json!({"id": id}), None),
+        ("language", json!({"id": id, "language": "de"}), None),
+        (
+            "no content",
+            json!({"id": id, "includeContent": false}),
+            None,
+        ),
+        (
+            "language and no content",
+            json!({"id": id, "language": "de", "includeContent": false}),
+            None,
+        ),
+        (
+            "unknown language",
+            json!({"id": id, "language": "fr"}),
+            Some("LANGUAGE_NOT_FOUND"),
+        ),
+        ("missing id", json!({}), Some("VALIDATION")),
+        ("bad id", json!({"id": "not-a-uuid"}), Some("VALIDATION")),
+        (
+            "unknown post",
+            json!({"id": uuid::Uuid::new_v4()}),
+            Some("NOT_FOUND"),
+        ),
+        (
+            "language not a string",
+            json!({"id": id, "language": 5}),
+            Some("VALIDATION"),
+        ),
+        (
+            "includeContent not a boolean",
+            json!({"id": id, "includeContent": "false"}),
+            Some("VALIDATION"),
+        ),
+    ];
+    for (label, args, expected) in cases {
+        assert_get_post_answers(&app, &access, label, args, expected).await;
+    }
+    restore_mutations_flag(previous);
+}
+
+fn sorted_keys(value: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    keys
+}
+
+#[tokio::test]
+async fn get_post_include_content_false_has_pinned_shape() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "get_post",
+        json!({"id": id, "includeContent": false}),
+    )
+    .await;
+    let post = result_json(&body);
+    let (_, full) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let full_json = result_json(&full);
+    let mut expected = sorted_keys(&full_json);
+    expected.retain(|k| k != "content");
+    expected.push("contentOmitted".into());
+    expected.sort();
+    assert_eq!(sorted_keys(&post), expected, "{post}");
+    assert_eq!(post["contentOmitted"], true);
+    assert_eq!(post["availableLanguages"], json!(["de"]));
+    let mut expected_translation = sorted_keys(&full_json["translations"][0]);
+    expected_translation.retain(|k| k != "content");
+    assert_eq!(
+        sorted_keys(&post["translations"][0]),
+        expected_translation,
+        "{post}"
+    );
+    assert!(post["translations"][0].get("content").is_none());
+    assert!(post["translations"][0].get("previewContent").is_some());
+    assert!(full_json.get("contentOmitted").is_none());
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn get_post_language_include_content_false_has_pinned_shape() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    seed_translation(&conn, id, "vi").await;
+    let (_, body) = call_json(
+        &app,
+        &access,
+        "get_post",
+        json!({"id": id, "language": "de", "includeContent": false}),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let post = result_json(&body);
+    assert_eq!(post["contentOmitted"], true);
+    assert!(post.get("content").is_none());
+    assert!(post.get("translations").is_none());
+    assert_eq!(post["availableLanguages"], json!(["de", "vi"]));
+    assert_eq!(
+        sorted_keys(&post["translation"]),
+        ["languageCode", "previewContent", "slug", "title"]
+    );
+    assert_eq!(post["translation"]["languageCode"], "de");
+    restore_mutations_flag(previous);
+}
+
+const LONG_BODY_MIN_CHARS: usize = 40_000;
+const LONG_POST_TITLE: &str = "A Practical Clean Architecture for Go Web APIs";
+const LONG_POST_TAGS: [&str; 5] = [
+    "Go",
+    "Web API",
+    "Clean Architecture",
+    "Microservices",
+    "Tutorial",
+];
+
+fn slugify(name: &str) -> String {
+    name.to_lowercase().replace(' ', "-")
+}
+
+/// HTML of at least `LONG_BODY_MIN_CHARS` chars with code blocks, braces, backslashes, quotes,
+/// tabs, Vietnamese text and emoji. Deterministic: `salt` only labels the sections.
+fn long_html_body(salt: &str) -> String {
+    let section = |n: usize| {
+        format!(
+            "<h2>{salt} phần {n}: Xin chào thế giới \u{1F680}</h2>\n\
+             <p>Đây là đoạn văn \"tiếng Việt\" với đường dẫn C:\\temp\\{n} và emoji \u{1F600}.</p>\n\
+             <pre><code class=\"language-go\">func main() {{\n\tfmt.Println(\"hi \\n {n}\")\n\tif x := map[string]int{{}}; len(x) == 0 {{\n\t\treturn\n\t}}\n}}\n</code></pre>\n"
+        )
+    };
+    let mut body = String::new();
+    let mut n = 0;
+    while body.chars().count() < LONG_BODY_MIN_CHARS {
+        n += 1;
+        body.push_str(&section(n));
+    }
+    body
+}
+
+async fn seed_long_post(conn: &DatabaseConnection) -> (uuid::Uuid, String) {
+    use domain_posts::entities::{post_tags, posts, tags};
+    use sea_orm::{ActiveModelTrait, Set};
+    let source = long_html_body("source");
+    let id = seed_html_post(conn, &source).await;
+    let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
+    posts::ActiveModel {
+        id: Set(id),
+        title: Set(LONG_POST_TITLE.into()),
+        published: Set(true),
+        row_version: Set(4),
+        ..Default::default()
+    }
+    .update(conn)
+    .await
+    .unwrap();
+    for name in LONG_POST_TAGS {
+        let tag_id = uuid::Uuid::new_v4();
+        tags::ActiveModel {
+            id: Set(tag_id),
+            name: Set(format!("{name}-{tag_id}")),
+            slug: Set(format!("{}-{tag_id}", slugify(name))),
+            created_by: Set("test".into()),
+            created_at: Set(now),
+            last_modified_by: Set(None),
+            last_modified_at: Set(None),
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+        post_tags::ActiveModel {
+            post_id: Set(id),
+            tag_id: Set(tag_id),
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+    }
+    for lang in ["vi", "de"] {
+        seed_translation(conn, id, lang).await;
+        set_translation_content(conn, id, lang, long_html_body(lang)).await;
+    }
+    (id, source)
+}
+
+async fn set_translation_content(
+    conn: &DatabaseConnection,
+    post_id: uuid::Uuid,
+    lang: &str,
+    content: String,
+) {
+    use domain_posts::entities::post_translations::{ActiveModel, Entity};
+    use sea_orm::{ActiveModelTrait, ColumnTrait, QueryFilter, Set};
+    let row = Entity::find()
+        .filter(domain_posts::entities::post_translations::Column::PostId.eq(post_id))
+        .filter(domain_posts::entities::post_translations::Column::LanguageCode.eq(lang))
+        .one(conn)
+        .await
+        .unwrap()
+        .unwrap();
+    ActiveModel {
+        id: Set(row.id),
+        content: Set(content),
+        ..Default::default()
+    }
+    .update(conn)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn get_post_long_real_size_post_returns_full_body() {
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let (id, source) = seed_long_post(&conn).await;
+    let (status, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["result"]["isError"], false, "isError");
+    let text = result_text(&body);
+    // E6 input: measured size of the result text for the plan's Diagnosis table.
+    eprintln!(
+        "E6 get_post result text: {} bytes, source content {} chars",
+        text.len(),
+        source.chars().count()
+    );
+    assert!(source.chars().count() >= LONG_BODY_MIN_CHARS);
+    let post = result_json(&body);
+    assert_eq!(post["content"], source.as_str());
+    assert_eq!(post["rowVersion"], 4);
+    assert_eq!(post["title"], LONG_POST_TITLE);
+    assert_eq!(post["published"], true);
+    let tag_names = post["tagNames"].as_array().unwrap();
+    assert_eq!(tag_names.len(), LONG_POST_TAGS.len());
+    assert_eq!(post["availableLanguages"], json!(["de", "vi"]));
+    for t in post["translations"].as_array().unwrap() {
+        let lang = t["languageCode"].as_str().unwrap();
+        assert_eq!(t["content"], long_html_body(lang).as_str());
+    }
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn initialize_server_version_carries_build_sha_or_unknown() {
+    let _guard = ENV.lock().await;
+    let (_m, _conn, app, access) = tool_setup(vec![WRITER]).await;
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {access}"))
+                .body(Body::from(init_body()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = json_body(res).await;
+    let version = body["result"]["serverInfo"]["version"].as_str().unwrap();
+    let (_, suffix) = version.split_once('+').expect(version);
+    assert!(
+        suffix == "unknown" || (suffix.len() == 7 && suffix.chars().all(|c| c.is_ascii_hexdigit())),
+        "{version}"
+    );
 }
 
 #[tokio::test]

@@ -9,6 +9,9 @@ COPY . .
 # so the workspace build is required; the `--bin my-cms-api` filter
 # prevents cargo from building any other `[[bin]]` target that may exist
 # in workspace members (e.g. the `domain_auth` placeholder bin).
+# Short commit sha, baked in at compile time and reported in MCP `serverInfo.version`.
+ARG MY_CMS_BUILD_SHA
+ENV MY_CMS_BUILD_SHA=$MY_CMS_BUILD_SHA
 RUN cargo build --release --workspace --bin my-cms-api
 
 

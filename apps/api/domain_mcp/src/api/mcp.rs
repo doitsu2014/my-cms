@@ -143,7 +143,7 @@ fn initialize_result(id: &Value) -> Value {
         "result": {
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "my-cms-mcp", "version": env!("CARGO_PKG_VERSION") }
+            "serverInfo": { "name": "my-cms-mcp", "version": crate::server_version() }
         }
     })
 }

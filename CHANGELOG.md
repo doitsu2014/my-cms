@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- MCP: `get_post` for an unknown post id now returns `NOT_FOUND: post <id> not found` (was `DOMAIN: Not found`).
+- MCP: `get_post` rejects a non-string `language` and a non-boolean `includeContent` with `VALIDATION` (they were ignored before).
+- MCP: `get_post` with `includeContent: false` adds `contentOmitted: true`.
+- MCP: `initialize` reports `serverInfo.version` as `<version>+<short commit sha>` (`+unknown` without a build sha). The image build takes `MY_CMS_BUILD_SHA`.
 - MCP: `edit_post` (and `publish_post`, `assign_tags_to_post`) now ignores fields it does not advertise and refuses a `translations` argument with `VALIDATION`; use `save_post_translation` to change translations.
 
 - Dependencies, CI and coverage: Rust and JavaScript dependencies raised to their latest releases (held-back packages and the reasons are in `docs/development/dependencies.md`); Rust pinned to 1.97 via `apps/api/rust-toolchain.toml`; Node 24 images; CI now runs all Rust tests (including the Docker and Supabase real-stack tests) with `cargo-llvm-cov`, adds lint/typecheck/build/test jobs for the three JS packages, and uploads coverage to Codecov only (Coveralls removed).
