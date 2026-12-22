@@ -1,5 +1,7 @@
 //! Streamable HTTP test client: axum `oneshot` JSON-RPC 2025-03-26.
 
+mod client_parser;
+
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -2785,5 +2787,68 @@ async fn get_post_ignores_protocol_version_header() {
         let headers = [("mcp-protocol-version", version)];
         let with = rpc_json(&app, &access, request.clone(), &headers).await;
         assert_eq!(with, without, "{version}");
+    }
+}
+
+// ---- client-style parsing of real responses ----
+
+#[tokio::test]
+async fn client_parser_reads_get_post_from_both_paths() {
+    // Arrange: the body holds a nested `content`, which a parser could mistake for the result.
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, JSON_LIKE_BODY).await;
+    let (_, response) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let mut text_only = response.clone();
+    let result = text_only["result"].as_object_mut().unwrap();
+    assert!(result.remove("structuredContent").is_some());
+    // Act
+    let from_structured = client_parser::read_tool_result(&response).unwrap();
+    let from_text = client_parser::read_tool_result(&text_only).unwrap();
+    // Assert
+    assert_eq!(from_structured, from_text);
+    assert_eq!(from_structured["id"], json!(id));
+    assert_eq!(from_structured["content"], JSON_LIKE_BODY);
+}
+
+#[tokio::test]
+async fn client_parser_reads_list_posts_from_text() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    // Act
+    let (_, response) = call_json(&app, &access, "list_posts", json!({})).await;
+    let page = client_parser::read_tool_result(&response).unwrap();
+    // Assert
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["posts"][0]["id"], json!(id));
+}
+
+#[tokio::test]
+async fn client_parser_keeps_error_codes() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    let cases = [
+        (json!({"id": "not-a-uuid"}), "VALIDATION"),
+        (json!({"id": uuid::Uuid::new_v4()}), "NOT_FOUND"),
+        (json!({"id": id, "language": "fr"}), "LANGUAGE_NOT_FOUND"),
+    ];
+    for (args, expected) in cases {
+        // Act
+        let (_, response) = call_json(&app, &access, "get_post", args).await;
+        // Assert
+        match client_parser::read_tool_result(&response) {
+            Err(client_parser::ClientError::Tool { code, message }) => {
+                assert_eq!(code, expected);
+                assert!(!message.is_empty(), "{expected}");
+            }
+            other => panic!("{expected}: {other:?}"),
+        }
     }
 }
