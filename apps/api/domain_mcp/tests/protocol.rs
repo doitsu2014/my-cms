@@ -1140,6 +1140,12 @@ async fn assert_get_post_answers(
         Some(code) => {
             assert_eq!(body["result"]["isError"], true, "{label}: {body}");
             assert!(text.starts_with(code), "{label}: {text}");
+            let (prefix, rest) = text.split_once(": ").unwrap_or(("", text));
+            assert!(
+                !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_uppercase() || c == '_'),
+                "{label}: bad code prefix in {text}"
+            );
+            assert!(rest.contains(" Next step: "), "{label}: {text}");
         }
         None => {
             assert_eq!(body["result"]["isError"], false, "{label}: {body}");
@@ -1188,6 +1194,16 @@ async fn get_post_never_returns_empty_result() {
         (
             "includeContent not a boolean",
             json!({"id": id, "includeContent": "false"}),
+            Some("VALIDATION"),
+        ),
+        (
+            "no translations",
+            json!({"id": id, "includeTranslations": false}),
+            None,
+        ),
+        (
+            "includeTranslations not a boolean",
+            json!({"id": id, "includeTranslations": "no"}),
             Some("VALIDATION"),
         ),
     ];
@@ -1402,6 +1418,371 @@ async fn get_post_long_real_size_post_returns_full_body() {
         assert_eq!(t["content"], long_html_body(lang).as_str());
     }
     restore_mutations_flag(previous);
+}
+
+/// Size of each large-post body in UTF-8 bytes (512 KiB), the AC3 fixture.
+const LARGE_BODY_BYTES: usize = 524_288;
+
+/// HTML of at least `body_bytes` UTF-8 bytes holding the characters that break naive
+/// transports: braces, backslashes, quotes, tabs, diacritics, Japanese, a 4-byte emoji,
+/// `</script>` and U+2028. Deterministic: `tag` only labels the blocks.
+fn large_body(tag: &str, body_bytes: usize) -> String {
+    let block = |n: usize| {
+        format!(
+            "<p>{tag} #{n} Xin ch\u{e0}o th\u{1ebf} gi\u{1edb}i, \u{65e5}\u{672c}\u{8a9e}\u{306e}\u{30c6}\u{30b9}\u{30c8} \u{1F680} \"quoted\" C:\\temp\\{n} </script> line\u{2028}sep</p>\n\
+             <pre><code class=\"language-go\">func main() {{\n\tx := map[string]int{{}}\n\tfmt.Println(\"a\\n\")\n}}\n</code></pre>\n"
+        )
+    };
+    let mut body = String::new();
+    let mut n = 0;
+    while body.len() < body_bytes {
+        n += 1;
+        body.push_str(&block(n));
+    }
+    body
+}
+
+/// A post with a source body and `de`, `ja`, `vi` translations, each `body_bytes` large.
+/// Returns the id, the source body and the (language, body) pairs.
+async fn seed_large_post(
+    conn: &DatabaseConnection,
+    body_bytes: usize,
+) -> (uuid::Uuid, String, Vec<(&'static str, String)>) {
+    let source = large_body("source", body_bytes);
+    let id = seed_html_post(conn, &source).await;
+    let mut translations = Vec::new();
+    for lang in ["de", "vi", "ja"] {
+        let body = large_body(lang, body_bytes);
+        seed_translation(conn, id, lang).await;
+        set_translation_content(conn, id, lang, body.clone()).await;
+        translations.push((lang, body));
+    }
+    (id, source, translations)
+}
+
+#[tokio::test]
+async fn get_post_large_multilingual_body_returns_every_body_unchanged() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let (id, source, translations) = seed_large_post(&conn, LARGE_BODY_BYTES).await;
+    // Act
+    let res = oneshot_tool(&app, &access, "get_post", json!({"id": id})).await;
+    let status = res.status();
+    let content_type = res
+        .headers()
+        .get("content-type")
+        .map(|v| v.to_str().unwrap().to_string());
+    let body = json_body(res).await;
+    // Assert
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(content_type.as_deref(), Some("application/json"));
+    assert_eq!(body["result"]["isError"], false, "isError");
+    let text = result_text(&body);
+    eprintln!("AC3 get_post result text: {} bytes", text.len());
+    assert!(text.len() > LARGE_BODY_BYTES * 4);
+    let post = result_json(&body);
+    let got = post["content"].as_str().unwrap();
+    assert_eq!(got.len(), source.len());
+    assert_eq!(got, source);
+    assert_eq!(post["availableLanguages"], json!(["de", "ja", "vi"]));
+    for t in post["translations"].as_array().unwrap() {
+        let lang = t["languageCode"].as_str().unwrap();
+        let (_, expected) = translations.iter().find(|(l, _)| *l == lang).unwrap();
+        let got = t["content"].as_str().unwrap();
+        assert_eq!(got.len(), expected.len(), "{lang}");
+        assert_eq!(got, expected, "{lang}");
+    }
+    restore_mutations_flag(previous);
+}
+
+/// Sets `MCP_MAX_RESULT_BYTES` and removes it on drop, also when an assertion fails.
+/// Hold the `ENV` lock for the guard's whole lifetime, and create it before `tool_setup`
+/// (the limit is read once when the router is built).
+struct LimitGuard(Option<String>);
+
+impl LimitGuard {
+    fn set(bytes: usize) -> Self {
+        let previous = std::env::var("MCP_MAX_RESULT_BYTES").ok();
+        std::env::set_var("MCP_MAX_RESULT_BYTES", bytes.to_string());
+        Self(previous)
+    }
+}
+
+impl Drop for LimitGuard {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(v) => std::env::set_var("MCP_MAX_RESULT_BYTES", v),
+            None => std::env::remove_var("MCP_MAX_RESULT_BYTES"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn get_post_over_limit_is_result_too_large_with_part_wise_hint() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let _limit = LimitGuard::set(4096);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, &"BODYMARK ".repeat(1000)).await;
+    seed_translation(&conn, id, "de").await;
+    seed_translation(&conn, id, "vi").await;
+    // Act
+    assert_get_post_answers(
+        &app,
+        &access,
+        "over limit",
+        json!({"id": id}),
+        Some("RESULT_TOO_LARGE"),
+    )
+    .await;
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    // Assert
+    let text = result_text(&body);
+    assert!(
+        text.starts_with("RESULT_TOO_LARGE: get_post result is "),
+        "{text}"
+    );
+    assert!(text.contains("limit of 4096 bytes"), "{text}");
+    assert!(text.contains("Nothing was truncated"), "{text}");
+    assert!(text.contains("includeTranslations:false"), "{text}");
+    assert!(text.contains("de, vi"), "{text}");
+    assert!(!text.contains("BODYMARK"), "{text}");
+    let (_, part) = call_json(
+        &app,
+        &access,
+        "get_post",
+        json!({"id": id, "language": "de"}),
+    )
+    .await;
+    assert_eq!(part["result"]["isError"], false, "{part}");
+    assert_eq!(
+        result_json(&part)["translation"]["content"],
+        "de content body"
+    );
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn get_post_part_wise_reads_rebuild_every_body() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let (id, source, translations) = seed_large_post(&conn, LARGE_BODY_BYTES).await;
+    let (_, full) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let full_len = result_text(&full).len();
+    // Act
+    let (_, head) = call_json(
+        &app,
+        &access,
+        "get_post",
+        json!({"id": id, "includeTranslations": false}),
+    )
+    .await;
+    // Assert
+    assert_eq!(head["result"]["isError"], false, "isError");
+    assert!(result_text(&head).len() < full_len);
+    let post = result_json(&head);
+    assert_eq!(post["content"].as_str().unwrap(), source);
+    assert_eq!(post["availableLanguages"], json!(["de", "ja", "vi"]));
+    assert!(post.get("translations").is_none());
+    for (lang, expected) in translations {
+        let (_, part) = call_json(
+            &app,
+            &access,
+            "get_post",
+            json!({"id": id, "language": lang}),
+        )
+        .await;
+        assert_eq!(part["result"]["isError"], false, "{lang}");
+        assert!(result_text(&part).len() < full_len, "{lang}");
+        let got = result_json(&part);
+        assert_eq!(
+            got["translation"]["content"].as_str().unwrap(),
+            expected,
+            "{lang}"
+        );
+    }
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn get_post_default_shape_is_unchanged() {
+    // Arrange: mutations on only so the edit_post validation text is reachable.
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    // Act
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    // Assert
+    let post = result_json(&body);
+    // Measured on base 4ee2c69. The spec's AC7 list omits `tags`, which base returns.
+    let mut expected: Vec<&str> = vec![
+        "id",
+        "title",
+        "previewContent",
+        "content",
+        "slug",
+        "published",
+        "categoryId",
+        "tags",
+        "tagNames",
+        "thumbnailPaths",
+        "rowVersion",
+        "createdAt",
+        "createdBy",
+        "lastModifiedAt",
+        "lastModifiedBy",
+        "translations",
+        "availableLanguages",
+    ];
+    expected.sort();
+    assert_eq!(sorted_keys(&post), expected, "{post}");
+    assert!(body["result"].get("structuredContent").is_none());
+    let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).to_string();
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {access}"))
+                .body(Body::from(list))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let catalog = json_body(res).await;
+    let tool = catalog["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "get_post")
+        .unwrap();
+    assert_eq!(
+        sorted_keys(&tool["inputSchema"]["properties"]),
+        ["id", "includeContent", "includeTranslations", "language"]
+    );
+    let (_, edit) = call_json(&app, &access, "edit_post", json!({"id": "bad"})).await;
+    assert_eq!(result_text(&edit), "VALIDATION: id (uuid) required");
+    restore_mutations_flag(previous);
+}
+
+/// In-memory `tracing` writer: lets a test read what the server logged.
+#[derive(Clone)]
+struct LogCapture(Arc<std::sync::Mutex<String>>);
+
+impl std::io::Write for LogCapture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap()
+            .push_str(&String::from_utf8_lossy(buf));
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogCapture {
+    type Writer = LogCapture;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// POST one JSON-RPC body with a `User-Agent` and return the status.
+async fn post_with_agent(app: &axum::Router, token: &str, body: String) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {token}"))
+                .header("user-agent", "probe-agent/1")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn get_post_logs_metadata_without_content_or_token() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let _limit = LimitGuard::set(4096);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let small = seed_html_post(&conn, "<p>SECRET-BODY-MARKER</p>").await;
+    seed_translation(&conn, small, "de").await;
+    let big = seed_html_post(&conn, &"SECRET-BODY-MARKER ".repeat(500)).await;
+    let buf = Arc::new(std::sync::Mutex::new(String::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(LogCapture(buf.clone()))
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let _log = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+    // Act
+    assert_eq!(
+        post_with_agent(&app, &access, init_body_named("probe", "1")).await,
+        StatusCode::OK
+    );
+    for args in [
+        json!({"id": small}),
+        json!({"id": uuid::Uuid::new_v4()}),
+        json!({"id": small, "language": "fr"}),
+        json!({"id": big}),
+    ] {
+        let status = post_with_agent(&app, &access, tool_call("get_post", args)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    // Assert
+    let logs = buf.lock().unwrap().clone();
+    for needle in [
+        "tool=get_post",
+        "outcome=ok",
+        "outcome=NOT_FOUND",
+        "outcome=LANGUAGE_NOT_FOUND",
+        "outcome=RESULT_TOO_LARGE",
+        "result_bytes=",
+        "user_agent=probe-agent/1",
+        "client_name=probe",
+    ] {
+        assert!(logs.contains(needle), "missing {needle} in logs: {logs}");
+    }
+    let numeric = logs
+        .split("result_bytes=")
+        .skip(1)
+        .all(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+    assert!(numeric, "result_bytes not numeric: {logs}");
+    assert!(
+        !logs.contains("SECRET-BODY-MARKER"),
+        "body leaked into logs"
+    );
+    assert!(!logs.contains(&access), "token leaked into logs");
+    restore_mutations_flag(previous);
+}
+
+fn init_body_named(name: &str, version: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": name, "version": version} }
+    })
+    .to_string()
 }
 
 #[tokio::test]

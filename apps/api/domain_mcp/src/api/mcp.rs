@@ -2,6 +2,7 @@
 //! Test client: this crate's `tests/protocol.rs` using axum + serde_json.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::{
     body::Bytes,
@@ -19,6 +20,10 @@ use crate::domain::credential::VerifyError;
 use crate::domain::policy::actor_from_lookup;
 use crate::handlers::{bearer, tools};
 use crate::MCP_PROTOCOL_VERSION;
+
+const MAX_TOOL_CHARS: usize = 64;
+const MAX_CLIENT_CHARS: usize = 64;
+const MAX_USER_AGENT_CHARS: usize = 128;
 
 /// A parsed JSON-RPC request.
 #[derive(Debug)]
@@ -44,10 +49,13 @@ pub async fn mcp_post(
     };
     tracing::info!(sub = %subject, method = rpc.method.as_str(), "mcp request");
     match rpc.method.as_str() {
-        "initialize" => ok(initialize_result(&rpc.id)),
+        "initialize" => {
+            log_client_info(&rpc.body);
+            ok(initialize_result(&rpc.id))
+        }
         "notifications/initialized" => (StatusCode::ACCEPTED, Json(json!({}))).into_response(),
         _ => match authorize_actor(subject, &rpc.id).await {
-            Ok(actor) => dispatch(&ctx, &actor, &rpc, cfg.mutations_enabled).await,
+            Ok(actor) => dispatch(&ctx, &actor, &rpc, &cfg, &user_agent(&headers)).await,
             Err(response) => response,
         },
     }
@@ -123,11 +131,12 @@ async fn dispatch(
     ctx: &DomainContext,
     actor: &AuthenticatedActor,
     rpc: &RpcRequest,
-    mutations_enabled: bool,
+    cfg: &McpConfig,
+    user_agent: &str,
 ) -> Response {
     match rpc.method.as_str() {
         "tools/list" => ok(tools_list_result(&rpc.id)),
-        "tools/call" => ok(tools_call_result(ctx, actor, rpc, mutations_enabled).await),
+        "tools/call" => ok(tools_call_result(ctx, actor, rpc, cfg, user_agent).await),
         _ => json_error(StatusCode::BAD_REQUEST, rpc.id.clone(), "unknown method"),
     }
 }
@@ -160,7 +169,8 @@ async fn tools_call_result(
     ctx: &DomainContext,
     actor: &AuthenticatedActor,
     rpc: &RpcRequest,
-    mutations_enabled: bool,
+    cfg: &McpConfig,
+    user_agent: &str,
 ) -> Value {
     let name = rpc
         .body
@@ -172,8 +182,77 @@ async fn tools_call_result(
         .pointer("/params/arguments")
         .cloned()
         .unwrap_or(json!({}));
-    let result = tools::call(ctx, actor, name, args, mutations_enabled).await;
+    let started = Instant::now();
+    let result = tools::call(
+        ctx,
+        actor,
+        name,
+        args,
+        cfg.mutations_enabled,
+        cfg.max_result_bytes,
+    )
+    .await;
+    // Metadata only: never the arguments, the result text or any credential.
+    tracing::info!(
+        tool = %log_field(name, MAX_TOOL_CHARS),
+        outcome = %outcome_of(&result),
+        result_bytes = result["content"][0]["text"].as_str().map_or(0, str::len),
+        duration_ms = started.elapsed().as_millis() as u64,
+        user_agent = %user_agent,
+        "mcp tool call"
+    );
     json!({"jsonrpc":"2.0","id":rpc.id,"result": result})
+}
+
+/// Cuts `s` to at most `max` characters, never inside a multibyte character.
+fn truncate_chars(s: &str, max: usize) -> &str {
+    match s.char_indices().nth(max) {
+        Some((end, _)) => &s[..end],
+        None => s,
+    }
+}
+
+/// A client-supplied value made safe for one log line: cut, with control characters replaced.
+fn log_field(s: &str, max: usize) -> String {
+    truncate_chars(s, max)
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+/// `User-Agent` header, lossy and cut; empty when absent.
+fn user_agent(headers: &HeaderMap) -> String {
+    headers
+        .get(header::USER_AGENT)
+        .map(|v| log_field(&String::from_utf8_lossy(v.as_bytes()), MAX_USER_AGENT_CHARS))
+        .unwrap_or_default()
+}
+
+/// `ok` for a success, else the error code (text before the first `:`), `unknown` if none.
+fn outcome_of(result: &Value) -> String {
+    if result["isError"] == false {
+        return "ok".into();
+    }
+    let text = result["content"][0]["text"].as_str().unwrap_or("");
+    match text.split_once(':') {
+        Some((code, _)) if !code.is_empty() => log_field(code, MAX_TOOL_CHARS),
+        _ => "unknown".into(),
+    }
+}
+
+/// Logs the client name and version an `initialize` request announces.
+fn log_client_info(body: &Value) {
+    let field = |key: &str| {
+        body.pointer(&format!("/params/clientInfo/{key}"))
+            .and_then(Value::as_str)
+            .map(|v| log_field(v, MAX_CLIENT_CHARS))
+            .unwrap_or_default()
+    };
+    tracing::info!(
+        client_name = %field("name"),
+        client_version = %field("version"),
+        "mcp client"
+    );
 }
 
 fn unauthorized(cfg: &McpConfig, id: Value, message: &str) -> Response {
@@ -202,4 +281,37 @@ fn json_error(status: StatusCode, id: Value, message: &str) -> Response {
         })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncate_chars_cuts_on_a_char_boundary() {
+        assert_eq!(truncate_chars("abcdef", 3), "abc");
+        assert_eq!(truncate_chars("abc", 3), "abc");
+        assert_eq!(
+            truncate_chars("xin chào \u{1F680}\u{1F680}", 9),
+            "xin chào "
+        );
+        assert_eq!(truncate_chars("\u{1F680}\u{1F680}", 1), "\u{1F680}");
+        assert_eq!(truncate_chars("", 5), "");
+    }
+
+    #[test]
+    fn log_field_replaces_control_characters() {
+        assert_eq!(log_field("a\nb\u{1b}c", 10), "a?b?c");
+    }
+
+    #[test]
+    fn outcome_of_reads_the_error_code() {
+        let ok = json!({"content":[{"type":"text","text":"{}"}],"isError":false});
+        assert_eq!(outcome_of(&ok), "ok");
+        let err = json!({"content":[{"type":"text","text":"NOT_FOUND: post x not found"}],"isError":true});
+        assert_eq!(outcome_of(&err), "NOT_FOUND");
+        let odd = json!({"content":[{"type":"text","text":"no colon here"}],"isError":true});
+        assert_eq!(outcome_of(&odd), "unknown");
+        assert_eq!(outcome_of(&json!({})), "unknown");
+    }
 }

@@ -151,4 +151,25 @@ mod tests {
             other => panic!("expected InvalidConfig(MCP_RESOURCE_URL), got {other:?}"),
         }
     }
+
+    #[test]
+    fn validate_config_rejects_bad_max_result_bytes() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let service = DomainMcpService::new();
+        for bad in ["0", "-1", "abc"] {
+            match with_env(&[("MCP_MAX_RESULT_BYTES", Some(bad))], || {
+                service.validate_config()
+            }) {
+                Err(DomainConfigError::InvalidConfig(m)) => {
+                    assert!(m.contains("MCP_MAX_RESULT_BYTES"), "{bad}: {m}")
+                }
+                other => panic!("expected InvalidConfig for {bad}, got {other:?}"),
+            }
+        }
+        assert!(
+            with_env(&[("MCP_MAX_RESULT_BYTES", Some("1024"))], || service
+                .validate_config())
+            .is_ok()
+        );
+    }
 }
