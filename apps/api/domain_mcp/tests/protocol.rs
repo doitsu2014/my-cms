@@ -1672,6 +1672,117 @@ async fn get_post_default_shape_is_unchanged() {
     restore_mutations_flag(previous);
 }
 
+/// In-memory `tracing` writer: lets a test read what the server logged.
+#[derive(Clone)]
+struct LogCapture(Arc<std::sync::Mutex<String>>);
+
+impl std::io::Write for LogCapture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap()
+            .push_str(&String::from_utf8_lossy(buf));
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogCapture {
+    type Writer = LogCapture;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// POST one JSON-RPC body with a `User-Agent` and return the status.
+async fn post_with_agent(app: &axum::Router, token: &str, body: String) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {token}"))
+                .header("user-agent", "probe-agent/1")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn get_post_logs_metadata_without_content_or_token() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let _limit = LimitGuard::set(4096);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let small = seed_html_post(&conn, "<p>SECRET-BODY-MARKER</p>").await;
+    seed_translation(&conn, small, "de").await;
+    let big = seed_html_post(&conn, &"SECRET-BODY-MARKER ".repeat(500)).await;
+    let buf = Arc::new(std::sync::Mutex::new(String::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(LogCapture(buf.clone()))
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let _log = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+    // Act
+    assert_eq!(
+        post_with_agent(&app, &access, init_body_named("probe", "1")).await,
+        StatusCode::OK
+    );
+    for args in [
+        json!({"id": small}),
+        json!({"id": uuid::Uuid::new_v4()}),
+        json!({"id": small, "language": "fr"}),
+        json!({"id": big}),
+    ] {
+        let status = post_with_agent(&app, &access, tool_call("get_post", args)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    // Assert
+    let logs = buf.lock().unwrap().clone();
+    for needle in [
+        "tool=get_post",
+        "outcome=ok",
+        "outcome=NOT_FOUND",
+        "outcome=LANGUAGE_NOT_FOUND",
+        "outcome=RESULT_TOO_LARGE",
+        "result_bytes=",
+        "user_agent=probe-agent/1",
+        "client_name=probe",
+    ] {
+        assert!(logs.contains(needle), "missing {needle} in logs: {logs}");
+    }
+    let numeric = logs
+        .split("result_bytes=")
+        .skip(1)
+        .all(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+    assert!(numeric, "result_bytes not numeric: {logs}");
+    assert!(
+        !logs.contains("SECRET-BODY-MARKER"),
+        "body leaked into logs"
+    );
+    assert!(!logs.contains(&access), "token leaked into logs");
+    restore_mutations_flag(previous);
+}
+
+fn init_body_named(name: &str, version: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": name, "version": version} }
+    })
+    .to_string()
+}
+
 #[tokio::test]
 async fn initialize_server_version_carries_build_sha_or_unknown() {
     let _guard = ENV.lock().await;
