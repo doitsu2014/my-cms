@@ -9,12 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MCP: `get_post` takes `includeTranslations` (boolean, default `true`); `false` leaves out the `translations` array and keeps the source `content`, so a large post can be read in parts (`includeTranslations: false`, then `language`).
+- MCP: `MCP_MAX_RESULT_BYTES` (default 8 MiB, positive integer) caps a tool result; a larger result is refused with `RESULT_TOO_LARGE` (never truncated) and tells the caller how to read in parts.
+- MCP: each tool call logs `tool`, `outcome`, `result_bytes`, `duration_ms` and `user_agent`, and `initialize` logs `client_name` and `client_version` (no arguments, content or tokens).
 - MCP: `get_post` now returns `availableLanguages` and takes `language` (one translation) and `includeContent` (drop bodies). See the Tools table in `docs/features/mcp.md`.
 - MCP: new mutating tool `save_post_translation` (`id`, `language`, `title`, `content`, optional `previewContent`) saves a translation produced by the client's own AI. It creates the language or replaces the existing one (matched case-insensitively) after checking paragraph coverage and HTML structure against the source (element names limited to the source's; `on*=` handlers and `javascript:` URLs only where the source has them, by count). See `docs/features/ai-translation.md`.
 - MCP: every tool in `tools/list` now carries `annotations` (`readOnlyHint`; write tools also `destructiveHint`, `idempotentHint`), and the `get_post` / `edit_post` descriptions explain the read, revise, save flow with `rowVersion`. See "Read, revise, save with an AI harness" in `docs/features/mcp.md`.
 
 ### Changed
 
+- MCP: every `get_post` error text now ends with ` Next step: <action>` (the code and message before it are unchanged). The last-resort empty-result guard now reads `INTERNAL: empty tool result` (the old text named only `get_post`) and applies to every tool.
 - MCP: `get_post` for an unknown post id now returns `NOT_FOUND: post <id> not found` (was `DOMAIN: Not found`).
 - MCP: `get_post` rejects a non-string `language` and a non-boolean `includeContent` with `VALIDATION` (they were ignored before).
 - MCP: `get_post` with `includeContent: false` adds `contentOmitted: true`.
