@@ -1,4 +1,5 @@
-//! MCP resource domain: CMS-issued credentials and Streamable HTTP (2025-03-26).
+//! MCP resource domain: CMS-issued credentials and Streamable HTTP
+//! (protocol versions 2025-03-26 and 2025-06-18).
 //!
 //! Mutations stay fail-closed until an approved deployment policy and human
 //! security review. Image generation is omitted. GoTrue JWTs are not MCP credentials.
@@ -16,7 +17,9 @@ pub mod service;
 
 pub use service::DomainMcpService;
 
-pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+/// Offered to a client that asks for a version this server does not support, or for none.
+pub(crate) const LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
+pub(crate) const SUPPORTED_PROTOCOL_VERSIONS: [&str; 2] = ["2025-03-26", LATEST_PROTOCOL_VERSION];
 pub const CREDENTIAL_TTL_HOURS: i64 = 8;
 pub use domain_auth::current_roles::{ADMIN_ROLE as ADMIN, WRITER_ROLE as WRITER};
 

@@ -1,5 +1,7 @@
 //! Streamable HTTP test client: axum `oneshot` JSON-RPC 2025-03-26.
 
+mod client_parser;
+
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -1643,7 +1645,7 @@ async fn get_post_default_shape_is_unchanged() {
     ];
     expected.sort();
     assert_eq!(sorted_keys(&post), expected, "{post}");
-    assert!(body["result"].get("structuredContent").is_none());
+    assert_eq!(body["result"]["structuredContent"], post);
     let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).to_string();
     let res = app
         .clone()
@@ -2373,4 +2375,480 @@ fn tools_catalog_has_annotations() {
     let description = edit["description"].as_str().unwrap();
     assert!(description.contains("rowVersion"));
     assert!(description.contains("save_post_translation"));
+}
+
+// ---- get_post structured output ----
+
+fn get_post_output_schema() -> Value {
+    domain_mcp::handlers::tools::catalog()
+        .into_iter()
+        .find(|t| t["name"] == "get_post")
+        .unwrap()["outputSchema"]
+        .take()
+}
+
+/// The schema with `additionalProperties: false` on every object that has `properties`, so
+/// that a returned field the published schema does not declare fails the test.
+fn strict_copy(schema: &Value) -> Value {
+    match schema {
+        Value::Object(members) => {
+            let mut strict: serde_json::Map<String, Value> = members
+                .iter()
+                .map(|(key, member)| (key.clone(), strict_copy(member)))
+                .collect();
+            if members.get("properties").is_some_and(Value::is_object) {
+                strict.insert("additionalProperties".into(), json!(false));
+            }
+            Value::Object(strict)
+        }
+        Value::Array(items) => items.iter().map(strict_copy).collect(),
+        other => other.clone(),
+    }
+}
+
+/// A post with every optional column set, one edited and one never-edited tag, and `de` and
+/// `vi` translations.
+async fn seed_full_post(conn: &DatabaseConnection) -> uuid::Uuid {
+    use domain_posts::entities::{post_tags, posts, tags};
+    use sea_orm::{ActiveModelTrait, Set};
+    let id = seed_post(conn).await;
+    let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
+    posts::ActiveModel {
+        id: Set(id),
+        thumbnail_paths: Set(vec!["thumbs/one.png".into(), "thumbs/two.png".into()]),
+        last_modified_by: Set(Some("editor".into())),
+        last_modified_at: Set(Some(now)),
+        ..Default::default()
+    }
+    .update(conn)
+    .await
+    .unwrap();
+    for (label, edited_by) in [("edited", Some("editor")), ("untouched", None)] {
+        let tag_id = uuid::Uuid::new_v4();
+        tags::ActiveModel {
+            id: Set(tag_id),
+            name: Set(format!("{label} {tag_id}")),
+            slug: Set(format!("{label}-{tag_id}")),
+            created_by: Set("test".into()),
+            created_at: Set(now),
+            last_modified_by: Set(edited_by.map(Into::into)),
+            last_modified_at: Set(edited_by.map(|_| now)),
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+        post_tags::ActiveModel {
+            post_id: Set(id),
+            tag_id: Set(tag_id),
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+    }
+    for lang in ["de", "vi"] {
+        seed_translation(conn, id, lang).await;
+    }
+    id
+}
+
+/// A post with nothing optional: null preview, never edited, no tags and no translations.
+async fn seed_bare_post(conn: &DatabaseConnection) -> uuid::Uuid {
+    use domain_posts::entities::posts;
+    use sea_orm::{ActiveModelTrait, Set};
+    let id = seed_post(conn).await;
+    posts::ActiveModel {
+        id: Set(id),
+        preview_content: Set(None),
+        ..Default::default()
+    }
+    .update(conn)
+    .await
+    .unwrap();
+    id
+}
+
+/// The call with only `id`, then every flag combination for each entry of `languages`
+/// (`None` leaves the argument out).
+fn get_post_argument_sets(id: uuid::Uuid, languages: &[Option<&str>]) -> Vec<Value> {
+    let mut sets = vec![json!({"id": id})];
+    for language in languages {
+        for include_content in [true, false] {
+            for include_translations in [true, false] {
+                let mut args = json!({
+                    "id": id,
+                    "includeContent": include_content,
+                    "includeTranslations": include_translations
+                });
+                if let Some(language) = language {
+                    args["language"] = json!(language);
+                }
+                sets.push(args);
+            }
+        }
+    }
+    sets
+}
+
+#[test]
+fn tools_catalog_only_get_post_has_output_schema() {
+    let tools = domain_mcp::handlers::tools::catalog();
+    let with_schema: Vec<&str> = tools
+        .iter()
+        .filter(|t| t.get("outputSchema").is_some())
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(with_schema, ["get_post"]);
+    let schema = get_post_output_schema();
+    assert!(jsonschema::meta::is_valid(&schema), "{schema}");
+    assert_eq!(schema["type"], "object");
+}
+
+#[tokio::test]
+async fn get_post_structured_content_matches_schema_and_text() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let full = seed_full_post(&conn).await;
+    let bare = seed_bare_post(&conn).await;
+    let schema = get_post_output_schema();
+    let published = jsonschema::validator_for(&schema).unwrap();
+    let strict = jsonschema::validator_for(&strict_copy(&schema)).unwrap();
+    let mut calls = get_post_argument_sets(full, &[None, Some("de")]);
+    calls.extend(get_post_argument_sets(bare, &[None]));
+    assert_eq!(calls.len(), 9 + 5);
+    for args in calls {
+        // Act
+        let (_, body) = call_json(&app, &access, "get_post", args.clone()).await;
+        // Assert
+        assert_eq!(body["result"]["isError"], false, "{args}: {body}");
+        let structured = &body["result"]["structuredContent"];
+        for validator in [&published, &strict] {
+            let errors: Vec<String> = validator
+                .iter_errors(structured)
+                .map(|e| format!("{}: {e}", e.instance_path()))
+                .collect();
+            assert!(errors.is_empty(), "{args}: {errors:?}");
+        }
+        assert_eq!(structured, &result_json(&body), "{args}");
+    }
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": full})).await;
+    let mut undeclared_at_root = body["result"]["structuredContent"].clone();
+    let mut undeclared_in_translation = undeclared_at_root.clone();
+    undeclared_at_root["undeclared"] = json!(1);
+    undeclared_in_translation["translations"][0]["undeclared"] = json!(1);
+    assert!(!strict.is_valid(&undeclared_at_root));
+    assert!(!strict.is_valid(&undeclared_in_translation));
+}
+
+/// The article as a client gets it from each form of one `get_post` response.
+fn both_forms(body: &Value) -> [(&'static str, Value); 2] {
+    [
+        ("text", result_json(body)),
+        ("structured", body["result"]["structuredContent"].clone()),
+    ]
+}
+
+#[tokio::test]
+async fn get_post_large_html_is_exact_in_both_forms() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let (id, source, translations) = seed_large_post(&conn, LARGE_BODY_BYTES).await;
+    // Act
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    // Assert: `assert!`, so that a failure does not print megabytes.
+    for (form, post) in both_forms(&body) {
+        assert!(post["content"] == source.as_str(), "{form}: source");
+        let got = post["translations"].as_array().unwrap();
+        assert_eq!(got.len(), translations.len(), "{form}");
+        for (lang, expected) in &translations {
+            let t = got.iter().find(|t| t["languageCode"] == *lang).unwrap();
+            assert!(t["content"] == expected.as_str(), "{form}: {lang}");
+        }
+    }
+}
+
+/// Looks like an MCP result, and holds quotes, backslashes, escapes, Unicode and an emoji.
+const JSON_LIKE_BODY: &str = r#"{"content":[{"type":"text","text":"{}"}]} "quoted" C:\temp\new \" \\ \u0000 \n Xin chào thế giới 日本語 🚀 </script>"#;
+
+#[tokio::test]
+async fn get_post_json_like_unicode_body_is_exact_in_both_forms() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, JSON_LIKE_BODY).await;
+    let translated = format!("de {JSON_LIKE_BODY}");
+    seed_translation(&conn, id, "de").await;
+    set_translation_content(&conn, id, "de", translated.clone()).await;
+    // Act
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    // Assert
+    for (form, post) in both_forms(&body) {
+        assert_eq!(post["content"], JSON_LIKE_BODY, "{form}");
+        assert_eq!(post["translations"][0]["content"], translated, "{form}");
+    }
+}
+
+/// A second router on the same database whose text limit is `bytes`. The limit is read when
+/// the router is built, so the variable is restored before this returns.
+async fn app_with_limit(conn: &DatabaseConnection, bytes: usize) -> axum::Router {
+    let _limit = LimitGuard::set(bytes);
+    app(conn.clone()).await
+}
+
+#[tokio::test]
+async fn get_post_limit_counts_the_text_once() {
+    // Arrange: the body is far longer than the error text, so the error itself fits the limit.
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, &"BODYMARK ".repeat(200)).await;
+    let (_, unlimited) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let text_len = result_text(&unlimited).len();
+    let exact = app_with_limit(&conn, text_len).await;
+    let one_less = app_with_limit(&conn, text_len - 1).await;
+    // Act
+    let (_, fits) = call_json(&exact, &access, "get_post", json!({"id": id})).await;
+    let (_, refused) = call_json(&one_less, &access, "get_post", json!({"id": id})).await;
+    // Assert
+    assert_eq!(fits["result"]["isError"], false, "{fits}");
+    assert_eq!(fits["result"], unlimited["result"]);
+    assert!(fits["result"]["structuredContent"].is_object(), "{fits}");
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(
+        result_text(&refused).starts_with("RESULT_TOO_LARGE: get_post result is "),
+        "{refused}"
+    );
+    assert!(!refused.to_string().contains("BODYMARK"), "{refused}");
+}
+
+#[tokio::test]
+async fn get_post_errors_have_no_structured_content() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, &"BODYMARK ".repeat(200)).await;
+    let limited = app_with_limit(&conn, 1024).await;
+    let cases = [
+        (&app, json!({"id": "not-a-uuid"}), "VALIDATION: "),
+        (&app, json!({"id": uuid::Uuid::new_v4()}), "NOT_FOUND: "),
+        (
+            &app,
+            json!({"id": id, "language": "fr"}),
+            "LANGUAGE_NOT_FOUND: ",
+        ),
+        (&limited, json!({"id": id}), "RESULT_TOO_LARGE: "),
+    ];
+    for (router, args, code) in cases {
+        // Act
+        let (_, body) = call_json(router, &access, "get_post", args).await;
+        // Assert
+        assert_eq!(body["result"]["isError"], true, "{code}{body}");
+        assert!(result_text(&body).starts_with(code), "{code}{body}");
+        assert!(
+            body["result"].get("structuredContent").is_none(),
+            "{code}{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn list_posts_returns_text_summaries_only() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, "<p>BODYMARK</p>").await;
+    // Act
+    let (_, body) = call_json(&app, &access, "list_posts", json!({})).await;
+    // Assert
+    assert_eq!(sorted_keys(&body["result"]), ["content", "isError"]);
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let page = result_json(&body);
+    assert_eq!(sorted_keys(&page), ["limit", "offset", "posts", "total"]);
+    assert_eq!(page["posts"].as_array().unwrap().len(), 1);
+    let summary = &page["posts"][0];
+    assert_eq!(summary["id"], json!(id));
+    assert_eq!(
+        sorted_keys(summary),
+        [
+            "categoryId",
+            "createdAt",
+            "id",
+            "lastModifiedAt",
+            "published",
+            "rowVersion",
+            "slug",
+            "tagNames",
+            "title"
+        ]
+    );
+    assert!(!body.to_string().contains("BODYMARK"), "{body}");
+}
+
+// ---- protocol version ----
+
+/// POST one JSON-RPC request with extra headers and return the parsed response.
+async fn rpc_json(
+    app: &axum::Router,
+    token: &str,
+    request: String,
+    extra_headers: &[(&str, &str)],
+) -> Value {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {token}"));
+    for (name, value) in extra_headers {
+        builder = builder.header(*name, *value);
+    }
+    let res = app
+        .clone()
+        .oneshot(builder.body(Body::from(request)).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    json_body(res).await
+}
+
+fn init_request(params: Value) -> String {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}).to_string()
+}
+
+#[tokio::test]
+async fn initialize_negotiates_protocol_version() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let (_m, _conn, app, access) = tool_setup(vec![WRITER]).await;
+    let cases = [
+        (json!({"protocolVersion": "2025-03-26"}), "2025-03-26"),
+        (json!({"protocolVersion": "2025-06-18"}), "2025-06-18"),
+        (json!({"protocolVersion": "2025-11-25"}), "2025-06-18"),
+        (json!({"protocolVersion": "2026-07-28"}), "2025-06-18"),
+        (json!({"protocolVersion": "2024-11-05"}), "2025-06-18"),
+        (json!({}), "2025-06-18"),
+        (json!({"protocolVersion": 20250326}), "2025-06-18"),
+    ];
+    for (params, expected) in cases {
+        // Act
+        let body = rpc_json(&app, &access, init_request(params.clone()), &[]).await;
+        // Assert
+        assert_eq!(body["result"]["protocolVersion"], expected, "{params}");
+    }
+}
+
+#[tokio::test]
+async fn initialize_logs_requested_protocol_version() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let (_m, _conn, app, access) = tool_setup(vec![WRITER]).await;
+    let requested = format!("2025-06-18\nFORGED{}", "x".repeat(100));
+    let logged = format!("2025-06-18?FORGED{}", "x".repeat(64 - 17));
+    let buf = Arc::new(std::sync::Mutex::new(String::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(LogCapture(buf.clone()))
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let _log = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+    // Act
+    let request = init_request(json!({"protocolVersion": requested}));
+    rpc_json(&app, &access, request, &[]).await;
+    // Assert
+    let logs = buf.lock().unwrap().clone();
+    let line = logs.lines().find(|l| l.contains("mcp client")).unwrap();
+    assert!(
+        line.contains(&format!("protocol_version={logged}")),
+        "{line}"
+    );
+    assert!(!line.contains(&format!("{logged}x")), "not cut: {line}");
+    assert!(!logs.contains(&access), "token leaked into logs");
+}
+
+#[tokio::test]
+async fn get_post_ignores_protocol_version_header() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    let request = tool_call("get_post", json!({"id": id}));
+    // Act
+    let without = rpc_json(&app, &access, request.clone(), &[]).await;
+    // Assert
+    assert_eq!(without["result"]["isError"], false, "{without}");
+    for version in ["2025-06-18", "2026-07-28"] {
+        let headers = [("mcp-protocol-version", version)];
+        let with = rpc_json(&app, &access, request.clone(), &headers).await;
+        assert_eq!(with, without, "{version}");
+    }
+}
+
+// ---- client-style parsing of real responses ----
+
+#[tokio::test]
+async fn client_parser_reads_get_post_from_both_paths() {
+    // Arrange: the body holds a nested `content`, which a parser could mistake for the result.
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, JSON_LIKE_BODY).await;
+    let (_, response) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let mut text_only = response.clone();
+    let result = text_only["result"].as_object_mut().unwrap();
+    assert!(result.remove("structuredContent").is_some());
+    // Act
+    let from_structured = client_parser::read_tool_result(&response).unwrap();
+    let from_text = client_parser::read_tool_result(&text_only).unwrap();
+    // Assert
+    assert_eq!(from_structured, from_text);
+    assert_eq!(from_structured["id"], json!(id));
+    assert_eq!(from_structured["content"], JSON_LIKE_BODY);
+}
+
+#[tokio::test]
+async fn client_parser_reads_list_posts_from_text() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    // Act
+    let (_, response) = call_json(&app, &access, "list_posts", json!({})).await;
+    let page = client_parser::read_tool_result(&response).unwrap();
+    // Assert
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["posts"][0]["id"], json!(id));
+}
+
+#[tokio::test]
+async fn client_parser_keeps_error_codes() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    let cases = [
+        (json!({"id": "not-a-uuid"}), "VALIDATION"),
+        (json!({"id": uuid::Uuid::new_v4()}), "NOT_FOUND"),
+        (json!({"id": id, "language": "fr"}), "LANGUAGE_NOT_FOUND"),
+    ];
+    for (args, expected) in cases {
+        // Act
+        let (_, response) = call_json(&app, &access, "get_post", args).await;
+        // Assert
+        match client_parser::read_tool_result(&response) {
+            Err(client_parser::ClientError::Tool { code, message }) => {
+                assert_eq!(code, expected);
+                assert!(!message.is_empty(), "{expected}");
+            }
+            other => panic!("{expected}: {other:?}"),
+        }
+    }
 }
