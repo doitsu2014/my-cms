@@ -2687,3 +2687,103 @@ async fn list_posts_returns_text_summaries_only() {
     );
     assert!(!body.to_string().contains("BODYMARK"), "{body}");
 }
+
+// ---- protocol version ----
+
+/// POST one JSON-RPC request with extra headers and return the parsed response.
+async fn rpc_json(
+    app: &axum::Router,
+    token: &str,
+    request: String,
+    extra_headers: &[(&str, &str)],
+) -> Value {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {token}"));
+    for (name, value) in extra_headers {
+        builder = builder.header(*name, *value);
+    }
+    let res = app
+        .clone()
+        .oneshot(builder.body(Body::from(request)).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    json_body(res).await
+}
+
+fn init_request(params: Value) -> String {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}).to_string()
+}
+
+#[tokio::test]
+async fn initialize_negotiates_protocol_version() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let (_m, _conn, app, access) = tool_setup(vec![WRITER]).await;
+    let cases = [
+        (json!({"protocolVersion": "2025-03-26"}), "2025-03-26"),
+        (json!({"protocolVersion": "2025-06-18"}), "2025-06-18"),
+        (json!({"protocolVersion": "2025-11-25"}), "2025-06-18"),
+        (json!({"protocolVersion": "2026-07-28"}), "2025-06-18"),
+        (json!({"protocolVersion": "2024-11-05"}), "2025-06-18"),
+        (json!({}), "2025-06-18"),
+        (json!({"protocolVersion": 20250326}), "2025-06-18"),
+    ];
+    for (params, expected) in cases {
+        // Act
+        let body = rpc_json(&app, &access, init_request(params.clone()), &[]).await;
+        // Assert
+        assert_eq!(body["result"]["protocolVersion"], expected, "{params}");
+    }
+}
+
+#[tokio::test]
+async fn initialize_logs_requested_protocol_version() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let (_m, _conn, app, access) = tool_setup(vec![WRITER]).await;
+    let requested = format!("2025-06-18\nFORGED{}", "x".repeat(100));
+    let logged = format!("2025-06-18?FORGED{}", "x".repeat(64 - 17));
+    let buf = Arc::new(std::sync::Mutex::new(String::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(LogCapture(buf.clone()))
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let _log = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+    // Act
+    let request = init_request(json!({"protocolVersion": requested}));
+    rpc_json(&app, &access, request, &[]).await;
+    // Assert
+    let logs = buf.lock().unwrap().clone();
+    let line = logs.lines().find(|l| l.contains("mcp client")).unwrap();
+    assert!(
+        line.contains(&format!("protocol_version={logged}")),
+        "{line}"
+    );
+    assert!(!line.contains(&format!("{logged}x")), "not cut: {line}");
+    assert!(!logs.contains(&access), "token leaked into logs");
+}
+
+#[tokio::test]
+async fn get_post_ignores_protocol_version_header() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    let request = tool_call("get_post", json!({"id": id}));
+    // Act
+    let without = rpc_json(&app, &access, request.clone(), &[]).await;
+    // Assert
+    assert_eq!(without["result"]["isError"], false, "{without}");
+    for version in ["2025-06-18", "2026-07-28"] {
+        let headers = [("mcp-protocol-version", version)];
+        let with = rpc_json(&app, &access, request.clone(), &headers).await;
+        assert_eq!(with, without, "{version}");
+    }
+}

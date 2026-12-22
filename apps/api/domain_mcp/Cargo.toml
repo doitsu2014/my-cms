@@ -2,7 +2,7 @@
 name = "domain_mcp"
 version = "0.1.1"
 edition = "2021"
-description = "CMS-issued MCP credentials and Streamable HTTP MCP resource (2025-03-26)."
+description = "CMS-issued MCP credentials and Streamable HTTP MCP resource (2025-03-26 and 2025-06-18)."
 license = "MIT OR Apache-2.0"
 publish = false
 

@@ -1,4 +1,6 @@
-//! MCP 2025-03-26 Streamable HTTP JSON-RPC (POST /mcp).
+//! MCP Streamable HTTP JSON-RPC (POST /mcp), protocol versions 2025-03-26 and 2025-06-18.
+//! Tool results do not depend on the negotiated version: the server is stateless, and the
+//! `MCP-Protocol-Version` header is not enforced (see `docs/features/mcp.md`).
 //! Test client: this crate's `tests/protocol.rs` using axum + serde_json.
 
 use std::sync::Arc;
@@ -19,7 +21,7 @@ use crate::domain::config::McpConfig;
 use crate::domain::credential::VerifyError;
 use crate::domain::policy::actor_from_lookup;
 use crate::handlers::{bearer, tools};
-use crate::MCP_PROTOCOL_VERSION;
+use crate::{LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS};
 
 const MAX_TOOL_CHARS: usize = 64;
 const MAX_CLIENT_CHARS: usize = 64;
@@ -51,7 +53,7 @@ pub async fn mcp_post(
     match rpc.method.as_str() {
         "initialize" => {
             log_client_info(&rpc.body);
-            ok(initialize_result(&rpc.id))
+            ok(initialize_result(&rpc.id, &rpc.body))
         }
         "notifications/initialized" => (StatusCode::ACCEPTED, Json(json!({}))).into_response(),
         _ => match authorize_actor(subject, &rpc.id).await {
@@ -145,12 +147,27 @@ fn ok(body: Value) -> Response {
     (StatusCode::OK, Json(body)).into_response()
 }
 
-fn initialize_result(id: &Value) -> Value {
+/// The version an `initialize` request asks for, if it is a string.
+fn requested_version(body: &Value) -> Option<&str> {
+    body.pointer("/params/protocolVersion")
+        .and_then(Value::as_str)
+}
+
+/// Lifecycle rule of the MCP specification: echo a supported version, otherwise offer the
+/// latest supported one.
+fn negotiated_version(requested: Option<&str>) -> &'static str {
+    SUPPORTED_PROTOCOL_VERSIONS
+        .into_iter()
+        .find(|supported| requested == Some(*supported))
+        .unwrap_or(LATEST_PROTOCOL_VERSION)
+}
+
+fn initialize_result(id: &Value, body: &Value) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": id,
         "result": {
-            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "protocolVersion": negotiated_version(requested_version(body)),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "my-cms-mcp", "version": crate::server_version() }
         }
@@ -243,7 +260,7 @@ fn outcome_of(result: &Value) -> String {
     }
 }
 
-/// Logs the client name and version an `initialize` request announces.
+/// Logs the client name, client version and requested protocol version an `initialize` request announces.
 fn log_client_info(body: &Value) {
     let field = |key: &str| {
         body.pointer(&format!("/params/clientInfo/{key}"))
@@ -254,6 +271,7 @@ fn log_client_info(body: &Value) {
     tracing::info!(
         client_name = %field("name"),
         client_version = %field("version"),
+        protocol_version = %log_field(requested_version(body).unwrap_or_default(), MAX_CLIENT_CHARS),
         "mcp client"
     );
 }
@@ -305,6 +323,16 @@ mod tests {
     #[test]
     fn log_field_replaces_control_characters() {
         assert_eq!(log_field("a\nb\u{1b}c", 10), "a?b?c");
+    }
+
+    #[test]
+    fn negotiated_version_echoes_supported_and_offers_the_latest() {
+        for supported in ["2025-03-26", "2025-06-18"] {
+            assert_eq!(negotiated_version(Some(supported)), supported);
+        }
+        for other in [None, Some(""), Some("2024-11-05"), Some("2025-11-25")] {
+            assert_eq!(negotiated_version(other), "2025-06-18", "{other:?}");
+        }
     }
 
     #[test]
