@@ -1643,7 +1643,7 @@ async fn get_post_default_shape_is_unchanged() {
     ];
     expected.sort();
     assert_eq!(sorted_keys(&post), expected, "{post}");
-    assert!(body["result"].get("structuredContent").is_none());
+    assert_eq!(body["result"]["structuredContent"], post);
     let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).to_string();
     let res = app
         .clone()
@@ -2373,4 +2373,168 @@ fn tools_catalog_has_annotations() {
     let description = edit["description"].as_str().unwrap();
     assert!(description.contains("rowVersion"));
     assert!(description.contains("save_post_translation"));
+}
+
+// ---- get_post structured output ----
+
+fn get_post_output_schema() -> Value {
+    domain_mcp::handlers::tools::catalog()
+        .into_iter()
+        .find(|t| t["name"] == "get_post")
+        .unwrap()["outputSchema"]
+        .take()
+}
+
+/// The schema with `additionalProperties: false` on every object that has `properties`, so
+/// that a returned field the published schema does not declare fails the test.
+fn strict_copy(schema: &Value) -> Value {
+    match schema {
+        Value::Object(members) => {
+            let mut strict: serde_json::Map<String, Value> = members
+                .iter()
+                .map(|(key, member)| (key.clone(), strict_copy(member)))
+                .collect();
+            if members.get("properties").is_some_and(Value::is_object) {
+                strict.insert("additionalProperties".into(), json!(false));
+            }
+            Value::Object(strict)
+        }
+        Value::Array(items) => items.iter().map(strict_copy).collect(),
+        other => other.clone(),
+    }
+}
+
+/// A post with every optional column set, one edited and one never-edited tag, and `de` and
+/// `vi` translations.
+async fn seed_full_post(conn: &DatabaseConnection) -> uuid::Uuid {
+    use domain_posts::entities::{post_tags, posts, tags};
+    use sea_orm::{ActiveModelTrait, Set};
+    let id = seed_post(conn).await;
+    let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
+    posts::ActiveModel {
+        id: Set(id),
+        thumbnail_paths: Set(vec!["thumbs/one.png".into(), "thumbs/two.png".into()]),
+        last_modified_by: Set(Some("editor".into())),
+        last_modified_at: Set(Some(now)),
+        ..Default::default()
+    }
+    .update(conn)
+    .await
+    .unwrap();
+    for (label, edited_by) in [("edited", Some("editor")), ("untouched", None)] {
+        let tag_id = uuid::Uuid::new_v4();
+        tags::ActiveModel {
+            id: Set(tag_id),
+            name: Set(format!("{label} {tag_id}")),
+            slug: Set(format!("{label}-{tag_id}")),
+            created_by: Set("test".into()),
+            created_at: Set(now),
+            last_modified_by: Set(edited_by.map(Into::into)),
+            last_modified_at: Set(edited_by.map(|_| now)),
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+        post_tags::ActiveModel {
+            post_id: Set(id),
+            tag_id: Set(tag_id),
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+    }
+    for lang in ["de", "vi"] {
+        seed_translation(conn, id, lang).await;
+    }
+    id
+}
+
+/// A post with nothing optional: null preview, never edited, no tags and no translations.
+async fn seed_bare_post(conn: &DatabaseConnection) -> uuid::Uuid {
+    use domain_posts::entities::posts;
+    use sea_orm::{ActiveModelTrait, Set};
+    let id = seed_post(conn).await;
+    posts::ActiveModel {
+        id: Set(id),
+        preview_content: Set(None),
+        ..Default::default()
+    }
+    .update(conn)
+    .await
+    .unwrap();
+    id
+}
+
+/// The call with only `id`, then every flag combination for each entry of `languages`
+/// (`None` leaves the argument out).
+fn get_post_argument_sets(id: uuid::Uuid, languages: &[Option<&str>]) -> Vec<Value> {
+    let mut sets = vec![json!({"id": id})];
+    for language in languages {
+        for include_content in [true, false] {
+            for include_translations in [true, false] {
+                let mut args = json!({
+                    "id": id,
+                    "includeContent": include_content,
+                    "includeTranslations": include_translations
+                });
+                if let Some(language) = language {
+                    args["language"] = json!(language);
+                }
+                sets.push(args);
+            }
+        }
+    }
+    sets
+}
+
+#[test]
+fn tools_catalog_only_get_post_has_output_schema() {
+    let tools = domain_mcp::handlers::tools::catalog();
+    let with_schema: Vec<&str> = tools
+        .iter()
+        .filter(|t| t.get("outputSchema").is_some())
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(with_schema, ["get_post"]);
+    let schema = get_post_output_schema();
+    assert!(jsonschema::meta::is_valid(&schema), "{schema}");
+    assert_eq!(schema["type"], "object");
+}
+
+#[tokio::test]
+async fn get_post_structured_content_matches_schema_and_text() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let full = seed_full_post(&conn).await;
+    let bare = seed_bare_post(&conn).await;
+    let schema = get_post_output_schema();
+    let published = jsonschema::validator_for(&schema).unwrap();
+    let strict = jsonschema::validator_for(&strict_copy(&schema)).unwrap();
+    let mut calls = get_post_argument_sets(full, &[None, Some("de")]);
+    calls.extend(get_post_argument_sets(bare, &[None]));
+    assert_eq!(calls.len(), 9 + 5);
+    for args in calls {
+        // Act
+        let (_, body) = call_json(&app, &access, "get_post", args.clone()).await;
+        // Assert
+        assert_eq!(body["result"]["isError"], false, "{args}: {body}");
+        let structured = &body["result"]["structuredContent"];
+        for validator in [&published, &strict] {
+            let errors: Vec<String> = validator
+                .iter_errors(structured)
+                .map(|e| format!("{}: {e}", e.instance_path()))
+                .collect();
+            assert!(errors.is_empty(), "{args}: {errors:?}");
+        }
+        assert_eq!(structured, &result_json(&body), "{args}");
+    }
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": full})).await;
+    let mut undeclared_at_root = body["result"]["structuredContent"].clone();
+    let mut undeclared_in_translation = undeclared_at_root.clone();
+    undeclared_at_root["undeclared"] = json!(1);
+    undeclared_in_translation["translations"][0]["undeclared"] = json!(1);
+    assert!(!strict.is_valid(&undeclared_at_root));
+    assert!(!strict.is_valid(&undeclared_in_translation));
 }

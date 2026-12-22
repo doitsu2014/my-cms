@@ -39,7 +39,7 @@ pub fn catalog() -> Vec<Value> {
                 "offset": {"type": "integer", "minimum": 0}
             }
         }), read_only()),
-        tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies (the result then has contentOmitted: true); pass includeTranslations=false to leave out the translations array and keep the source body. Use rowVersion from this result when calling edit_post.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}, "includeTranslations": {"type": "boolean", "default": true}}), &["id"]), read_only()),
+        with_output_schema(tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies (the result then has contentOmitted: true); pass includeTranslations=false to leave out the translations array and keep the source body. Use rowVersion from this result when calling edit_post.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}, "includeTranslations": {"type": "boolean", "default": true}}), &["id"]), read_only()), post_output_schema()),
         tool("list_categories", "List categories (use an id as categoryId for create_post)", json!({"type": "object", "properties": {}}), read_only()),
         tool("create_post", "Create a post", obj(json!({
             "title": {"type": "string"},
@@ -95,6 +95,100 @@ fn tool(name: &str, description: &str, input_schema: Value, annotations: Value) 
         "inputSchema": input_schema,
         "annotations": annotations
     })
+}
+
+/// Adds the `outputSchema` that the tool's `structuredContent` follows.
+fn with_output_schema(mut tool: Value, schema: Value) -> Value {
+    tool["outputSchema"] = schema;
+    tool
+}
+
+/// Shape of a `get_post` result. It follows `PostReadResponse` plus the changes `post_view`
+/// makes. Fields that depend on the arguments are declared but not required. No format, length
+/// or `additionalProperties` rule: odd stored data and fields added later must stay valid.
+fn post_output_schema() -> Value {
+    let string = json!({"type": "string"});
+    let nullable_string = json!({"type": ["string", "null"]});
+    let strings = json!({"type": "array", "items": string});
+    let mut translation = translation_schema(&[]);
+    translation["description"] =
+        json!("The requested translation. Present only when language is given");
+    let properties = json!({
+        "id": string,
+        "title": string,
+        "slug": string,
+        "categoryId": string,
+        "createdBy": string,
+        "createdAt": string,
+        "published": {"type": "boolean"},
+        "rowVersion": {"type": "integer", "description": "Pass it to edit_post so a concurrent edit is rejected"},
+        "lastModifiedBy": {"type": ["string", "null"], "description": "null until the first edit"},
+        "lastModifiedAt": {"type": ["string", "null"], "description": "null until the first edit"},
+        "thumbnailPaths": strings,
+        "tagNames": strings,
+        "tags": {"type": "array", "items": tag_schema(&string, &nullable_string)},
+        "availableLanguages": {"type": "array", "items": string, "description": "Sorted language codes of the stored translations"},
+        "previewContent": {"type": ["string", "null"], "description": "Absent when language is given"},
+        "content": {"type": "string", "description": "The article body. Absent when language is given or includeContent is false"},
+        "translations": {"type": "array", "items": translation_schema(&["id", "postId"]), "description": "Every translation. Absent when language is given or includeTranslations is false"},
+        "translation": translation,
+        "contentOmitted": {"type": "boolean", "description": "true when includeContent is false, absent otherwise"}
+    });
+    let required = [
+        "id",
+        "title",
+        "slug",
+        "categoryId",
+        "createdBy",
+        "createdAt",
+        "published",
+        "rowVersion",
+        "lastModifiedBy",
+        "lastModifiedAt",
+        "thumbnailPaths",
+        "tagNames",
+        "tags",
+        "availableLanguages",
+    ];
+    obj(properties, &required)
+}
+
+fn tag_schema(string: &Value, nullable_string: &Value) -> Value {
+    let properties = json!({
+        "id": string,
+        "name": string,
+        "slug": string,
+        "createdBy": string,
+        "createdAt": string,
+        "lastModifiedBy": nullable_string,
+        "lastModifiedAt": nullable_string
+    });
+    let required = [
+        "id",
+        "name",
+        "slug",
+        "createdBy",
+        "createdAt",
+        "lastModifiedBy",
+        "lastModifiedAt",
+    ];
+    obj(properties, &required)
+}
+
+/// One translation. `id_fields` are the extra required ids that only an item of `translations`
+/// has; the single `translation` result leaves them out.
+fn translation_schema(id_fields: &[&str]) -> Value {
+    let mut required = id_fields.to_vec();
+    required.extend(["languageCode", "title", "slug", "previewContent"]);
+    let mut properties: serde_json::Map<String, Value> = required
+        .iter()
+        .map(|field| (field.to_string(), json!({"type": "string"})))
+        .collect();
+    properties.insert(
+        "content".into(),
+        json!({"type": "string", "description": "The translated body. Absent when includeContent is false"}),
+    );
+    obj(Value::Object(properties), &required)
 }
 
 fn read_only() -> Value {
@@ -233,9 +327,10 @@ async fn current_post(ctx: &DomainContext, args: &Value) -> Result<Value, Value>
 }
 
 /// `get_post`: validates optional arguments, loads the post and renders it. Always answers
-/// with a non-empty result: an unknown id is `NOT_FOUND`, a wrong argument type is `VALIDATION`,
-/// a result over `max_bytes` is `RESULT_TOO_LARGE` (never truncated). Every error carries a
-/// ` Next step:` suffix.
+/// with a non-empty result. A success carries the post twice, as JSON text and as
+/// `structuredContent`; `max_bytes` measures the text only. An unknown id is `NOT_FOUND`, a
+/// wrong argument type is `VALIDATION`, a text over `max_bytes` is `RESULT_TOO_LARGE` (never
+/// truncated). Every error carries a ` Next step:` suffix.
 async fn get_post(ctx: &DomainContext, args: &Value, max_bytes: usize) -> Value {
     if let Err(e) = validate_get_post_args(args) {
         return e;
@@ -290,7 +385,7 @@ async fn get_post(ctx: &DomainContext, args: &Value, max_bytes: usize) -> Value 
     if text.len() > max_bytes {
         return get_post_too_large(text.len(), max_bytes, &available_languages(&post));
     }
-    ok(&text)
+    ok_structured(&text, post)
 }
 
 fn validate_get_post_args(args: &Value) -> Result<(), Value> {
@@ -651,6 +746,14 @@ fn ok(text: &str) -> Value {
     json!({"content":[{"type":"text","text": text}],"isError":false})
 }
 
+/// A success that carries `value` as `structuredContent`; `text` must be its JSON. The value is
+/// assigned, not put inside `json!`, because that macro would copy the whole article.
+fn ok_structured(text: &str, value: Value) -> Value {
+    let mut result = ok(text);
+    result["structuredContent"] = value;
+    result
+}
+
 fn err(code: &str, message: &str) -> Value {
     json!({"content":[{"type":"text","text": format!("{code}: {message}")}],"isError":true})
 }
@@ -694,6 +797,18 @@ mod tests {
         assert_eq!(big["isError"], true);
         assert!(text(&big).starts_with("RESULT_TOO_LARGE: tool result is 6 bytes"));
         assert!(text(&big).contains("limit of 5 bytes. Nothing was truncated"));
+    }
+
+    #[test]
+    fn finish_drops_structured_content_of_an_oversized_result() {
+        let post = json!({"content": "body"});
+        let text_form = post.to_string();
+        let result = ok_structured(&text_form, post);
+        assert_eq!(finish(result.clone(), text_form.len()), result);
+        let out = finish(result, text_form.len() - 1);
+        assert_eq!(out["isError"], true);
+        assert!(text(&out).starts_with("RESULT_TOO_LARGE: "), "{out}");
+        assert!(out.get("structuredContent").is_none(), "{out}");
     }
 
     #[test]

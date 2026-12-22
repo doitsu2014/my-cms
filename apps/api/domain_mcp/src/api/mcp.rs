@@ -201,7 +201,10 @@ async fn tools_call_result(
         user_agent = %user_agent,
         "mcp tool call"
     );
-    json!({"jsonrpc":"2.0","id":rpc.id,"result": result})
+    // Assigned, not put inside `json!`: that macro would copy the whole result.
+    let mut envelope = json!({"jsonrpc":"2.0","id":rpc.id});
+    envelope["result"] = result;
+    envelope
 }
 
 /// Cuts `s` to at most `max` characters, never inside a multibyte character.
