@@ -1404,6 +1404,83 @@ async fn get_post_long_real_size_post_returns_full_body() {
     restore_mutations_flag(previous);
 }
 
+/// Size of each large-post body in UTF-8 bytes (512 KiB), the AC3 fixture.
+const LARGE_BODY_BYTES: usize = 524_288;
+
+/// HTML of at least `body_bytes` UTF-8 bytes holding the characters that break naive
+/// transports: braces, backslashes, quotes, tabs, diacritics, Japanese, a 4-byte emoji,
+/// `</script>` and U+2028. Deterministic: `tag` only labels the blocks.
+fn large_body(tag: &str, body_bytes: usize) -> String {
+    let block = |n: usize| {
+        format!(
+            "<p>{tag} #{n} Xin ch\u{e0}o th\u{1ebf} gi\u{1edb}i, \u{65e5}\u{672c}\u{8a9e}\u{306e}\u{30c6}\u{30b9}\u{30c8} \u{1F680} \"quoted\" C:\\temp\\{n} </script> line\u{2028}sep</p>\n\
+             <pre><code class=\"language-go\">func main() {{\n\tx := map[string]int{{}}\n\tfmt.Println(\"a\\n\")\n}}\n</code></pre>\n"
+        )
+    };
+    let mut body = String::new();
+    let mut n = 0;
+    while body.len() < body_bytes {
+        n += 1;
+        body.push_str(&block(n));
+    }
+    body
+}
+
+/// A post with a source body and `de`, `ja`, `vi` translations, each `body_bytes` large.
+/// Returns the id, the source body and the (language, body) pairs.
+async fn seed_large_post(
+    conn: &DatabaseConnection,
+    body_bytes: usize,
+) -> (uuid::Uuid, String, Vec<(&'static str, String)>) {
+    let source = large_body("source", body_bytes);
+    let id = seed_html_post(conn, &source).await;
+    let mut translations = Vec::new();
+    for lang in ["de", "vi", "ja"] {
+        let body = large_body(lang, body_bytes);
+        seed_translation(conn, id, lang).await;
+        set_translation_content(conn, id, lang, body.clone()).await;
+        translations.push((lang, body));
+    }
+    (id, source, translations)
+}
+
+#[tokio::test]
+async fn get_post_large_multilingual_body_returns_every_body_unchanged() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let (id, source, translations) = seed_large_post(&conn, LARGE_BODY_BYTES).await;
+    // Act
+    let res = oneshot_tool(&app, &access, "get_post", json!({"id": id})).await;
+    let status = res.status();
+    let content_type = res
+        .headers()
+        .get("content-type")
+        .map(|v| v.to_str().unwrap().to_string());
+    let body = json_body(res).await;
+    // Assert
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(content_type.as_deref(), Some("application/json"));
+    assert_eq!(body["result"]["isError"], false, "isError");
+    let text = result_text(&body);
+    eprintln!("AC3 get_post result text: {} bytes", text.len());
+    assert!(text.len() > LARGE_BODY_BYTES * 4);
+    let post = result_json(&body);
+    let got = post["content"].as_str().unwrap();
+    assert_eq!(got.len(), source.len());
+    assert_eq!(got, source);
+    assert_eq!(post["availableLanguages"], json!(["de", "ja", "vi"]));
+    for t in post["translations"].as_array().unwrap() {
+        let lang = t["languageCode"].as_str().unwrap();
+        let (_, expected) = translations.iter().find(|(l, _)| *l == lang).unwrap();
+        let got = t["content"].as_str().unwrap();
+        assert_eq!(got.len(), expected.len(), "{lang}");
+        assert_eq!(got, expected, "{lang}");
+    }
+    restore_mutations_flag(previous);
+}
+
 #[tokio::test]
 async fn initialize_server_version_carries_build_sha_or_unknown() {
     let _guard = ENV.lock().await;
