@@ -1621,6 +1621,7 @@ async fn get_post_default_shape_is_unchanged() {
     let (_, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
     // Assert
     let post = result_json(&body);
+    // Measured on base 4ee2c69. The spec's AC7 list omits `tags`, which base returns.
     let mut expected: Vec<&str> = vec![
         "id",
         "title",
@@ -1629,6 +1630,7 @@ async fn get_post_default_shape_is_unchanged() {
         "slug",
         "published",
         "categoryId",
+        "tags",
         "tagNames",
         "thumbnailPaths",
         "rowVersion",
