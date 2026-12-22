@@ -47,7 +47,7 @@ pub async fn mcp_post(
         "initialize" => ok(initialize_result(&rpc.id)),
         "notifications/initialized" => (StatusCode::ACCEPTED, Json(json!({}))).into_response(),
         _ => match authorize_actor(subject, &rpc.id).await {
-            Ok(actor) => dispatch(&ctx, &actor, &rpc, cfg.mutations_enabled).await,
+            Ok(actor) => dispatch(&ctx, &actor, &rpc, &cfg).await,
             Err(response) => response,
         },
     }
@@ -123,11 +123,11 @@ async fn dispatch(
     ctx: &DomainContext,
     actor: &AuthenticatedActor,
     rpc: &RpcRequest,
-    mutations_enabled: bool,
+    cfg: &McpConfig,
 ) -> Response {
     match rpc.method.as_str() {
         "tools/list" => ok(tools_list_result(&rpc.id)),
-        "tools/call" => ok(tools_call_result(ctx, actor, rpc, mutations_enabled).await),
+        "tools/call" => ok(tools_call_result(ctx, actor, rpc, cfg).await),
         _ => json_error(StatusCode::BAD_REQUEST, rpc.id.clone(), "unknown method"),
     }
 }
@@ -160,7 +160,7 @@ async fn tools_call_result(
     ctx: &DomainContext,
     actor: &AuthenticatedActor,
     rpc: &RpcRequest,
-    mutations_enabled: bool,
+    cfg: &McpConfig,
 ) -> Value {
     let name = rpc
         .body
@@ -172,7 +172,15 @@ async fn tools_call_result(
         .pointer("/params/arguments")
         .cloned()
         .unwrap_or(json!({}));
-    let result = tools::call(ctx, actor, name, args, mutations_enabled).await;
+    let result = tools::call(
+        ctx,
+        actor,
+        name,
+        args,
+        cfg.mutations_enabled,
+        cfg.max_result_bytes,
+    )
+    .await;
     json!({"jsonrpc":"2.0","id":rpc.id,"result": result})
 }
 

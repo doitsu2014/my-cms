@@ -1140,6 +1140,12 @@ async fn assert_get_post_answers(
         Some(code) => {
             assert_eq!(body["result"]["isError"], true, "{label}: {body}");
             assert!(text.starts_with(code), "{label}: {text}");
+            let (prefix, rest) = text.split_once(": ").unwrap_or(("", text));
+            assert!(
+                !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_uppercase() || c == '_'),
+                "{label}: bad code prefix in {text}"
+            );
+            assert!(rest.contains(" Next step: "), "{label}: {text}");
         }
         None => {
             assert_eq!(body["result"]["isError"], false, "{label}: {body}");
@@ -1188,6 +1194,16 @@ async fn get_post_never_returns_empty_result() {
         (
             "includeContent not a boolean",
             json!({"id": id, "includeContent": "false"}),
+            Some("VALIDATION"),
+        ),
+        (
+            "no translations",
+            json!({"id": id, "includeTranslations": false}),
+            None,
+        ),
+        (
+            "includeTranslations not a boolean",
+            json!({"id": id, "includeTranslations": "no"}),
             Some("VALIDATION"),
         ),
     ];
@@ -1478,6 +1494,181 @@ async fn get_post_large_multilingual_body_returns_every_body_unchanged() {
         assert_eq!(got.len(), expected.len(), "{lang}");
         assert_eq!(got, expected, "{lang}");
     }
+    restore_mutations_flag(previous);
+}
+
+/// Sets `MCP_MAX_RESULT_BYTES` and removes it on drop, also when an assertion fails.
+/// Hold the `ENV` lock for the guard's whole lifetime, and create it before `tool_setup`
+/// (the limit is read once when the router is built).
+struct LimitGuard(Option<String>);
+
+impl LimitGuard {
+    fn set(bytes: usize) -> Self {
+        let previous = std::env::var("MCP_MAX_RESULT_BYTES").ok();
+        std::env::set_var("MCP_MAX_RESULT_BYTES", bytes.to_string());
+        Self(previous)
+    }
+}
+
+impl Drop for LimitGuard {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(v) => std::env::set_var("MCP_MAX_RESULT_BYTES", v),
+            None => std::env::remove_var("MCP_MAX_RESULT_BYTES"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn get_post_over_limit_is_result_too_large_with_part_wise_hint() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let _limit = LimitGuard::set(4096);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, &"BODYMARK ".repeat(1000)).await;
+    seed_translation(&conn, id, "de").await;
+    seed_translation(&conn, id, "vi").await;
+    // Act
+    assert_get_post_answers(
+        &app,
+        &access,
+        "over limit",
+        json!({"id": id}),
+        Some("RESULT_TOO_LARGE"),
+    )
+    .await;
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    // Assert
+    let text = result_text(&body);
+    assert!(
+        text.starts_with("RESULT_TOO_LARGE: get_post result is "),
+        "{text}"
+    );
+    assert!(text.contains("limit of 4096 bytes"), "{text}");
+    assert!(text.contains("Nothing was truncated"), "{text}");
+    assert!(text.contains("includeTranslations:false"), "{text}");
+    assert!(text.contains("de, vi"), "{text}");
+    assert!(!text.contains("BODYMARK"), "{text}");
+    let (_, part) = call_json(
+        &app,
+        &access,
+        "get_post",
+        json!({"id": id, "language": "de"}),
+    )
+    .await;
+    assert_eq!(part["result"]["isError"], false, "{part}");
+    assert_eq!(
+        result_json(&part)["translation"]["content"],
+        "de content body"
+    );
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn get_post_part_wise_reads_rebuild_every_body() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let (id, source, translations) = seed_large_post(&conn, LARGE_BODY_BYTES).await;
+    let (_, full) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let full_len = result_text(&full).len();
+    // Act
+    let (_, head) = call_json(
+        &app,
+        &access,
+        "get_post",
+        json!({"id": id, "includeTranslations": false}),
+    )
+    .await;
+    // Assert
+    assert_eq!(head["result"]["isError"], false, "isError");
+    assert!(result_text(&head).len() < full_len);
+    let post = result_json(&head);
+    assert_eq!(post["content"].as_str().unwrap(), source);
+    assert_eq!(post["availableLanguages"], json!(["de", "ja", "vi"]));
+    assert!(post.get("translations").is_none());
+    for (lang, expected) in translations {
+        let (_, part) = call_json(
+            &app,
+            &access,
+            "get_post",
+            json!({"id": id, "language": lang}),
+        )
+        .await;
+        assert_eq!(part["result"]["isError"], false, "{lang}");
+        assert!(result_text(&part).len() < full_len, "{lang}");
+        let got = result_json(&part);
+        assert_eq!(
+            got["translation"]["content"].as_str().unwrap(),
+            expected,
+            "{lang}"
+        );
+    }
+    restore_mutations_flag(previous);
+}
+
+#[tokio::test]
+async fn get_post_default_shape_is_unchanged() {
+    // Arrange: mutations on only so the edit_post validation text is reachable.
+    let _guard = ENV.lock().await;
+    let previous = set_mutations_flag(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    // Act
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    // Assert
+    let post = result_json(&body);
+    let mut expected: Vec<&str> = vec![
+        "id",
+        "title",
+        "previewContent",
+        "content",
+        "slug",
+        "published",
+        "categoryId",
+        "tagNames",
+        "thumbnailPaths",
+        "rowVersion",
+        "createdAt",
+        "createdBy",
+        "lastModifiedAt",
+        "lastModifiedBy",
+        "translations",
+        "availableLanguages",
+    ];
+    expected.sort();
+    assert_eq!(sorted_keys(&post), expected, "{post}");
+    assert!(body["result"].get("structuredContent").is_none());
+    let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).to_string();
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {access}"))
+                .body(Body::from(list))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let catalog = json_body(res).await;
+    let tool = catalog["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "get_post")
+        .unwrap();
+    assert_eq!(
+        sorted_keys(&tool["inputSchema"]["properties"]),
+        ["id", "includeContent", "includeTranslations", "language"]
+    );
+    let (_, edit) = call_json(&app, &access, "edit_post", json!({"id": "bad"})).await;
+    assert_eq!(result_text(&edit), "VALIDATION: id (uuid) required");
     restore_mutations_flag(previous);
 }
 

@@ -166,8 +166,10 @@ mod tests {
                 other => panic!("expected InvalidConfig for {bad}, got {other:?}"),
             }
         }
-        assert!(with_env(&[("MCP_MAX_RESULT_BYTES", Some("1024"))], || service
-            .validate_config())
-        .is_ok());
+        assert!(
+            with_env(&[("MCP_MAX_RESULT_BYTES", Some("1024"))], || service
+                .validate_config())
+            .is_ok()
+        );
     }
 }

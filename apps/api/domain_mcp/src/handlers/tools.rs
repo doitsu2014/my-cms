@@ -39,7 +39,7 @@ pub fn catalog() -> Vec<Value> {
                 "offset": {"type": "integer", "minimum": 0}
             }
         }), read_only()),
-        tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies (the result then has contentOmitted: true). Use rowVersion from this result when calling edit_post.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}}), &["id"]), read_only()),
+        tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies (the result then has contentOmitted: true); pass includeTranslations=false to leave out the translations array and keep the source body. Use rowVersion from this result when calling edit_post.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}, "includeTranslations": {"type": "boolean", "default": true}}), &["id"]), read_only()),
         tool("list_categories", "List categories (use an id as categoryId for create_post)", json!({"type": "object", "properties": {}}), read_only()),
         tool("create_post", "Create a post", obj(json!({
             "title": {"type": "string"},
@@ -111,12 +111,27 @@ fn write(destructive: bool, idempotent: bool) -> Value {
     })
 }
 
+/// Runs one tool. Every result passes through `finish`, so a caller never receives an
+/// empty or oversized result.
 pub async fn call(
     ctx: &DomainContext,
     actor: &AuthenticatedActor,
     name: &str,
     args: Value,
     allow_mutations: bool,
+    max_result_bytes: usize,
+) -> Value {
+    let result = route(ctx, actor, name, args, allow_mutations, max_result_bytes).await;
+    finish(result, max_result_bytes)
+}
+
+async fn route(
+    ctx: &DomainContext,
+    actor: &AuthenticatedActor,
+    name: &str,
+    args: Value,
+    allow_mutations: bool,
+    max_result_bytes: usize,
 ) -> Value {
     let mutating = !matches!(name, "list_posts" | "get_post" | "list_categories");
     if mutating && !allow_mutations {
@@ -127,7 +142,7 @@ pub async fn call(
     }
     match name {
         "list_posts" => list_posts(ctx, &args).await,
-        "get_post" => get_post(ctx, &args).await,
+        "get_post" => get_post(ctx, &args, max_result_bytes).await,
         "list_categories" => list_categories(ctx).await,
         "create_post" => mutate_create_post(ctx, actor, args).await,
         "edit_post" | "assign_tags_to_post" => mutate_edit_post(ctx, actor, args).await,
@@ -218,53 +233,137 @@ async fn current_post(ctx: &DomainContext, args: &Value) -> Result<Value, Value>
 }
 
 /// `get_post`: validates optional arguments, loads the post and renders it. Always answers
-/// with a non-empty result: an unknown id is `NOT_FOUND`, a wrong argument type is `VALIDATION`.
-async fn get_post(ctx: &DomainContext, args: &Value) -> Value {
+/// with a non-empty result: an unknown id is `NOT_FOUND`, a wrong argument type is `VALIDATION`,
+/// a result over `max_bytes` is `RESULT_TOO_LARGE` (never truncated). Every error carries a
+/// ` Next step:` suffix.
+async fn get_post(ctx: &DomainContext, args: &Value, max_bytes: usize) -> Value {
     if let Err(e) = validate_get_post_args(args) {
         return e;
     }
-    let id = match arg_id(args) {
-        Ok(id) => id,
-        Err(e) => return e,
+    let Some(id) = args
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+    else {
+        return with_next_step(
+            "VALIDATION",
+            "id (uuid) required",
+            "pass the post id from list_posts",
+        );
     };
     let handler = PostReadHandler {
         db: ctx.conn.clone(),
     };
     let loaded = match handler.handle_get_post(id).await {
         Ok(post) => post,
-        Err(AppError::NotFound) => return err("NOT_FOUND", &format!("post {id} not found")),
-        Err(e) => return app_err(e),
+        Err(AppError::NotFound) => {
+            return with_next_step(
+                "NOT_FOUND",
+                &format!("post {id} not found"),
+                "check the id with list_posts",
+            )
+        }
+        Err(e) => {
+            return with_next_step(
+                "DOMAIN",
+                &e.to_string(),
+                "retry, then report the time to the CMS operator",
+            )
+        }
     };
     let loaded = match serde_json::to_value(loaded) {
         Ok(v) => v,
-        Err(e) => return err("INTERNAL", &e.to_string()),
+        Err(e) => {
+            tracing::error!(post_id = %id, error = %e, "get_post serialisation failed");
+            return with_next_step(
+                "INTERNAL",
+                "post could not be serialised",
+                "report the post id and time to the CMS operator",
+            );
+        }
     };
-    match post_view(loaded, args) {
-        Ok(post) => non_empty(ok(&post.to_string())),
-        Err(e) => e,
+    let post = match post_view(loaded, args) {
+        Ok(post) => post,
+        Err(e) => return e,
+    };
+    let text = post.to_string();
+    if text.len() > max_bytes {
+        return get_post_too_large(text.len(), max_bytes, &available_languages(&post));
     }
+    ok(&text)
 }
 
 fn validate_get_post_args(args: &Value) -> Result<(), Value> {
     if args.get("language").is_some_and(|v| !v.is_string()) {
-        return Err(err("VALIDATION", "language must be a string"));
+        return Err(with_next_step(
+            "VALIDATION",
+            "language must be a string",
+            "pass a language code such as de, or omit it",
+        ));
     }
-    if args.get("includeContent").is_some_and(|v| !v.is_boolean()) {
-        return Err(err("VALIDATION", "includeContent must be a boolean"));
+    for flag in ["includeContent", "includeTranslations"] {
+        if args.get(flag).is_some_and(|v| !v.is_boolean()) {
+            return Err(with_next_step(
+                "VALIDATION",
+                &format!("{flag} must be a boolean"),
+                "pass true or false",
+            ));
+        }
     }
     Ok(())
 }
 
-/// Last-resort guard: a tool result never carries empty text.
-fn non_empty(result: Value) -> Value {
-    if result["content"][0]["text"] == "" {
-        return err("INTERNAL", "empty get_post result");
+/// Language codes listed in a rendered post's `availableLanguages`.
+fn available_languages(post: &Value) -> Vec<String> {
+    post["availableLanguages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l.as_str().map(str::to_string))
+        .collect()
+}
+
+/// `RESULT_TOO_LARGE` for `get_post`: names the size, the limit and the part-wise read path.
+fn get_post_too_large(size: usize, limit: usize, langs: &[String]) -> Value {
+    let list = if langs.is_empty() {
+        "none".to_string()
+    } else {
+        langs.join(", ")
+    };
+    with_next_step(
+        "RESULT_TOO_LARGE",
+        &format!("get_post result is {size} bytes, over this server's limit of {limit} bytes. Nothing was truncated"),
+        &format!("call get_post {{id, includeTranslations:false}} for the source, then get_post {{id, language}} for each of: {list}"),
+    )
+}
+
+/// Last-resort guard for every tool: a result is never empty or malformed, and never larger
+/// than `max_bytes` (an oversized result is replaced by an error, never truncated).
+fn finish(result: Value, max_bytes: usize) -> Value {
+    let text = result["content"][0]["text"].as_str().unwrap_or("");
+    let well_formed = result["content"][0]["type"] == "text"
+        && !text.is_empty()
+        && result["isError"].is_boolean();
+    if !well_formed {
+        return with_next_step(
+            "INTERNAL",
+            "empty tool result",
+            "report the tool name and time to the CMS operator",
+        );
+    }
+    if text.len() > max_bytes {
+        return with_next_step(
+            "RESULT_TOO_LARGE",
+            &format!("tool result is {} bytes, over this server's limit of {max_bytes} bytes. Nothing was truncated", text.len()),
+            "ask for less data (a smaller limit or a single item)",
+        );
     }
     result
 }
 
-/// `get_post` output: adds `availableLanguages`; `language` narrows to one translation,
-/// `includeContent=false` drops the content bodies.
+/// `get_post` output: adds `availableLanguages`; `language` narrows to one translation (and
+/// wins over `includeTranslations`), `includeTranslations=false` drops the translations
+/// array, `includeContent=false` drops the content bodies.
 fn post_view(mut post: Value, args: &Value) -> Result<Value, Value> {
     let mut langs: Vec<String> = post["translations"]
         .as_array()
@@ -274,7 +373,11 @@ fn post_view(mut post: Value, args: &Value) -> Result<Value, Value> {
         .collect();
     langs.sort();
     let Some(root) = post.as_object_mut() else {
-        return Err(err("INTERNAL", "post is not an object"));
+        return Err(with_next_step(
+            "INTERNAL",
+            "post is not an object",
+            "report the post id and time to the CMS operator",
+        ));
     };
     if let Some(lang) = args.get("language").and_then(Value::as_str) {
         let found = root["translations"].as_array().and_then(|ts| {
@@ -292,9 +395,10 @@ fn post_view(mut post: Value, args: &Value) -> Result<Value, Value> {
             } else {
                 langs.join(", ")
             };
-            return Err(err(
+            return Err(with_next_step(
                 "LANGUAGE_NOT_FOUND",
                 &format!("no '{lang}' translation; available: {list}"),
+                "retry with one of the available codes, or omit language",
             ));
         };
         root.remove("content");
@@ -307,6 +411,9 @@ fn post_view(mut post: Value, args: &Value) -> Result<Value, Value> {
                 "previewContent": t["previewContent"], "content": t["content"]
             }),
         );
+    }
+    if args.get("includeTranslations") == Some(&Value::Bool(false)) {
+        root.remove("translations");
     }
     if args.get("includeContent") == Some(&Value::Bool(false)) {
         strip_content_bodies(root);
@@ -550,4 +657,92 @@ fn err(code: &str, message: &str) -> Value {
 
 fn app_err(e: AppError) -> Value {
     err("DOMAIN", &e.to_string())
+}
+
+/// Error text `<code>: <message>. Next step: <next>.`; the one place that builds the suffix.
+/// Used by `get_post` only, so the other tools keep their texts.
+fn with_next_step(code: &str, message: &str, next: &str) -> Value {
+    err(code, &format!("{message}. Next step: {next}."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(result: &Value) -> &str {
+        result["content"][0]["text"].as_str().unwrap()
+    }
+
+    #[test]
+    fn finish_empty_result_becomes_internal_error() {
+        let out = finish(json!({"content": [], "isError": false}), usize::MAX);
+        assert_eq!(out["isError"], true);
+        assert!(
+            text(&out).starts_with("INTERNAL: empty tool result"),
+            "{out}"
+        );
+        assert_eq!(finish(ok(""), usize::MAX)["isError"], true);
+        let no_flag = finish(json!({"content":[{"type":"text","text":"x"}]}), usize::MAX);
+        assert_eq!(no_flag["isError"], true);
+    }
+
+    #[test]
+    fn finish_keeps_a_good_result_and_replaces_an_oversized_one() {
+        let good = ok("hello");
+        assert_eq!(finish(good.clone(), 5), good);
+        let big = finish(ok("hello!"), 5);
+        assert_eq!(big["isError"], true);
+        assert!(text(&big).starts_with("RESULT_TOO_LARGE: tool result is 6 bytes"));
+        assert!(text(&big).contains("limit of 5 bytes. Nothing was truncated"));
+    }
+
+    #[test]
+    fn with_next_step_builds_the_exact_text() {
+        let out = with_next_step("VALIDATION", "id (uuid) required", "pass the post id");
+        assert_eq!(out["isError"], true);
+        assert_eq!(
+            text(&out),
+            "VALIDATION: id (uuid) required. Next step: pass the post id."
+        );
+    }
+
+    #[test]
+    fn get_post_too_large_names_size_limit_and_languages() {
+        let langs = vec!["de".to_string(), "vi".to_string()];
+        let out = get_post_too_large(9000, 4096, &langs);
+        assert_eq!(
+            text(&out),
+            "RESULT_TOO_LARGE: get_post result is 9000 bytes, over this server's limit of 4096 bytes. Nothing was truncated. Next step: call get_post {id, includeTranslations:false} for the source, then get_post {id, language} for each of: de, vi."
+        );
+        assert!(text(&get_post_too_large(1, 0, &[])).contains("each of: none."));
+    }
+
+    #[test]
+    fn post_view_include_translations_false_keeps_source_and_languages() {
+        let post = json!({"id": "x", "content": "src", "translations": [
+            {"languageCode": "de", "content": "d"}]});
+        let out = post_view(post.clone(), &json!({"includeTranslations": false})).unwrap();
+        assert!(out.get("translations").is_none());
+        assert_eq!(out["content"], "src");
+        assert_eq!(out["availableLanguages"], json!(["de"]));
+        let by_language = post_view(
+            post,
+            &json!({"includeTranslations": false, "language": "de"}),
+        )
+        .unwrap();
+        assert_eq!(by_language["translation"]["content"], "d");
+    }
+
+    #[test]
+    fn get_post_argument_errors_carry_a_next_step() {
+        for args in [
+            json!({"language": 5}),
+            json!({"includeContent": "x"}),
+            json!({"includeTranslations": "no"}),
+        ] {
+            let out = validate_get_post_args(&args).unwrap_err();
+            assert!(text(&out).starts_with("VALIDATION: "), "{out}");
+            assert!(text(&out).contains(". Next step: "), "{out}");
+        }
+    }
 }
