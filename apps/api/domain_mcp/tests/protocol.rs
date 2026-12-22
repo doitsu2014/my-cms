@@ -2538,3 +2538,152 @@ async fn get_post_structured_content_matches_schema_and_text() {
     assert!(!strict.is_valid(&undeclared_at_root));
     assert!(!strict.is_valid(&undeclared_in_translation));
 }
+
+/// The article as a client gets it from each form of one `get_post` response.
+fn both_forms(body: &Value) -> [(&'static str, Value); 2] {
+    [
+        ("text", result_json(body)),
+        ("structured", body["result"]["structuredContent"].clone()),
+    ]
+}
+
+#[tokio::test]
+async fn get_post_large_html_is_exact_in_both_forms() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let (id, source, translations) = seed_large_post(&conn, LARGE_BODY_BYTES).await;
+    // Act
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    // Assert: `assert!`, so that a failure does not print megabytes.
+    for (form, post) in both_forms(&body) {
+        assert!(post["content"] == source.as_str(), "{form}: source");
+        let got = post["translations"].as_array().unwrap();
+        assert_eq!(got.len(), translations.len(), "{form}");
+        for (lang, expected) in &translations {
+            let t = got.iter().find(|t| t["languageCode"] == *lang).unwrap();
+            assert!(t["content"] == expected.as_str(), "{form}: {lang}");
+        }
+    }
+}
+
+/// Looks like an MCP result, and holds quotes, backslashes, escapes, Unicode and an emoji.
+const JSON_LIKE_BODY: &str = r#"{"content":[{"type":"text","text":"{}"}]} "quoted" C:\temp\new \" \\ \u0000 \n Xin chào thế giới 日本語 🚀 </script>"#;
+
+#[tokio::test]
+async fn get_post_json_like_unicode_body_is_exact_in_both_forms() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, JSON_LIKE_BODY).await;
+    let translated = format!("de {JSON_LIKE_BODY}");
+    seed_translation(&conn, id, "de").await;
+    set_translation_content(&conn, id, "de", translated.clone()).await;
+    // Act
+    let (_, body) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    // Assert
+    for (form, post) in both_forms(&body) {
+        assert_eq!(post["content"], JSON_LIKE_BODY, "{form}");
+        assert_eq!(post["translations"][0]["content"], translated, "{form}");
+    }
+}
+
+/// A second router on the same database whose text limit is `bytes`. The limit is read when
+/// the router is built, so the variable is restored before this returns.
+async fn app_with_limit(conn: &DatabaseConnection, bytes: usize) -> axum::Router {
+    let _limit = LimitGuard::set(bytes);
+    app(conn.clone()).await
+}
+
+#[tokio::test]
+async fn get_post_limit_counts_the_text_once() {
+    // Arrange: the body is far longer than the error text, so the error itself fits the limit.
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, &"BODYMARK ".repeat(200)).await;
+    let (_, unlimited) = call_json(&app, &access, "get_post", json!({"id": id})).await;
+    let text_len = result_text(&unlimited).len();
+    let exact = app_with_limit(&conn, text_len).await;
+    let one_less = app_with_limit(&conn, text_len - 1).await;
+    // Act
+    let (_, fits) = call_json(&exact, &access, "get_post", json!({"id": id})).await;
+    let (_, refused) = call_json(&one_less, &access, "get_post", json!({"id": id})).await;
+    // Assert
+    assert_eq!(fits["result"]["isError"], false, "{fits}");
+    assert_eq!(fits["result"], unlimited["result"]);
+    assert!(fits["result"]["structuredContent"].is_object(), "{fits}");
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(
+        result_text(&refused).starts_with("RESULT_TOO_LARGE: get_post result is "),
+        "{refused}"
+    );
+    assert!(!refused.to_string().contains("BODYMARK"), "{refused}");
+}
+
+#[tokio::test]
+async fn get_post_errors_have_no_structured_content() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, &"BODYMARK ".repeat(200)).await;
+    let limited = app_with_limit(&conn, 1024).await;
+    let cases = [
+        (&app, json!({"id": "not-a-uuid"}), "VALIDATION: "),
+        (&app, json!({"id": uuid::Uuid::new_v4()}), "NOT_FOUND: "),
+        (
+            &app,
+            json!({"id": id, "language": "fr"}),
+            "LANGUAGE_NOT_FOUND: ",
+        ),
+        (&limited, json!({"id": id}), "RESULT_TOO_LARGE: "),
+    ];
+    for (router, args, code) in cases {
+        // Act
+        let (_, body) = call_json(router, &access, "get_post", args).await;
+        // Assert
+        assert_eq!(body["result"]["isError"], true, "{code}{body}");
+        assert!(result_text(&body).starts_with(code), "{code}{body}");
+        assert!(
+            body["result"].get("structuredContent").is_none(),
+            "{code}{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn list_posts_returns_text_summaries_only() {
+    // Arrange
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, "<p>BODYMARK</p>").await;
+    // Act
+    let (_, body) = call_json(&app, &access, "list_posts", json!({})).await;
+    // Assert
+    assert_eq!(sorted_keys(&body["result"]), ["content", "isError"]);
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let page = result_json(&body);
+    assert_eq!(sorted_keys(&page), ["limit", "offset", "posts", "total"]);
+    assert_eq!(page["posts"].as_array().unwrap().len(), 1);
+    let summary = &page["posts"][0];
+    assert_eq!(summary["id"], json!(id));
+    assert_eq!(
+        sorted_keys(summary),
+        [
+            "categoryId",
+            "createdAt",
+            "id",
+            "lastModifiedAt",
+            "published",
+            "rowVersion",
+            "slug",
+            "tagNames",
+            "title"
+        ]
+    );
+    assert!(!body.to_string().contains("BODYMARK"), "{body}");
+}
