@@ -152,10 +152,12 @@ jobs:
         include:
           - dir: apps/web
             flag: web
+            browser: true
           - dir: apps/ducth-dev-website
             flag: website
           - dir: packages/editor-prose
             flag: editor-prose
+            browser: true
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
@@ -180,8 +182,15 @@ jobs:
         run: pnpm typecheck
       - name: Build
         run: pnpm run --if-present build
+      # The verbose reporter prints one line per test, also when all of them pass.
       - name: Test with coverage
-        run: pnpm test:coverage
+        run: pnpm test:coverage --reporter=verbose
+      - name: Install Chromium
+        if: matrix.browser
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Test in Chromium
+        if: matrix.browser
+        run: pnpm test:browser --reporter=verbose
 
       - uses: codecov/codecov-action@v7
         with:
