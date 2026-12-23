@@ -7,7 +7,7 @@ const fixture = `<h2>Heading</h2><p>Paragraph with <u>underline</u>, <s>striketh
 
 describe('editor-prose package', () => {
   it('renders the complete TipTap fixture through the shared package', () => {
-    const { container } = render(<ArticleProse html={fixture} />);
+    const { container } = render(<ArticleProse content={fixture} format="html" />);
     const prose = container.querySelector('.article-prose');
 
     expect(prose).toBeInTheDocument();

@@ -48,7 +48,7 @@ describe('tiptap article fixture', () => {
   });
 
   it('is rendered unchanged inside the article wrapper', () => {
-    expect(renderToStaticMarkup(<ArticleProse html={tiptapArticleHtml} />))
+    expect(renderToStaticMarkup(<ArticleProse content={tiptapArticleHtml} format="html" />))
       .toBe(`<div class="article-prose">${tiptapArticleHtml}</div>`);
   });
 });

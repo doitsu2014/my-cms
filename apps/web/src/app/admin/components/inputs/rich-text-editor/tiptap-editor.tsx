@@ -468,7 +468,7 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
-              <ArticleProse html={previewHtml} />
+              <ArticleProse content={previewHtml} format="html" />
             </div>
             <div className="modal-action">
               <button
