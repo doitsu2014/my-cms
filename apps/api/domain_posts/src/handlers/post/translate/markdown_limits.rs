@@ -1,27 +1,71 @@
-//! Refuses the Markdown that `pulldown-cmark` cannot parse in linear time.
+//! Refuses the Markdown that `pulldown-cmark` cannot parse in linear time and memory.
 //!
 //! Version 0.13 takes quadratic time on two constructs, minutes for a text of 2 MB:
 //! - Deeply nested quotes and lists: each following line walks all open containers.
 //! - A link title that runs over many lines: each line walks the inline text before it.
 //!
-//! Both are looked for before parsing, in one pass over the text. Both checks know nothing of
-//! code blocks, so they can only refuse more than needed, never less. The limits are far above
-//! what an article uses.
+//!
+//! It also fills short table rows with empty cells, up to 262,144 in each table, so many wide
+//! tables take gigabytes of memory.
+//!
+//! All three are looked for before parsing, in time linear in the text. The checks know nothing
+//! of code blocks, so they err towards refusing. The limits are far above what an article uses.
 
 /// Quote and list markers at the start of one line, plus half the columns of its indentation.
 /// A line cannot be nested deeper than that.
 const MAX_NESTING: usize = 100;
 const MAX_TITLE_LINES: usize = 20;
+/// Columns times rows of all tables together.
+const MAX_TABLE_CELLS: usize = 500_000;
+/// The parser stops filling one table here.
+const MAX_CELLS_PER_TABLE: usize = 1 << 18;
 
 /// The reason, worded to follow "… content", when `markdown` must not be parsed.
 pub(super) fn parse_refusal(markdown: &str) -> Option<&'static str> {
-    if markdown.split(['\n', '\r']).any(is_nested_too_deeply) {
+    if lines(markdown).any(is_nested_too_deeply) {
         return Some("nests quotes and lists too deeply (or indents a line too far)");
+    }
+    if has_too_many_table_cells(markdown) {
+        return Some("has too many or too large tables");
     }
     if has_long_link_title(markdown.as_bytes()) {
         return Some("has a link title that is not closed or runs over too many lines");
     }
     None
+}
+
+/// The lines of `markdown`, ended by `\n`, `\r\n` or `\r`.
+fn lines(markdown: &str) -> impl DoubleEndedIterator<Item = &str> {
+    markdown
+        .split('\n')
+        .flat_map(|line| line.strip_suffix('\r').unwrap_or(line).split('\r'))
+}
+
+/// An upper bound: every line that could separate a table head from its body counts as one, and
+/// the table as going on to the next empty line.
+fn has_too_many_table_cells(markdown: &str) -> bool {
+    let (mut rows, mut cells) = (1_usize, 0);
+    for line in lines(markdown).rev() {
+        if line.bytes().all(|b| matches!(b, b' ' | b'\t')) {
+            rows = 1;
+            continue;
+        }
+        let separator = line.trim_start_matches([' ', '\t', '\x0b', '\x0c', '>']);
+        if separator.contains('-') && separator.bytes().all(|b| b"|-: \t".contains(&b)) {
+            // Never fewer than the parser counts, which drops an outer pipe.
+            let pipes = separator.bytes().filter(|&b| b == b'|').count();
+            let columns = pipes + usize::from(!separator.starts_with('|'));
+            // A table of one column has no cells to fill.
+            if columns > 1 {
+                cells += columns.saturating_mul(rows).min(MAX_CELLS_PER_TABLE);
+                if cells > MAX_TABLE_CELLS {
+                    return true;
+                }
+            }
+        }
+        rows += 1;
+    }
+    false
 }
 
 /// Space and the other blanks that do not end a line.
@@ -74,7 +118,8 @@ fn is_nested_too_deeply(line: &str) -> bool {
 
 fn is_horizontal_rule(rest: &[u8]) -> bool {
     let mark = rest[0];
-    rest.iter().all(|&b| b == mark || is_blank(b))
+    // The parser allows only spaces and tabs here, not the other blanks.
+    rest.iter().all(|&b| b == mark || matches!(b, b' ' | b'\t'))
         && rest.iter().filter(|&&b| b == mark).count() >= 3
 }
 
@@ -111,31 +156,60 @@ fn has_long_link_title(text: &[u8]) -> bool {
         .enumerate()
         .filter(|(_, pair)| pair == b"](")
         .any(|(at, _)| {
-            let start = skip_separator(text, at + 2);
-            // The title follows the address, which may be absent.
-            let after_address = address_end(text, start).map(|end| skip_separator(text, end));
-            [Some(start), after_address]
-                .into_iter()
-                .flatten()
-                .any(|at| is_long_title(text, at))
+            address_starts(text, at + 2).into_iter().any(|start| {
+                // The title follows the address, which may be absent.
+                let after = address_end(text, start).map(|end| skip_separator(text, end));
+                is_long_title(text, start) || after.is_some_and(|at| is_long_title(text, at))
+            })
         })
 }
 
-/// Skips blanks and at most one line break with the quote markers and indentation after it.
-fn skip_separator(text: &[u8], mut at: usize) -> usize {
-    let skip = |at: &mut usize, found: &dyn Fn(u8) -> bool| {
-        while text.get(*at).is_some_and(|&b| found(b)) {
-            *at += 1;
+/// Where the address after `](` may start. On a new line, the parser takes `>` as a quote marker
+/// or as part of the address, depending on the open quotes, so both readings are kept.
+fn address_starts(text: &[u8], at: usize) -> Vec<usize> {
+    let mut at = skip_blanks(text, at);
+    let Some(length) = line_break_length(text, at) else {
+        return vec![at];
+    };
+    at = skip_blanks(text, at + length);
+    let mut starts = vec![at];
+    // More markers than this are refused as too deeply nested.
+    while text.get(at) == Some(&b'>') && starts.len() <= 2 * MAX_NESTING {
+        while text.get(at) == Some(&b'>') {
+            at += 1;
         }
+        starts.push(at);
+        at = skip_blanks(text, at);
+        starts.push(at);
+    }
+    starts
+}
+
+fn skip_blanks(text: &[u8], mut at: usize) -> usize {
+    while text.get(at).is_some_and(|&b| is_blank(b)) {
+        at += 1;
+    }
+    at
+}
+
+fn line_break_length(text: &[u8], at: usize) -> Option<usize> {
+    match text.get(at..) {
+        Some([b'\r', b'\n', ..]) => Some(2),
+        Some([b'\r' | b'\n', ..]) => Some(1),
+        _ => None,
+    }
+}
+
+/// Skips blanks and at most one line break with the quote markers and indentation after it.
+fn skip_separator(text: &[u8], at: usize) -> usize {
+    let mut at = skip_blanks(text, at);
+    let Some(length) = line_break_length(text, at) else {
+        return at;
     };
-    skip(&mut at, &is_blank);
-    let line_break = match text.get(at..) {
-        Some([b'\r', b'\n', ..]) => 2,
-        Some([b'\r' | b'\n', ..]) => 1,
-        _ => return at,
-    };
-    at += line_break;
-    skip(&mut at, &|b| is_blank(b) || b == b'>');
+    at += length;
+    while text.get(at).is_some_and(|&b| is_blank(b) || b == b'>') {
+        at += 1;
+    }
     at
 }
 
@@ -182,6 +256,11 @@ fn is_long_title(text: &[u8], start: usize) -> bool {
     if !matches!(text[start - 1], b' ' | b'\t'..=b'\r' | b'>') {
         return false;
     }
+    // A table reads `\\|` in its own way, and a title that opens in a cell may run past it.
+    runs_on(text, start, close, false) || runs_on(text, start, close, true)
+}
+
+fn runs_on(text: &[u8], start: usize, close: u8, as_in_table: bool) -> bool {
     let mut lines = 0;
     let mut at = start + 1;
     while at < text.len() {
@@ -196,9 +275,10 @@ fn is_long_title(text: &[u8], start: usize) -> bool {
                 return true;
             }
         }
-        // In a table, `\\|x` also hides `x`.
         at += match rest {
-            [b'\\', b'\\', b'|', next, ..] if next.is_ascii_punctuation() => 4,
+            [b'\\', b'\\', b'|', next, ..] if as_in_table => {
+                3 + usize::from(next.is_ascii_punctuation())
+            }
             [b'\\', next, ..] if next.is_ascii_punctuation() => 2,
             _ => 1,
         };
@@ -264,6 +344,48 @@ mod tests {
     }
 
     #[test]
+    fn refuses_titles_that_one_reading_would_hide() {
+        let body = "*x*".repeat(10_000) + "\n" + &"b\n".repeat(200_000);
+        for open in [
+            // Outside a table `\\|\"` closes nothing.
+            r#"[a](b "\\|\""#,
+            // In a table `\\|"` closes nothing either.
+            "|a|\n|-|\n[a](b \"c\\\\|\"",
+            // Indented by four, `>` is text and part of the address.
+            "[a](\n    >< \"",
+            "> [a](\n>     >< \"",
+            "> [a](\n> >x \"",
+            "[a](\n> > \"",
+        ] {
+            assert!(refused_as(&format!("{open}{body}"), TITLE), "{open:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_with_a_form_feed_is_not_a_horizontal_rule() {
+        assert!(refused_as(&("- ".repeat(1_000) + "\x0c\nb"), DEEP));
+    }
+
+    #[test]
+    fn limits_the_cells_that_tables_would_fill() {
+        let head = "|a".repeat(295) + "|\n" + &"|-".repeat(295) + "|\n";
+        let wide = head + &"a\n".repeat(888) + "\n";
+        for line_end in ["\n", "\r\n", "\r"] {
+            let many = wide.repeat(3).replace('\n', line_end);
+            assert!(refused_as(&many, "tables"), "{line_end:?}");
+        }
+        let quoted: String = wide.repeat(3).lines().map(|l| format!("> {l}\n")).collect();
+        assert!(refused_as(&quoted, "tables"));
+        let row = "| a | b | c | d | e | f |\n";
+        let table = format!("{row}|---|:--|--:|:-:|---|---|\n{}\n", row.repeat(200));
+        assert_eq!(parse_refusal(&table.repeat(20)), None);
+        assert_eq!(
+            parse_refusal(&"Title\n---\n\ntext\n\n---\n".repeat(20_000)),
+            None
+        );
+    }
+
+    #[test]
     fn accepts_ordinary_articles() {
         let quoted_code = "> ".repeat(10) + "```\n> >>> print(1)\n> ```";
         let rules = "- - - - ".repeat(100) + "\n\n" + &"* ".repeat(200) + "\n\n" + &"-".repeat(500);
@@ -296,7 +418,20 @@ mod tests {
     fn checks_large_adversarial_text_quickly() {
         let n = 500_000;
         for part in [
-            "](", "](<", "](a ", "](a \"", "](a (", "](((", "[^", "[^\\", "> ", "- ", "1. ", "\\",
+            "](",
+            "](<",
+            "](a ",
+            "](a \"",
+            "](a (",
+            "](((",
+            "](\n> > > > ",
+            "|-|\n",
+            "[^",
+            "[^\\",
+            "> ",
+            "- ",
+            "1. ",
+            "\\",
         ] {
             let _ = parse_refusal(&part.repeat(n));
         }

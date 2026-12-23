@@ -65,8 +65,9 @@ nothing is stored.
   in linear time is refused. Ordinary HTML never comes near this limit.
 - Parsing cost: a Markdown source or translation is refused before it is parsed
   when one line nests more than 100 quotes and lists (half the columns of its
-  indentation count too), or a link title is open for more than 20 lines. Both
-  would take the parser quadratic time. The checks also look inside code blocks.
+  indentation count too), a link title is open for more than 20 lines, or the
+  tables could have more than 500,000 cells. These would take the parser
+  quadratic time or gigabytes of memory. The checks also look inside code blocks.
 
 Code blocks and inline code are not read as HTML, so an article about HTML can be
 translated. These checks give the client an early answer. They are not a
