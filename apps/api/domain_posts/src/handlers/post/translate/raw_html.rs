@@ -17,19 +17,19 @@ pub(super) struct Tag {
     pub is_empty: bool,
 }
 
+/// Gives each tag of `html` to `visit`, one at a time, so that many tags take no extra memory.
 /// `None` when the tags overlap so much that reading all of them would take more than linear
-/// time and memory, as many unclosed tags do.
-pub(super) fn scan_tags(html: &str) -> Option<Vec<Tag>> {
+/// time, as many unclosed tags do; what was visited until then is only a part.
+pub(super) fn scan_tags(html: &str, mut visit: impl FnMut(Tag)) -> Option<()> {
     // Tags of ordinary HTML do not overlap, so together they are no longer than the text.
     let mut budget = html.len().saturating_mul(4).saturating_add(4096);
-    let mut tags = vec![];
     for (at, _) in html.match_indices('<') {
         if let Some((tag, length)) = read_tag(&html[at + 1..]) {
             budget = budget.checked_sub(length)?;
-            tags.push(tag);
+            visit(tag);
         }
     }
-    Some(tags)
+    Some(())
 }
 
 /// `rest` starts right after `<`. Also returns how much of `rest` was read.
@@ -132,8 +132,14 @@ fn read_reference(text: &str) -> Option<(char, usize)> {
 mod tests {
     use super::*;
 
+    fn tags(html: &str) -> Option<Vec<Tag>> {
+        let mut tags = vec![];
+        scan_tags(html, |tag| tags.push(tag))?;
+        Some(tags)
+    }
+
     fn attributes(html: &str) -> Vec<(String, String)> {
-        scan_tags(html).unwrap().remove(0).attributes
+        tags(html).unwrap().remove(0).attributes
     }
 
     #[test]
@@ -165,18 +171,14 @@ mod tests {
     #[test]
     fn finds_tags_that_comments_and_quotes_try_to_hide() {
         let html = r#"<!-- <a title=" --><script>x</script><!-- " -->"#;
-        let names: Vec<String> = scan_tags(html)
-            .unwrap()
-            .into_iter()
-            .map(|t| t.name)
-            .collect();
+        let names: Vec<String> = tags(html).unwrap().into_iter().map(|t| t.name).collect();
         assert_eq!(names, ["a", "script", "script"]);
-        assert_eq!(scan_tags("a < b, 1 <2, <> and <!doctype>"), Some(vec![]));
+        assert_eq!(tags("a < b, 1 <2, <> and <!doctype>"), Some(vec![]));
     }
 
     #[test]
     fn knows_empty_elements() {
-        let empty: Vec<bool> = scan_tags("<p> </P><p>é</p><p>")
+        let empty: Vec<bool> = tags("<p> </P><p>é</p><p>")
             .unwrap()
             .into_iter()
             .map(|t| t.is_empty)
@@ -188,17 +190,17 @@ mod tests {
     fn refuses_large_text_of_unclosed_tags() {
         // Each of these took quadratic time and memory: every tag read all that followed it.
         for unclosed in ["<a ", "<a x=", "<a x='", "<a\n"] {
-            assert_eq!(scan_tags(&unclosed.repeat(200_000)), None, "{unclosed:?}");
+            assert_eq!(tags(&unclosed.repeat(200_000)), None, "{unclosed:?}");
         }
         let blanks = "<a ".repeat(1_000) + ">" + &" ".repeat(1_000_000);
-        assert_eq!(scan_tags(&blanks), None);
+        assert_eq!(tags(&blanks), None);
     }
 
     #[test]
     fn reads_large_text_whose_tags_do_not_overlap() {
         let closed = "<a href=\"/x\">y</a>".repeat(50_000);
-        assert_eq!(scan_tags(&closed).map(|tags| tags.len()), Some(100_000));
+        assert_eq!(tags(&closed).map(|found| found.len()), Some(100_000));
         let one_long_tag = format!("<a {}", "b ".repeat(200_000));
-        assert_eq!(scan_tags(&one_long_tag).map(|tags| tags.len()), Some(1));
+        assert_eq!(tags(&one_long_tag).map(|found| found.len()), Some(1));
     }
 }

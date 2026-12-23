@@ -86,6 +86,8 @@ describe('text that needs escapes in a title or in code', () => {
 
   it.each([
     'a|b', 'a\\|b', 'a\\\\|b', '\\|', '|\\', 'a\\', 'a\\b', '*a*\\|`b`', '<i>\\|&amp;',
+    // GitHub-style autolinks must not turn an address in code into a link.
+    '\\| www.e.test', '\\| http://e.test/a.b https://e.test', '\\| a_b@e.test mailto:a@e.test xmpp:a@e.test', '\\|WWW.E.TEST',
   ])('keeps the code %j in a table and in a paragraph', (source) => {
     const code = document.createElement('code');
     code.textContent = source;
@@ -94,6 +96,7 @@ describe('text that needs escapes in a title or in code', () => {
       const rendered = render(html);
       const texts = Array.from(rendered.querySelectorAll('code'), (element) => element.textContent);
       expect(texts, html).toEqual(html === cell ? [source, source] : [source]);
+      expect(rendered.querySelector('a'), html).toBeNull();
       expect(text(rendered), html).toBe(text(parseHtml(html)));
     }
   });

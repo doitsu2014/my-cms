@@ -49,12 +49,18 @@ const codeFence = (text: string, language = ''): string => {
 const asReferences = (text: string): string =>
   text.replace(/[!-/:-@[-`{-~]/g, (character) => `&#${character.charCodeAt(0)};`);
 
+/**
+ * Where an empty comment keeps GitHub-style autolinks from linking an address in raw HTML. They
+ * read the decoded text, so references do not help: the `.`, `:` or `@` has to be set apart.
+ */
+const AUTOLINK_BREAK = /(?=&#(?:46|58|64);)/g;
+
 const inlineCode = (element: Element): string => {
   const text = (element.textContent ?? '').replace(/\r?\n/g, ' ');
   if (!text) return '';
   const isInCell = element.closest('td, th') !== null;
   // In a table, a backslash before `|` cannot be written in a code span: the tag can.
-  if (isInCell && text.includes('\\|')) return `<code>${asReferences(text)}</code>`;
+  if (isInCell && text.includes('\\|')) return `<code>${asReferences(text).replace(AUTOLINK_BREAK, '<!---->')}</code>`;
   const fence = '`'.repeat(longestRun(text, /`+/g) + 1);
   const padding = /^`|`$|^ .*[^ ].* $/.test(text) ? ' ' : '';
   const code = `${fence}${padding}${text}${padding}${fence}`;
