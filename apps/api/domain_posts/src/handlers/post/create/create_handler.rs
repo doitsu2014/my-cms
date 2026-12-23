@@ -5,7 +5,9 @@ use std::sync::Arc;
 use tracing::instrument;
 use uuid::Uuid;
 
-use crate::domain::{datetime_generator::generate_vietnam_now, error::AppError};
+use crate::domain::{
+    content_format::decide_body_write, datetime_generator::generate_vietnam_now, error::AppError,
+};
 use crate::entities::{post_tags, post_translations, posts, Posts};
 use crate::handlers::tag_helper::{TagCreateHandler, TagCreateHandlerTrait};
 
@@ -34,6 +36,15 @@ impl PostCreateHandlerTrait for PostCreateHandler {
         let tag_create_handler = TagCreateHandler {
             db: self.db.clone(),
         };
+        decide_body_write(None, &body.content, body.content_format.as_deref())?;
+        for translation in body.translations.iter().flatten() {
+            decide_body_write(
+                None,
+                &translation.content,
+                translation.content_format.as_deref(),
+            )?;
+        }
+
         // Prepare Category
         let model: posts::Model = body.into_model();
         let model = posts::Model {

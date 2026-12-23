@@ -1,3 +1,4 @@
+use crate::domain::content_format::ContentFormat;
 use crate::domain::datetime_generator::generate_vietnam_now;
 use crate::domain::extensions::StringExtension;
 use crate::entities::{post_translations, posts};
@@ -10,6 +11,8 @@ pub struct CreatePostRequest {
     pub title: String,
     pub preview_content: Option<String>,
     pub content: String,
+    /// Only `markdown` is accepted; see `domain::content_format`.
+    pub content_format: Option<String>,
     pub published: bool,
     pub tag_names: Option<Vec<String>>,
     pub thumbnail_paths: Vec<String>,
@@ -24,7 +27,7 @@ impl CreatePostRequest {
             title: self.title.to_owned(),
             preview_content: self.preview_content.to_owned(),
             content: self.content.to_owned(),
-            content_format: "html".to_string(),
+            content_format: ContentFormat::Markdown.as_str().to_string(),
             slug: self.title.to_slug(),
             published: self.published.to_owned(),
             category_id: self.category_id.to_owned(),
@@ -45,6 +48,8 @@ pub struct CreatePostTranslationRequest {
     pub language_code: String,
     pub preview_content: Option<String>,
     pub content: String,
+    /// Only `markdown` is accepted; see `domain::content_format`.
+    pub content_format: Option<String>,
 }
 
 impl CreatePostTranslationRequest {
@@ -60,7 +65,7 @@ impl CreatePostTranslationRequest {
                 None => "".to_string(),
             },
             content: self.content.to_owned(),
-            content_format: "html".to_string(),
+            content_format: ContentFormat::Markdown.as_str().to_string(),
         }
     }
 }

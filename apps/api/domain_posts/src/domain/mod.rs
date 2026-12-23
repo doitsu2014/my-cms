@@ -4,6 +4,7 @@
 //! (for example `error`, `response`, and `layers`). See
 //! `docs/architecture/software-architecture.md`.
 
+pub mod content_format;
 pub mod datetime_generator;
 pub mod env;
 pub mod error;
