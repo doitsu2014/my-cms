@@ -920,6 +920,7 @@ async fn seed_post(conn: &DatabaseConnection) -> uuid::Uuid {
         title: Set("Hello".into()),
         preview_content: Set(Some("Short hello".into())),
         content: Set("Hello world".into()),
+        content_format: Set("html".into()),
         thumbnail_paths: Set(vec![]),
         slug: Set(format!("hello-{id}")),
         published: Set(false),
@@ -947,6 +948,7 @@ async fn seed_translation(conn: &DatabaseConnection, post_id: uuid::Uuid, lang: 
         slug: Set(format!("{lang}-{post_id}")),
         preview_content: Set(format!("{lang} preview")),
         content: Set(format!("{lang} content body")),
+        content_format: Set("html".into()),
     }
     .insert(conn)
     .await
@@ -1281,7 +1283,13 @@ async fn get_post_language_include_content_false_has_pinned_shape() {
     assert_eq!(post["availableLanguages"], json!(["de", "vi"]));
     assert_eq!(
         sorted_keys(&post["translation"]),
-        ["languageCode", "previewContent", "slug", "title"]
+        [
+            "contentFormat",
+            "languageCode",
+            "previewContent",
+            "slug",
+            "title"
+        ]
     );
     assert_eq!(post["translation"]["languageCode"], "de");
     restore_mutations_flag(previous);
@@ -1629,6 +1637,7 @@ async fn get_post_default_shape_is_unchanged() {
         "title",
         "previewContent",
         "content",
+        "contentFormat",
         "slug",
         "published",
         "categoryId",
@@ -1979,6 +1988,7 @@ async fn save_post_translation_case_duplicates_updates_first_by_id() {
             slug: Set(format!("{lang}-{id}")),
             preview_content: Set(format!("{lang} preview")),
             content: Set(format!("{lang} content")),
+            content_format: Set("html".into()),
         }
         .insert(&conn)
         .await
@@ -2851,4 +2861,52 @@ async fn client_parser_keeps_error_codes() {
             other => panic!("{expected}: {other:?}"),
         }
     }
+}
+
+// ---- Content format ----
+
+/// Every place `get_post` can show a body also shows its format, with or without the body.
+/// The schema test above validates the same results against `outputSchema`.
+#[tokio::test]
+async fn get_post_returns_the_format_of_every_body() {
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(None);
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    set_format(&conn, "posts", id, "markdown").await;
+    let validator = jsonschema::validator_for(&strict_copy(&get_post_output_schema())).unwrap();
+    for include_content in [true, false] {
+        let args = json!({"id": id, "includeContent": include_content});
+        let (_, body) = call_json(&app, &access, "get_post", args).await;
+        let post = result_json(&body);
+        assert!(validator.is_valid(&post), "{post}");
+        assert_eq!(post["contentFormat"], "markdown");
+        assert_eq!(post["translations"][0]["contentFormat"], "html");
+        let args = json!({"id": id, "includeContent": include_content, "language": "de"});
+        let (_, body) = call_json(&app, &access, "get_post", args).await;
+        let post = result_json(&body);
+        assert!(validator.is_valid(&post), "{post}");
+        assert_eq!(post["translation"]["contentFormat"], "html");
+    }
+    let schema = get_post_output_schema();
+    let required = |s: &Value| {
+        s["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("contentFormat"))
+    };
+    assert!(required(&schema));
+    assert!(required(&schema["properties"]["translation"]));
+    assert!(required(&schema["properties"]["translations"]["items"]));
+}
+
+/// Changes only the stored format of one row of `table`.
+async fn set_format(conn: &DatabaseConnection, table: &str, id: uuid::Uuid, format: &str) {
+    use sea_orm::ConnectionTrait;
+    conn.execute_unprepared(&format!(
+        "UPDATE {table} SET content_format = '{format}' WHERE id = '{id}'"
+    ))
+    .await
+    .unwrap();
 }

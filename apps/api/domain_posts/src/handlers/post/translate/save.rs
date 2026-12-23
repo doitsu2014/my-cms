@@ -76,6 +76,7 @@ pub async fn save_post_translation(
                     title: Set(req.title),
                     preview_content: Set(req.preview_content.unwrap_or_default()),
                     content: Set(req.content),
+                    ..Default::default()
                 };
                 if replaced {
                     model.update(tx).await?;

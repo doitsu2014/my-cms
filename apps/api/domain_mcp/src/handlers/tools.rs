@@ -130,6 +130,7 @@ fn post_output_schema() -> Value {
         "availableLanguages": {"type": "array", "items": string, "description": "Sorted language codes of the stored translations"},
         "previewContent": {"type": ["string", "null"], "description": "Absent when language is given"},
         "content": {"type": "string", "description": "The article body. Absent when language is given or includeContent is false"},
+        "contentFormat": content_format_schema("Format of content. With language, the format of the source body, which is left out"),
         "translations": {"type": "array", "items": translation_schema(&["id", "postId"]), "description": "Every translation. Absent when language is given or includeTranslations is false"},
         "translation": translation,
         "contentOmitted": {"type": "boolean", "description": "true when includeContent is false, absent otherwise"}
@@ -149,8 +150,14 @@ fn post_output_schema() -> Value {
         "tagNames",
         "tags",
         "availableLanguages",
+        "contentFormat",
     ];
     obj(properties, &required)
+}
+
+/// `html` is an article written before Markdown; every new or changed body is `markdown`.
+fn content_format_schema(description: &str) -> Value {
+    json!({"type": "string", "enum": ["html", "markdown"], "description": description})
 }
 
 fn tag_schema(string: &Value, nullable_string: &Value) -> Value {
@@ -188,6 +195,11 @@ fn translation_schema(id_fields: &[&str]) -> Value {
         "content".into(),
         json!({"type": "string", "description": "The translated body. Absent when includeContent is false"}),
     );
+    properties.insert(
+        "contentFormat".into(),
+        content_format_schema("Format of this translation's content"),
+    );
+    required.push("contentFormat");
     obj(Value::Object(properties), &required)
 }
 
@@ -503,7 +515,8 @@ fn post_view(mut post: Value, args: &Value) -> Result<Value, Value> {
             "translation".into(),
             json!({
                 "languageCode": t["languageCode"], "title": t["title"], "slug": t["slug"],
-                "previewContent": t["previewContent"], "content": t["content"]
+                "previewContent": t["previewContent"], "content": t["content"],
+                "contentFormat": t["contentFormat"]
             }),
         );
     }

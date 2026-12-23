@@ -24,6 +24,7 @@ impl CreatePostRequest {
             title: self.title.to_owned(),
             preview_content: self.preview_content.to_owned(),
             content: self.content.to_owned(),
+            content_format: "html".to_string(),
             slug: self.title.to_slug(),
             published: self.published.to_owned(),
             category_id: self.category_id.to_owned(),
@@ -59,6 +60,7 @@ impl CreatePostTranslationRequest {
                 None => "".to_string(),
             },
             content: self.content.to_owned(),
+            content_format: "html".to_string(),
         }
     }
 }
