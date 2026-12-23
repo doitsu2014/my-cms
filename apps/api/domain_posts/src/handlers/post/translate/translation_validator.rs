@@ -1,303 +1,385 @@
 //! Translation validator.
 //!
-//! Checks a pushed translation against its source post before
-//! `save_post_translation` writes it to `post_translations`:
-//! - paragraph coverage (`validate_paragraph_coverage`): rejects translations
-//!   that drop too many `<p>` paragraphs;
-//! - HTML structure (`validate_html_structure`): the translation may use only
-//!   element names the source uses, and may not add `on*=` event handlers or
-//!   `javascript:` URLs beyond what the source already has.
+//! Checks a pushed translation against its source post before `save_post_translation` writes
+//! it. The translation is always Markdown; the source may still be HTML.
+//! - Coverage: the translation keeps at least half of the source's blocks.
+//! - Elements: raw HTML elements in the translation must also be in the source.
+//! - Active content: no `on…` attribute and no `javascript:`, `vbscript:` or `data:` address,
+//!   even if the source has one.
 //!
-//! See `docs/features/ai-translation.md`.
+//! Code blocks and inline code are never read as HTML, so an article about HTML passes. These
+//! checks give an AI client an early answer; the sanitiser of `packages/editor-prose` is what
+//! protects readers. See `docs/features/ai-translation.md`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use crate::domain::error::AppError;
+use pulldown_cmark::{Event, Options, Parser, Tag as MarkdownTag, TagEnd};
 
-const PARAGRAPH_TAG_PATTERN: &str = r"(?i)<p\b[^>]*>";
+use super::raw_html::{scan_tags, Tag};
+use crate::domain::{content_format::ContentFormat, error::AppError};
 
-/// Count `<p>` opening tags in an HTML fragment. Case-insensitive and
-/// tolerant of attributes (e.g. `<p class="lead">`).
-pub fn count_paragraph_tags(html: &str) -> usize {
-    let regex = regex::Regex::new(PARAGRAPH_TAG_PATTERN).expect("paragraph tag regex must compile");
-    regex.find_iter(html).count()
+/// Checks `translated` (Markdown) against the source post's body.
+pub fn validate_translation(
+    source: &str,
+    source_format: ContentFormat,
+    translated: &str,
+) -> Result<(), AppError> {
+    let source = match source_format {
+        ContentFormat::Html => Outline::of_html(source),
+        ContentFormat::Markdown => Outline::of_markdown(source),
+    };
+    let translated = Outline::of_markdown(translated);
+    check_coverage(&source, &translated)?;
+    check_elements(&source, &translated)?;
+    check_active_content(&translated)
 }
 
-/// Validate that the translated content retains a sufficient share of the
-/// source's paragraph coverage.
-///
-/// When the source has one or more `<p>` tags and the translated content
-/// has fewer than `max(1, source_count / 2)` paragraphs, return
-/// `AppError::Validation("translation", <reason>)`. Otherwise return
-/// `Ok(())`.
-pub fn validate_paragraph_coverage(source: &str, translated: &str) -> Result<(), AppError> {
-    let source_count = count_paragraph_tags(source);
-    let translated_count = count_paragraph_tags(translated);
+/// What the checks need to know about one body.
+#[derive(Debug, Default)]
+struct Outline {
+    blocks: BlockCounter,
+    raw_elements: BTreeSet<String>,
+    event_handlers: BTreeSet<String>,
+    has_active_address: bool,
+}
 
+impl Outline {
+    fn of_html(html: &str) -> Self {
+        let mut outline = Self::default();
+        outline.add_raw_html(html);
+        outline
+    }
+
+    fn of_markdown(markdown: &str) -> Self {
+        let mut outline = Self::default();
+        // A tag can be split over several events, so neighbouring raw HTML is joined first.
+        let mut raw_html = String::new();
+        for event in Parser::new_ext(markdown, markdown_options()) {
+            if let Event::Html(html) | Event::InlineHtml(html) = &event {
+                raw_html.push_str(html);
+                continue;
+            }
+            outline.add_raw_html(&std::mem::take(&mut raw_html));
+            outline.add_markdown_event(event);
+        }
+        outline.add_raw_html(&raw_html);
+        outline
+    }
+
+    fn add_markdown_event(&mut self, event: Event<'_>) {
+        match event {
+            Event::Start(MarkdownTag::Paragraph) => self.blocks.open("p"),
+            Event::Start(MarkdownTag::List(_)) => self.blocks.open("ul"),
+            Event::Start(MarkdownTag::Item) => self.blocks.open("li"),
+            Event::Start(MarkdownTag::Table(_)) => self.blocks.open("table"),
+            Event::Start(MarkdownTag::TableCell) => self.blocks.open("td"),
+            Event::End(TagEnd::List(_)) => self.blocks.close("ul"),
+            Event::End(TagEnd::Item) => self.blocks.close("li"),
+            Event::End(TagEnd::Table) => self.blocks.close("table"),
+            Event::End(TagEnd::TableCell) => self.blocks.close("td"),
+            Event::Start(
+                MarkdownTag::Link { dest_url, .. } | MarkdownTag::Image { dest_url, .. },
+            ) => {
+                self.has_active_address |= is_active_address(&dest_url);
+            }
+            _ => {}
+        }
+    }
+
+    fn add_raw_html(&mut self, html: &str) {
+        for tag in scan_tags(html) {
+            if tag.is_end {
+                self.blocks.close(&tag.name);
+                continue;
+            }
+            // An empty paragraph is spacing, which Markdown cannot express.
+            if !(tag.name == "p" && tag.is_empty) {
+                self.blocks.open(&tag.name);
+            }
+            self.add_attributes(&tag);
+            self.raw_elements.insert(tag.name);
+        }
+    }
+
+    fn add_attributes(&mut self, tag: &Tag) {
+        for (name, value) in &tag.attributes {
+            if name.starts_with("on") {
+                self.event_handlers.insert(name.clone());
+            }
+            self.has_active_address |=
+                ADDRESS_ATTRIBUTES.contains(&name.as_str()) && is_active_address(value);
+        }
+    }
+}
+
+fn markdown_options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_FOOTNOTES
+}
+
+/// Counts the same blocks in both formats: paragraphs outside list items and table cells, plus
+/// the list items and table cells themselves (`<li><p>a</p></li>` and `- a` are both one).
+#[derive(Debug, Default)]
+struct BlockCounter {
+    count: usize,
+    /// Open lists, tables, items and cells, outermost first.
+    open: Vec<String>,
+}
+
+impl BlockCounter {
+    fn open(&mut self, name: &str) {
+        match name {
+            "p" if !self.open.iter().any(|e| is_item(e)) => self.count += 1,
+            "ul" | "ol" | "table" => self.open.push(name.to_string()),
+            _ if is_item(name) => {
+                // End tags of items are optional in HTML: a new item ends the one before.
+                let parent = self.open.iter().rposition(|e| !is_item(e));
+                self.open.truncate(parent.map_or(0, |at| at + 1));
+                self.count += 1;
+                self.open.push(name.to_string());
+            }
+            _ => {}
+        }
+    }
+
+    fn close(&mut self, name: &str) {
+        if let Some(at) = self.open.iter().rposition(|e| e == name) {
+            self.open.truncate(at);
+        }
+    }
+}
+
+fn is_item(name: &str) -> bool {
+    matches!(name, "li" | "td" | "th")
+}
+
+const ADDRESS_ATTRIBUTES: &[&str] = &[
+    "href",
+    "src",
+    "srcset",
+    "xlink:href",
+    "action",
+    "formaction",
+    "poster",
+    "data",
+    "background",
+];
+
+/// Browsers ignore letter case, control characters and blanks in a scheme.
+fn is_active_address(address: &str) -> bool {
+    let address: String = address
+        .chars()
+        .filter(|c| !c.is_control() && !c.is_whitespace())
+        .collect::<String>()
+        .to_lowercase();
+    ["javascript:", "vbscript:", "data:"]
+        .iter()
+        .any(|scheme| address.starts_with(scheme))
+}
+
+fn check_coverage(source: &Outline, translated: &Outline) -> Result<(), AppError> {
+    let source_count = source.blocks.count;
+    let translated_count = translated.blocks.count;
     if source_count == 0 {
         return Ok(());
     }
-
     let threshold = std::cmp::max(1, source_count / 2);
     if translated_count >= threshold {
         return Ok(());
     }
-
-    Err(AppError::Validation(
-        "translation".to_string(),
-        format!(
-            "translated content has {translated_count} <p> tag(s); source has {source_count}; \
-             minimum required is {threshold} (max(1, source / 2))"
-        ),
-    ))
+    Err(refusal(format!(
+        "translated content has {translated_count} block(s) (paragraphs, list items and table \
+         cells); source has {source_count}; minimum required is {threshold} (max(1, source / 2))"
+    )))
 }
 
-const ELEMENT_NAME_PATTERN: &str = r"(?i)<\s*([a-z][a-z0-9-]*)";
-const EVENT_HANDLER_PATTERN: &str = r"(?i)\s(on[a-z]+)\s*=";
-const JAVASCRIPT_URL_PATTERN: &str = r"(?i)javascript\s*:";
+fn check_elements(source: &Outline, translated: &Outline) -> Result<(), AppError> {
+    let extra = join(translated.raw_elements.difference(&source.raw_elements));
+    if extra.is_empty() {
+        return Ok(());
+    }
+    Err(refusal(format!(
+        "translated content uses HTML elements the source does not: {extra}"
+    )))
+}
 
-/// Validate that the translated HTML keeps to the source's structure.
-///
-/// - If the source has any HTML element, the translation must have one too.
-/// - Every element name in the translation must appear in the source.
-/// - Per event-handler attribute name (`on*=`), and for `javascript:` URLs,
-///   the translation's count must not exceed the source's: a translation may
-///   carry over active content the source already has, never add any.
-///
-/// Errors are `AppError::Validation("translation", <reason>)`.
-pub fn validate_html_structure(source: &str, translated: &str) -> Result<(), AppError> {
-    let source_elements = element_names(source);
-    let translated_elements = element_names(translated);
-    if !source_elements.is_empty() && translated_elements.is_empty() {
-        return Err(translation_error(
-            "translated content has no HTML elements; the source has some".to_string(),
+fn check_active_content(translated: &Outline) -> Result<(), AppError> {
+    if !translated.event_handlers.is_empty() {
+        let names = join(translated.event_handlers.iter());
+        return Err(refusal(format!(
+            "translated content has event-handler attributes: {names}"
+        )));
+    }
+    if translated.has_active_address {
+        return Err(refusal(
+            "translated content has a javascript:, vbscript: or data: address".to_string(),
         ));
-    }
-    let extra_elements: Vec<&str> = translated_elements
-        .difference(&source_elements)
-        .map(String::as_str)
-        .collect();
-    if !extra_elements.is_empty() {
-        return Err(translation_error(format!(
-            "translated content uses HTML elements the source does not: {}",
-            extra_elements.join(", ")
-        )));
-    }
-
-    let event_handler =
-        regex::Regex::new(EVENT_HANDLER_PATTERN).expect("handler regex must compile");
-    let source_handlers = count_by_name(&event_handler, source);
-    let extra_handlers: Vec<String> = count_by_name(&event_handler, translated)
-        .into_iter()
-        .filter(|(name, count)| *count > source_handlers.get(name).copied().unwrap_or(0))
-        .map(|(name, _)| name)
-        .collect();
-    if !extra_handlers.is_empty() {
-        return Err(translation_error(format!(
-            "translated content has more event-handler attributes than the source: {}",
-            extra_handlers.join(", ")
-        )));
-    }
-
-    let javascript_url =
-        regex::Regex::new(JAVASCRIPT_URL_PATTERN).expect("javascript regex must compile");
-    let source_scripts = javascript_url.find_iter(source).count();
-    let translated_scripts = javascript_url.find_iter(translated).count();
-    if translated_scripts > source_scripts {
-        return Err(translation_error(format!(
-            "translated content has {translated_scripts} javascript: URL(s); source has {source_scripts}"
-        )));
     }
     Ok(())
 }
 
-fn translation_error(reason: String) -> AppError {
+fn join<'a>(names: impl Iterator<Item = &'a String>) -> String {
+    names.map(String::as_str).collect::<Vec<_>>().join(", ")
+}
+
+fn refusal(reason: String) -> AppError {
     AppError::Validation("translation".to_string(), reason)
-}
-
-/// Lower-cased element names used in an HTML fragment.
-fn element_names(html: &str) -> BTreeSet<String> {
-    let element = regex::Regex::new(ELEMENT_NAME_PATTERN).expect("element regex must compile");
-    element
-        .captures_iter(html)
-        .map(|captures| captures[1].to_lowercase())
-        .collect()
-}
-
-/// Count matches of `pattern`'s first capture group, lower-cased, per name.
-fn count_by_name(pattern: &regex::Regex, html: &str) -> BTreeMap<String, usize> {
-    let mut counts = BTreeMap::new();
-    for captures in pattern.captures_iter(html) {
-        *counts.entry(captures[1].to_lowercase()).or_insert(0) += 1;
-    }
-    counts
 }
 
 #[cfg(test)]
 mod tests {
+    use super::ContentFormat::{Html, Markdown};
     use super::*;
 
-    #[test]
-    fn count_handles_lowercase_and_uppercase_and_attributes() {
-        let html = r#"<P class="lead">a</P><p>b</p><p data-foo="x">c</p>"#;
-        assert_eq!(count_paragraph_tags(html), 3);
-    }
-
-    #[test]
-    fn count_ignores_other_block_tags() {
-        let html = "<h2>head</h2><div>d</div><p>only paragraph</p>";
-        assert_eq!(count_paragraph_tags(html), 1);
-    }
-
-    #[test]
-    fn count_returns_zero_for_empty_input() {
-        assert_eq!(count_paragraph_tags(""), 0);
-    }
-
-    #[test]
-    fn complete_translation_returns_ok() {
-        let source = "<p>a</p><p>b</p><p>c</p><p>d</p>";
-        let translated = "<p>α</p><p>β</p><p>γ</p><p>δ</p>";
-        assert!(validate_paragraph_coverage(source, translated).is_ok());
-    }
-
-    #[test]
-    fn headings_only_translation_is_rejected() {
-        let source = "<h2>Overview</h2><p>a</p><p>b</p><p>c</p><p>d</p>";
-        let translated = "<h2>Overview</h2><h3>Subhead</h3>";
-        let err = validate_paragraph_coverage(source, translated).unwrap_err();
-        match err {
-            AppError::Validation(field, msg) => {
+    fn refusal_text(source: &str, format: ContentFormat, translated: &str) -> String {
+        match validate_translation(source, format, translated) {
+            Err(AppError::Validation(field, message)) => {
                 assert_eq!(field, "translation");
-                assert!(msg.contains("translated content has 0"), "msg was: {msg}");
-                assert!(msg.contains("source has 4"), "msg was: {msg}");
+                message
             }
-            other => panic!("expected AppError::Validation, got {other:?}"),
+            other => panic!("expected a refusal of {translated:?}, got {other:?}"),
         }
     }
 
     #[test]
-    fn partial_translation_below_threshold_is_rejected() {
-        let source = "<p>1</p><p>2</p><p>3</p><p>4</p><p>5</p><p>6</p>";
-        let translated = "<p>1</p><p>2</p>";
-        // threshold = max(1, 6/2) = 3; translated has 2 → rejected
-        let err = validate_paragraph_coverage(source, translated).unwrap_err();
-        match err {
-            AppError::Validation(field, msg) => {
-                assert_eq!(field, "translation");
-                assert!(msg.contains("translated content has 2"), "msg was: {msg}");
-                assert!(msg.contains("source has 6"), "msg was: {msg}");
-                assert!(msg.contains("minimum required is 3"), "msg was: {msg}");
-            }
-            other => panic!("expected AppError::Validation, got {other:?}"),
+    fn both_formats_count_the_same_blocks() {
+        let cases = [
+            ("<p>a</p><P class=\"x\">b</P>", "a\n\nb", 2),
+            (
+                "<h2>a</h2><pre><code>b</code></pre>",
+                "## a\n\n```\nb\n```",
+                0,
+            ),
+            (
+                "<ul><li><p>a</p></li><li>b</li></ul><p>c</p>",
+                "- a\n- b\n\nc",
+                3,
+            ),
+            (
+                "<ul><li><p>a</p><ul><li><p>b</p></li></ul></li></ul><p>c</p>",
+                "- a\n  - b\n\nc",
+                3,
+            ),
+            (
+                "<ol><li>a<li>b</ol><p>c</p>",
+                "1. a\n\n   more\n2. b\n\nc",
+                3,
+            ),
+            (
+                "<table><tr><th><p>a</p></th><th>b</th></tr><tr><td>c</td><td>d</td></tr></table>",
+                "| a | b |\n|---|---|\n| c | d |",
+                4,
+            ),
+            ("<blockquote><p>a</p></blockquote>", "> a", 1),
+            ("<p>a</p><p></p><p> </p>", "a", 1),
+            ("<ul data-type=\"taskList\"><li>a</li></ul>", "- [x] a", 1),
+            ("<p>a</p>", "<p>a</p>", 1),
+            ("", "", 0),
+        ];
+        for (html, markdown, expected) in cases {
+            assert_eq!(Outline::of_html(html).blocks.count, expected, "{html}");
+            assert_eq!(
+                Outline::of_markdown(markdown).blocks.count,
+                expected,
+                "{markdown}"
+            );
         }
     }
 
     #[test]
-    fn short_source_with_no_paragraphs_is_not_rejected() {
-        // source has 0 <p> tags → validator short-circuits to Ok regardless of translated.
-        let source = "<h2>head</h2><div>only a div</div>";
-        let translated = "<h2>título</h2>";
-        assert!(validate_paragraph_coverage(source, translated).is_ok());
+    fn coverage_limit_is_half_the_source_and_at_least_one() {
+        let six_html = "<p>1</p><p>2</p><p>3</p><p>4</p><p>5</p><p>6</p>";
+        let six_markdown = "1\n\n2\n\n3\n\n- 4\n- 5\n- 6";
+        for (source, format) in [(six_html, Html), (six_markdown, Markdown)] {
+            assert!(validate_translation(source, format, "a\n\nb\n\nc").is_ok());
+            let message = refusal_text(source, format, "a\n\nb");
+            for part in [
+                "translated content has 2",
+                "source has 6",
+                "minimum required is 3",
+            ] {
+                assert!(message.contains(part), "{message}");
+            }
+        }
+        refusal_text("<p>only</p>", Html, "# only a heading");
+        assert!(validate_translation("<h2>head</h2>", Html, "nur Text").is_ok());
+        assert!(validate_translation("# head", Markdown, "").is_ok());
     }
 
     #[test]
-    fn translation_at_exact_threshold_is_accepted() {
-        // source_count = 6, threshold = 3; translated_count = 3 → accepted.
-        let source = "<p>1</p><p>2</p><p>3</p><p>4</p><p>5</p><p>6</p>";
-        let translated = "<p>a</p><p>b</p><p>c</p>";
-        assert!(validate_paragraph_coverage(source, translated).is_ok());
+    fn raw_elements_must_come_from_the_source() {
+        let cases = [
+            ("<p>a</p>", Html, "a <u>b</u>", "u"),
+            ("a", Markdown, "a <kbd>b</kbd>", "kbd"),
+            ("a", Markdown, "<script>x</script>\n\na", "script"),
+            // Written with Markdown marks, so the source holds no raw <strong>.
+            ("**a**", Markdown, "<strong>a</strong>\n\nb", "strong"),
+            ("a", Markdown, "a\n\n<iframe src=\"x\"", "iframe"),
+            (
+                "a",
+                Markdown,
+                "a\n\n<div title=\"\n>\"><svg>\n</div>",
+                "svg",
+            ),
+        ];
+        for (source, format, translated, element) in cases {
+            let message = refusal_text(source, format, translated);
+            assert!(message.contains(element), "{message}");
+        }
+        for (source, format, translated) in [
+            ("<p>a <u>b</u></p>", Html, "a <u>b</u>"),
+            ("a <kbd>b</kbd>", Markdown, "a <KBD>b</KBD>"),
+            ("<p>a</p>", Html, "**a**\n\n## b\n\n| c |\n|---|\n| d |"),
+        ] {
+            assert!(
+                validate_translation(source, format, translated).is_ok(),
+                "{translated}"
+            );
+        }
     }
 
     #[test]
-    fn single_paragraph_source_still_requires_at_least_one_paragraph() {
-        // source_count = 1, threshold = max(1, 1/2) = 1; translated has 0 → reject.
-        let source = "<p>only paragraph</p>";
-        let translated = "<h2>only a heading</h2>";
-        let err = validate_paragraph_coverage(source, translated).unwrap_err();
-        assert!(matches!(err, AppError::Validation(ref f, _) if f == "translation"));
+    fn active_content_is_refused_even_when_the_source_has_it() {
+        let source =
+            r#"<p onclick="a">x</p><a href="javascript:x">y</a><img src="data:x" onerror="x">"#;
+        let cases = [
+            ("<p onclick=\"a\">x</p>", "onclick"),
+            ("<p>a <img/ONERROR=x></p>", "onerror"),
+            ("a <img\nsrc=\"x\"\nonerror=\"x\">", "onerror"),
+            ("<p>a</p>\n<img src=x\n  onerror=x\n", "onerror"),
+            ("[a](javascript:x)", "javascript:"),
+            ("[a](<java&#115;cript:x>)", "javascript:"),
+            ("[a](JavaScript&colon;x)", "javascript:"),
+            ("![a](data:image/png;base64,x)", "data:"),
+            ("[a][b]\n\n[b]: vbscript:x", "vbscript:"),
+            ("<javascript:x>", "javascript:"),
+            ("a <a href=\"java\tscript:x\">b</a>", "javascript:"),
+            ("a <a href=\" &#x6A;avascript&#58;x\">b</a>", "javascript:"),
+            ("a <a href=j&#97vascript:x>b</a>", "javascript:"),
+            ("a <img src='DATA:text/html,x'>", "data:"),
+        ];
+        for (translated, reason) in cases {
+            let message = refusal_text(source, Html, translated);
+            assert!(message.contains(reason), "{translated}: {message}");
+        }
     }
 
     #[test]
-    fn validate_html_structure_refuses_added_script_element() {
-        let err = validate_html_structure("<p>a</p><h2>b</h2>", "<p>a</p><script>x</script>")
-            .unwrap_err();
-        assert!(
-            matches!(err, AppError::Validation(ref f, ref m) if f == "translation" && m.contains("script"))
-        );
-    }
-
-    #[test]
-    fn validate_html_structure_refuses_translation_without_tags() {
-        assert!(validate_html_structure("<p>a</p><h2>b</h2>", "plain text").is_err());
-    }
-
-    #[test]
-    fn validate_html_structure_accepts_source_elements_only() {
-        assert!(validate_html_structure("<p>a</p><h2>b</h2>", "<h2>B</h2><p>A</p>").is_ok());
-    }
-
-    #[test]
-    fn validate_html_structure_refuses_handler_missing_from_source() {
-        assert!(validate_html_structure("<p>a</p>", r#"<p onclick="x">a</p>"#).is_err());
-    }
-
-    #[test]
-    fn validate_html_structure_refuses_javascript_url_missing_from_source() {
-        let source = r#"<p>a</p><a href="/x">b</a>"#;
-        let translated = r#"<p>a</p><a href="javascript:x">b</a>"#;
-        assert!(validate_html_structure(source, translated).is_err());
-    }
-
-    const ACTIVE_SOURCE: &str = r#"<p onclick="a">x</p><a href="javascript:void(0)">y</a>"#;
-
-    #[test]
-    fn validate_html_structure_accepts_handlers_carried_over_from_source() {
-        let translated = r#"<p onclick="a">X</p><a href="javascript:void(0)">Y</a>"#;
-        assert!(validate_html_structure(ACTIVE_SOURCE, translated).is_ok());
-    }
-
-    #[test]
-    fn validate_html_structure_refuses_more_handlers_than_source() {
-        let translated =
-            r#"<p onclick="a">X</p><p onclick="b">Z</p><a href="javascript:void(0)">Y</a>"#;
-        assert!(validate_html_structure(ACTIVE_SOURCE, translated).is_err());
-    }
-
-    #[test]
-    fn validate_html_structure_refuses_more_javascript_urls_than_source() {
-        let translated =
-            r#"<p onclick="a">X</p><a href="javascript:void(0)">Y</a><a href="javascript:x">Z</a>"#;
-        assert!(validate_html_structure(ACTIVE_SOURCE, translated).is_err());
-    }
-
-    #[test]
-    fn validate_html_structure_refuses_new_handler_name() {
-        let translated =
-            r#"<p onclick="a" onmouseover="b">X</p><a href="javascript:void(0)">Y</a>"#;
-        let err = validate_html_structure(ACTIVE_SOURCE, translated).unwrap_err();
-        assert!(matches!(err, AppError::Validation(_, ref m) if m.contains("onmouseover")));
-    }
-
-    #[test]
-    fn validate_html_structure_counts_handlers_case_insensitively() {
-        let source = r#"<p onclick="a">x</p>"#;
-        assert!(validate_html_structure(source, r#"<p ONCLICK="a">X</p>"#).is_ok());
-        assert!(
-            validate_html_structure(source, r#"<p onclick="a">X</p><p ONCLICK="b">Y</p>"#).is_err()
-        );
-    }
-
-    #[test]
-    fn validate_html_structure_counts_javascript_case_insensitively() {
-        let source = r#"<a href="javascript:void(0)">y</a>"#;
-        assert!(validate_html_structure(source, r#"<a href="JavaScript:void(0)">Y</a>"#).is_ok());
-        let doubled = r#"<a href="javascript:a">Y</a><a href="JavaScript:b">Z</a>"#;
-        assert!(validate_html_structure(source, doubled).is_err());
-    }
-
-    #[test]
-    fn validate_html_structure_accepts_plain_text_for_plain_text_source() {
-        assert!(validate_html_structure("just text", "nur Text").is_ok());
+    fn code_and_plain_text_are_not_html() {
+        for translated in [
+            "a\n\n```html\n<script onload=\"x\">javascript:x</script>\n```",
+            "a\n\n    <script>x</script>",
+            "Nutze `<script>` und `onclick=` nie, auch nicht `[x](javascript:y)`.",
+            "javascript: ist eine Adresse, onclick=x ein Attribut, 1 <2",
+            "a \\<script>",
+            "[data: 2024](https://example.com/?q=javascript:x \"data: x\")",
+        ] {
+            assert!(
+                validate_translation("<p>a</p>", Html, translated).is_ok(),
+                "{translated}"
+            );
+        }
     }
 }

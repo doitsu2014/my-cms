@@ -2056,7 +2056,7 @@ async fn save_post_translation_rejects_new_tags_and_handlers() {
     for content in [
         "<p>Eins</p><p>Zwei</p><h2>H</h2><script>alert(1)</script>",
         r#"<p onclick="alert(1)">Eins</p><p>Zwei</p><h2>H</h2>"#,
-        "<p>javascript:alert(1)</p><p>Zwei</p><h2>H</h2>",
+        "Eins\n\nZwei\n\n[x](javascript:alert(1))",
     ] {
         let (_, body) = call_json(
             &app,

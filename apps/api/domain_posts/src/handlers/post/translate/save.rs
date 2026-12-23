@@ -11,8 +11,8 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::translation_validator::{validate_html_structure, validate_paragraph_coverage};
-use crate::domain::{error::AppError, extensions::StringExtension};
+use super::translation_validator::validate_translation;
+use crate::domain::{content_format::ContentFormat, error::AppError, extensions::StringExtension};
 use crate::entities::{post_translations, posts};
 
 #[derive(Debug)]
@@ -45,8 +45,8 @@ pub async fn save_post_translation(
         .ok_or(AppError::NotFound)?;
     require_text("title", &req.title)?;
     require_text("content", &req.content)?;
-    validate_paragraph_coverage(&post.content, &req.content)?;
-    validate_html_structure(&post.content, &req.content)?;
+    let source_format = ContentFormat::from_stored(&post.content_format);
+    validate_translation(&post.content, source_format, &req.content)?;
 
     let post_id = req.post_id;
     let saved = db

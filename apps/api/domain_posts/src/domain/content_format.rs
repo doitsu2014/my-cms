@@ -26,6 +26,15 @@ impl ContentFormat {
             ContentFormat::Markdown => "markdown",
         }
     }
+
+    /// Reads a stored value. The database allows only the two names.
+    pub fn from_stored(value: &str) -> Self {
+        if value == ContentFormat::Html.as_str() {
+            ContentFormat::Html
+        } else {
+            ContentFormat::Markdown
+        }
+    }
 }
 
 /// A body as it is stored now.
