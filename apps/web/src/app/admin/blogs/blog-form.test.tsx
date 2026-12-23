@@ -189,6 +189,30 @@ describe('a post that is stored as HTML', () => {
     expect(body.translations).toMatchObject([{ id: TRANSLATION_ID, content: '**mới**', contentFormat: 'markdown' }]);
   });
 
+  it.each([
+    ['Keep HTML, save other fields', { content: STORED_TRANSLATION, contentFormat: 'html' }],
+    ['Save as Markdown', { content: '**mới**', contentFormat: 'markdown' }],
+  ])('asks before a removed and re-added language replaces its HTML: %s', async (choice, sent) => {
+    await openForm(post({}, { languageCode: 'VI' }));
+    await userEvent.click(screen.getByRole('button', { name: /^Translations/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add Language' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Language' }), 'vi');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Translated Title' }), 'Mới');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Translated Preview' }), 'Ngắn');
+    write(translation(), '**mới**');
+    await save();
+
+    const dialog = await screen.findByRole('dialog', { name: 'Save as Markdown?' });
+    expect(within(dialog).getByRole('region', { name: 'Translation (vi)' })).toHaveTextContent('new tab');
+    expect(writeRequests()).toEqual([]);
+    await userEvent.click(within(dialog).getByRole('button', { name: choice }));
+
+    const { body } = await savedPost();
+    expect(body.translations).toMatchObject([{ languageCode: 'vi', ...sent }]);
+    expect(body.translations[0]).not.toHaveProperty('id');
+  });
+
   it('converts without an edit when asked, and goes back to the stored HTML', async () => {
     await openForm(post());
     await userEvent.click(within(screen.getByRole('region', { name: 'This article is still stored as HTML' })).getByRole('button', { name: 'Convert without editing' }));

@@ -71,23 +71,40 @@ const toFormData = (post: PostModel): BlogFormData => ({
 const findConversions = (data: BlogFormData, stored: PostModel | undefined): ConvertedBody[] => {
   const convertedBody = (name: string, before: ArticleBody | undefined, format: ContentFormat): ConvertedBody[] =>
     before?.contentFormat === 'html' && format === 'markdown' ? [{ name, losses: convertArticle(before.content).losses }] : [];
+  const before = replacedTranslations(data, stored);
   return [
     ...convertedBody('Main article', stored, data.contentFormat),
-    ...data.translations.flatMap((translation) =>
-      convertedBody(`Translation (${translation.languageCode})`, storedTranslation(stored, translation.id), translation.contentFormat)),
+    ...data.translations.flatMap((translation, index) =>
+      convertedBody(`Translation (${translation.languageCode})`, before[index], translation.contentFormat)),
   ];
 };
 
 const storedTranslation = (stored: PostModel | undefined, id: string | undefined) =>
   stored?.translations?.find((translation) => translation.id === id);
 
+/**
+ * The stored translation that each item of `data` saves over, matched as the API does: by `id`,
+ * and without one (a language that was removed and added again) by language, ignoring case,
+ * among those that no other item claims by `id`, lowest `id` first.
+ */
+const replacedTranslations = (data: BlogFormData, stored: PostModel | undefined) => {
+  const claimedIds = new Set(data.translations.map((translation) => translation.id));
+  const unclaimed = (stored?.translations ?? [])
+    .filter((translation) => !claimedIds.has(translation.id))
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  return data.translations.map(({ id, languageCode }) => id
+    ? storedTranslation(stored, id)
+    : unclaimed.find((translation) => translation.languageCode.toLowerCase() === languageCode.toLowerCase()));
+};
+
 /** Puts the stored HTML back wherever it would be replaced. */
 const keepHtml = (data: BlogFormData, stored: PostModel | undefined): BlogFormData => {
   const restore = <T extends ArticleBody>(body: T, before: ArticleBody | undefined): T =>
     before?.contentFormat === 'html' ? { ...body, content: before.content, contentFormat: before.contentFormat } : body;
+  const before = replacedTranslations(data, stored);
   return {
     ...restore(data, stored),
-    translations: data.translations.map((translation) => restore(translation, storedTranslation(stored, translation.id))),
+    translations: data.translations.map((translation, index) => restore(translation, before[index])),
   };
 };
 
