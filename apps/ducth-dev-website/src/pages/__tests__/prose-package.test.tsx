@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ArticleProse } from 'editor-prose';
 import { MockedProvider } from '@apollo/client/testing/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -10,6 +10,9 @@ import {
 } from '../../../../../packages/editor-prose/src/__fixtures__/markdown-article';
 import { GET_BLOG_POST_BY_SLUG, GET_BLOG_POSTS } from '../../infrastructure/graphql/queries';
 import PostDetailPage from '../PostDetailPage';
+
+// The page colours code after it is shown. That is not part of the article, and its timing varies.
+vi.mock('highlight.js', () => ({ default: { highlightElement: vi.fn() } }));
 
 const fixture = `<h2>Heading</h2><p>Paragraph with <u>underline</u>, <s>strikethrough</s>, and <mark>highlight</mark>.</p><ul><li>List item</li></ul><blockquote>Quote</blockquote><pre><code>const value = 1;</code></pre><ul data-type="taskList"><li data-type="taskItem"><label><input type="checkbox" /></label><div>Task item</div></li></ul><table class="tiptap-table"><tbody><tr><td>Cell</td></tr></tbody></table>`;
 
@@ -68,12 +71,6 @@ describe('public article page', () => {
     const expected = document.createElement('div');
     expected.innerHTML = markdownArticleHtml;
     const prose = await renderPage({ content: markdownArticle, contentFormat: 'markdown' });
-    // Colours that the page adds to code are not part of the article.
-    prose?.querySelectorAll('code.hljs').forEach((code) => {
-      code.textContent = String(code.textContent);
-      code.classList.remove('hljs');
-      code.removeAttribute('data-highlighted');
-    });
     expect(prose?.innerHTML).toBe(expected.innerHTML);
   });
 });
