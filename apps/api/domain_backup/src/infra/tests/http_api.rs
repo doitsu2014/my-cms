@@ -856,11 +856,13 @@ async fn ts04_foreign_and_unknown_ids_are_the_same_404_and_ts49_is_safe() {
         &["local-1".to_owned()],
     )
     .unwrap();
+    // The HTTP replay below runs on the system clock, so the record it must find may not be
+    // dated by the fixed one: it would be expired 30 days after `t0()`.
     let replay_handler = CreateJobHandler::new(
         db.conn.clone(),
         jobs.clone(),
         audit.clone(),
-        clock.clone(),
+        Arc::new(crate::domain::clock::SystemClock),
         30,
         1,
     );
