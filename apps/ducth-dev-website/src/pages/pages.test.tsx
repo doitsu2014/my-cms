@@ -28,6 +28,7 @@ const post = {
   slug: 'real-article',
   previewContent: 'A real preview.',
   content: '<p>Article content</p><pre><code>const value = 1;</code></pre><table class="tiptap-table"><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><label><input type="checkbox"/></label><div>Draft the spec</div></li><li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked="checked"/></label><div>Ship the patch</div></li></ul><p>Inline <u>underline</u>, <s>strikethrough</s>, and <mark>highlight</mark> marks.</p><img class="rounded max-w-full h-auto" src="https://example.test/img.png" alt="Demo image"/>',
+  contentFormat: 'html',
   createdBy: 'Author',
   createdAt: '2025-03-14T00:00:00.000Z',
   lastModifiedBy: null,

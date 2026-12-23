@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { attackSamples } from '../__fixtures__/attack-samples';
 import { tiptapArticleHtml } from '../__fixtures__/tiptap-article';
 import { allowlist } from '../allowlist';
+import { markdownArticle, markdownArticleHtml } from '../__fixtures__/markdown-article';
 import { renderArticleHtml } from '../render-article';
 
 const render = (markdown: string) => renderArticleHtml(markdown, 'markdown').trim();
@@ -176,4 +177,8 @@ describe('very deep nesting', () => {
       `<pre>${'&gt;'.repeat(20_000)} &lt;b&gt;&amp;deep</pre>`,
     );
   }, 60_000);
+});
+
+it('renders the sample that the public page and the admin preview share', () => {
+  expect(renderArticleHtml(markdownArticle, 'markdown')).toBe(markdownArticleHtml);
 });

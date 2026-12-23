@@ -3,6 +3,8 @@ export interface PostTranslation {
   title?: string | null;
   previewContent?: string | null;
   content?: string | null;
+  /** `html` for old articles. Any other value, also a missing one, is read as Markdown. */
+  contentFormat?: string | null;
 }
 
 export interface CategoryTranslation {
@@ -25,6 +27,8 @@ export interface BlogPost {
   slug: string;
   previewContent?: string | null;
   content?: string | null;
+  /** `html` for old articles. Any other value, also a missing one, is read as Markdown. */
+  contentFormat?: string | null;
   createdAt: string;
   createdBy?: string | null;
   thumbnailPaths?: string[] | null;

@@ -78,6 +78,7 @@ export const GET_BLOG_POSTS = gql`
             title
             previewContent
             content
+            contentFormat
           }
         }
       }
@@ -98,6 +99,7 @@ export const GET_BLOG_POST_BY_SLUG = gql`
         thumbnailPaths
         slug
         content
+        contentFormat
         published
         createdBy
         createdAt
@@ -124,6 +126,7 @@ export const GET_BLOG_POST_BY_SLUG = gql`
             title
             previewContent
             content
+            contentFormat
           }
         }
       }

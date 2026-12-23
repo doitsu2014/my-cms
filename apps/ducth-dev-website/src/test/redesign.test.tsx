@@ -25,6 +25,7 @@ const basePost = {
   slug: 'stable-slug',
   previewContent: 'English preview',
   content: '<p>English body</p>',
+  contentFormat: 'html',
   createdAt: '2025-03-14T00:00:00.000Z',
   published: true,
   categories: { displayName: 'Systems', slug: 'systems' },
@@ -35,6 +36,7 @@ const basePost = {
         title: 'Tiêu đề',
         previewContent: 'Bản xem trước',
         content: '<p>Nội dung</p>',
+        contentFormat: 'html',
       },
     ],
   },
@@ -46,6 +48,7 @@ describe('redesign content helpers', () => {
       title: 'Tiêu đề',
       previewContent: 'Bản xem trước',
       content: '<p>Nội dung</p>',
+      contentFormat: 'html',
     });
 
     expect(
@@ -60,6 +63,7 @@ describe('redesign content helpers', () => {
       title: 'Chỉ tiêu đề',
       previewContent: 'English preview',
       content: '<p>English body</p>',
+      contentFormat: 'html',
     });
   });
 
@@ -69,6 +73,7 @@ describe('redesign content helpers', () => {
       title: 'Agentic AI - Developer (SDLC)',
       previewContent: 'What is SDLC in workflow of Agentic AI - Coding?',
       content: '<h2>Overview</h2><h3>What is SDLC in workflow of Agentic AI - Coding?</h3>',
+      contentFormat: 'html',
     };
 
     expect(
@@ -80,6 +85,7 @@ describe('redesign content helpers', () => {
       title: 'Agentic AI - Developer (SDLC)',
       previewContent: 'What is SDLC in workflow of Agentic AI - Coding?',
       content: '<p>English body</p>',
+      contentFormat: 'html',
     });
   });
 
@@ -89,6 +95,7 @@ describe('redesign content helpers', () => {
       title: 'Tiêu đề',
       previewContent: 'Bản xem trước',
       content: '<h2>Tổng quan</h2><p>Nội dung đã dịch.</p>',
+      contentFormat: 'html',
     };
 
     expect(
@@ -98,6 +105,7 @@ describe('redesign content helpers', () => {
       ),
     ).toMatchObject({
       content: '<h2>Tổng quan</h2><p>Nội dung đã dịch.</p>',
+      contentFormat: 'html',
     });
   });
 
