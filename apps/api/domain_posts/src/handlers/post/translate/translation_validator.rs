@@ -7,11 +7,13 @@
 //! - Active content: no `on…` attribute and no `javascript:`, `vbscript:` or `data:` address,
 //!   even if the source has one.
 //!
+//! - Readability: raw HTML whose unclosed tags cannot be read in linear time is refused.
+//!
 //! Code blocks and inline code are never read as HTML, so an article about HTML passes. These
 //! checks give an AI client an early answer; the sanitiser of `packages/editor-prose` is what
 //! protects readers. See `docs/features/ai-translation.md`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use pulldown_cmark::{Event, Options, Parser, Tag as MarkdownTag, TagEnd};
 
@@ -27,8 +29,9 @@ pub fn validate_translation(
     let source = match source_format {
         ContentFormat::Html => Outline::of_html(source),
         ContentFormat::Markdown => Outline::of_markdown(source),
-    };
-    let translated = Outline::of_markdown(translated);
+    }
+    .ok_or_else(|| unreadable("source"))?;
+    let translated = Outline::of_markdown(translated).ok_or_else(|| unreadable("translated"))?;
     check_coverage(&source, &translated)?;
     check_elements(&source, &translated)?;
     check_active_content(&translated)
@@ -44,13 +47,13 @@ struct Outline {
 }
 
 impl Outline {
-    fn of_html(html: &str) -> Self {
+    fn of_html(html: &str) -> Option<Self> {
         let mut outline = Self::default();
-        outline.add_raw_html(html);
-        outline
+        outline.add_raw_html(html)?;
+        Some(outline)
     }
 
-    fn of_markdown(markdown: &str) -> Self {
+    fn of_markdown(markdown: &str) -> Option<Self> {
         let mut outline = Self::default();
         // A tag can be split over several events, so neighbouring raw HTML is joined first.
         let mut raw_html = String::new();
@@ -59,11 +62,11 @@ impl Outline {
                 raw_html.push_str(html);
                 continue;
             }
-            outline.add_raw_html(&std::mem::take(&mut raw_html));
+            outline.add_raw_html(&std::mem::take(&mut raw_html))?;
             outline.add_markdown_event(event);
         }
-        outline.add_raw_html(&raw_html);
-        outline
+        outline.add_raw_html(&raw_html)?;
+        Some(outline)
     }
 
     fn add_markdown_event(&mut self, event: Event<'_>) {
@@ -86,8 +89,9 @@ impl Outline {
         }
     }
 
-    fn add_raw_html(&mut self, html: &str) {
-        for tag in scan_tags(html) {
+    /// `None` when the tags cannot all be read; see `scan_tags`.
+    fn add_raw_html(&mut self, html: &str) -> Option<()> {
+        for tag in scan_tags(html)? {
             if tag.is_end {
                 self.blocks.close(&tag.name);
                 continue;
@@ -99,6 +103,7 @@ impl Outline {
             self.add_attributes(&tag);
             self.raw_elements.insert(tag.name);
         }
+        Some(())
     }
 
     fn add_attributes(&mut self, tag: &Tag) {
@@ -126,27 +131,49 @@ struct BlockCounter {
     count: usize,
     /// Open lists, tables, items and cells, outermost first.
     open: Vec<String>,
+    /// How often each name is in `open`, and how many of them are items. Many unclosed tags
+    /// make `open` long, so no tag may search all of it.
+    open_names: HashMap<String, usize>,
+    open_items: usize,
 }
 
 impl BlockCounter {
     fn open(&mut self, name: &str) {
         match name {
-            "p" if !self.open.iter().any(|e| is_item(e)) => self.count += 1,
-            "ul" | "ol" | "table" => self.open.push(name.to_string()),
+            "p" if self.open_items == 0 => self.count += 1,
+            "ul" | "ol" | "table" => self.push(name),
             _ if is_item(name) => {
                 // End tags of items are optional in HTML: a new item ends the one before.
                 let parent = self.open.iter().rposition(|e| !is_item(e));
-                self.open.truncate(parent.map_or(0, |at| at + 1));
+                self.truncate(parent.map_or(0, |at| at + 1));
                 self.count += 1;
-                self.open.push(name.to_string());
+                self.push(name);
             }
             _ => {}
         }
     }
 
     fn close(&mut self, name: &str) {
+        if self.open_names.get(name).is_none_or(|&count| count == 0) {
+            return;
+        }
         if let Some(at) = self.open.iter().rposition(|e| e == name) {
-            self.open.truncate(at);
+            self.truncate(at);
+        }
+    }
+
+    fn push(&mut self, name: &str) {
+        *self.open_names.entry(name.to_string()).or_default() += 1;
+        self.open_items += usize::from(is_item(name));
+        self.open.push(name.to_string());
+    }
+
+    fn truncate(&mut self, length: usize) {
+        for name in self.open.drain(length..) {
+            if let Some(count) = self.open_names.get_mut(&name) {
+                *count -= 1;
+            }
+            self.open_items -= usize::from(is_item(&name));
         }
     }
 }
@@ -224,6 +251,12 @@ fn join<'a>(names: impl Iterator<Item = &'a String>) -> String {
     names.map(String::as_str).collect::<Vec<_>>().join(", ")
 }
 
+fn unreadable(which: &str) -> AppError {
+    refusal(format!(
+        "{which} content has too many unclosed or overlapping HTML tags to be checked"
+    ))
+}
+
 fn refusal(reason: String) -> AppError {
     AppError::Validation("translation".to_string(), reason)
 }
@@ -241,6 +274,29 @@ mod tests {
             }
             other => panic!("expected a refusal of {translated:?}, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn refuses_large_unclosed_tags_instead_of_skipping_the_checks() {
+        let unclosed = "<a ".repeat(200_000);
+        // A handler behind the flood must not get through because the scan stopped early.
+        let hidden = format!("<div {unclosed}<img onerror=x>");
+        let message = refusal_text("<p>a</p>", Html, &hidden);
+        assert!(
+            message.contains("translated content has too many"),
+            "{message}"
+        );
+        // In a paragraph the same characters are text, which the Markdown parser reads.
+        let text = format!("text {unclosed}");
+        assert!(validate_translation("<p>a</p>", Html, &text).is_ok());
+        let message = refusal_text(&unclosed, Html, "a");
+        assert!(message.contains("source content has too many"), "{message}");
+    }
+
+    #[test]
+    fn many_unclosed_lists_and_stray_end_tags_are_counted_in_linear_time() {
+        let html = "<ul>".repeat(100_000) + &"<p></span>".repeat(100_000);
+        assert!(validate_translation(&html, Html, &"a\n\n".repeat(50_000)).is_ok());
     }
 
     #[test]
@@ -279,9 +335,13 @@ mod tests {
             ("", "", 0),
         ];
         for (html, markdown, expected) in cases {
-            assert_eq!(Outline::of_html(html).blocks.count, expected, "{html}");
             assert_eq!(
-                Outline::of_markdown(markdown).blocks.count,
+                Outline::of_html(html).unwrap().blocks.count,
+                expected,
+                "{html}"
+            );
+            assert_eq!(
+                Outline::of_markdown(markdown).unwrap().blocks.count,
                 expected,
                 "{markdown}"
             );

@@ -3,6 +3,9 @@
 //! It reports too much rather than too little. Every `<` followed by a letter starts a tag,
 //! even inside a comment or an attribute value, so no quoting trick can hide an element. A tag
 //! that is never closed is reported too, because a browser may still act on it.
+//!
+//! Tags that start inside other tags make the same text be read again and again. Text where
+//! that goes too far is refused as a whole, never checked in part.
 
 /// One start or end tag. Names are lower-cased; values have character references decoded.
 #[derive(Debug, PartialEq)]
@@ -14,14 +17,24 @@ pub(super) struct Tag {
     pub is_empty: bool,
 }
 
-pub(super) fn scan_tags(html: &str) -> Vec<Tag> {
-    html.match_indices('<')
-        .filter_map(|(at, _)| read_tag(&html[at + 1..]))
-        .collect()
+/// `None` when the tags overlap so much that reading all of them would take more than linear
+/// time and memory, as many unclosed tags do.
+pub(super) fn scan_tags(html: &str) -> Option<Vec<Tag>> {
+    // Tags of ordinary HTML do not overlap, so together they are no longer than the text.
+    let mut budget = html.len().saturating_mul(4).saturating_add(4096);
+    let mut tags = vec![];
+    for (at, _) in html.match_indices('<') {
+        if let Some((tag, length)) = read_tag(&html[at + 1..]) {
+            budget = budget.checked_sub(length)?;
+            tags.push(tag);
+        }
+    }
+    Some(tags)
 }
 
-/// `rest` starts right after `<`.
-fn read_tag(rest: &str) -> Option<Tag> {
+/// `rest` starts right after `<`. Also returns how much of `rest` was read.
+fn read_tag(rest: &str) -> Option<(Tag, usize)> {
+    let available = rest.len();
     let is_end = rest.starts_with('/');
     let rest = rest.strip_prefix('/').unwrap_or(rest);
     if !rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
@@ -39,19 +52,20 @@ fn read_tag(rest: &str) -> Option<Tag> {
         attributes.push(attribute);
         rest = after;
     }
-    let content = rest.strip_prefix('>').unwrap_or(rest);
+    let content = rest.strip_prefix('>').unwrap_or(rest).trim_start();
+    let length = available - content.len();
     let is_empty = !is_end
         && content
-            .trim_start()
             .strip_prefix("</")
             .and_then(|end| end.get(..name.len()))
             .is_some_and(|end| end.eq_ignore_ascii_case(&name));
-    Some(Tag {
+    let tag = Tag {
         name,
         is_end,
         attributes,
         is_empty,
-    })
+    };
+    Some((tag, length))
 }
 
 /// Reads `name`, `name=value`, `name="value"` or `name='value'`; `text` is not empty.
@@ -119,7 +133,7 @@ mod tests {
     use super::*;
 
     fn attributes(html: &str) -> Vec<(String, String)> {
-        scan_tags(html).remove(0).attributes
+        scan_tags(html).unwrap().remove(0).attributes
     }
 
     #[test]
@@ -151,17 +165,40 @@ mod tests {
     #[test]
     fn finds_tags_that_comments_and_quotes_try_to_hide() {
         let html = r#"<!-- <a title=" --><script>x</script><!-- " -->"#;
-        let names: Vec<String> = scan_tags(html).into_iter().map(|t| t.name).collect();
+        let names: Vec<String> = scan_tags(html)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
         assert_eq!(names, ["a", "script", "script"]);
-        assert!(scan_tags("a < b, 1 <2, <> and <!doctype>").is_empty());
+        assert_eq!(scan_tags("a < b, 1 <2, <> and <!doctype>"), Some(vec![]));
     }
 
     #[test]
     fn knows_empty_elements() {
         let empty: Vec<bool> = scan_tags("<p> </P><p>é</p><p>")
+            .unwrap()
             .into_iter()
             .map(|t| t.is_empty)
             .collect();
         assert_eq!(empty, [true, false, false, false, false]);
+    }
+
+    #[test]
+    fn refuses_large_text_of_unclosed_tags() {
+        // Each of these took quadratic time and memory: every tag read all that followed it.
+        for unclosed in ["<a ", "<a x=", "<a x='", "<a\n"] {
+            assert_eq!(scan_tags(&unclosed.repeat(200_000)), None, "{unclosed:?}");
+        }
+        let blanks = "<a ".repeat(1_000) + ">" + &" ".repeat(1_000_000);
+        assert_eq!(scan_tags(&blanks), None);
+    }
+
+    #[test]
+    fn reads_large_text_whose_tags_do_not_overlap() {
+        let closed = "<a href=\"/x\">y</a>".repeat(50_000);
+        assert_eq!(scan_tags(&closed).map(|tags| tags.len()), Some(100_000));
+        let one_long_tag = format!("<a {}", "b ".repeat(200_000));
+        assert_eq!(scan_tags(&one_long_tag).map(|tags| tags.len()), Some(1));
     }
 }

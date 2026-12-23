@@ -61,6 +61,8 @@ nothing is stored.
   a Markdown source that means its raw HTML. Markdown itself needs none.
 - Active content: `on…=` attributes and `javascript:`, `vbscript:` or `data:`
   addresses are refused, even if the source has them.
+- Readability: a source or translation whose unclosed HTML tags cannot all be read
+  in linear time is refused. Ordinary HTML never comes near this limit.
 
 Code blocks and inline code are not read as HTML, so an article about HTML can be
 translated. These checks give the client an early answer. They are not a
