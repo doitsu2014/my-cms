@@ -256,32 +256,23 @@ fn is_long_title(text: &[u8], start: usize) -> bool {
     if !matches!(text[start - 1], b' ' | b'\t'..=b'\r' | b'>') {
         return false;
     }
-    // A table reads `\\|` in its own way, and a title that opens in a cell may run past it.
-    runs_on(text, start, close, false) || runs_on(text, start, close, true)
-}
-
-fn runs_on(text: &[u8], start: usize, close: u8, as_in_table: bool) -> bool {
+    // Which backslashes escape depends on tables and on the containers of each line, which only
+    // the parser knows. So no quote or parenthesis after a backslash ends the title here: the
+    // title seen here is then never shorter than the parser's.
     let mut lines = 0;
-    let mut at = start + 1;
-    while at < text.len() {
-        let rest = &text[at..];
-        let byte = rest[0];
-        if byte == close || (close == b')' && byte == b'(') {
+    for at in start + 1..text.len() {
+        let byte = text[at];
+        let ends = byte == close || (close == b')' && byte == b'(');
+        // In a table, `\\\\|` hides the next byte as well.
+        if ends && text[at - 1] != b'\\' && !text[..at].ends_with(br"\\|") {
             return false;
         }
-        if byte == b'\n' || (byte == b'\r' && rest.get(1) != Some(&b'\n')) {
+        if byte == b'\n' || (byte == b'\r' && text.get(at + 1) != Some(&b'\n')) {
             lines += 1;
             if lines > MAX_TITLE_LINES {
                 return true;
             }
         }
-        at += match rest {
-            [b'\\', b'\\', b'|', next, ..] if as_in_table => {
-                3 + usize::from(next.is_ascii_punctuation())
-            }
-            [b'\\', next, ..] if next.is_ascii_punctuation() => 2,
-            _ => 1,
-        };
     }
     false
 }
@@ -356,6 +347,10 @@ mod tests {
             "> [a](\n>     >< \"",
             "> [a](\n> >x \"",
             "[a](\n> > \"",
+            // On a new line the parser starts at the second backslash, and `\"` closes nothing.
+            "[a](b \"\n\\\\\"",
+            "[a](b '\n> \\\\'",
+            "[a](b (\n\\\\)",
         ] {
             assert!(refused_as(&format!("{open}{body}"), TITLE), "{open:?}");
         }
