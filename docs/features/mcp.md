@@ -26,10 +26,10 @@ Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoT
 | Tool | Kind | Purpose |
 |---|---|---|
 | `list_posts` | read-only | Newest-first page of post summaries (`published`, `limit` 1-100, `offset`); no content. |
-| `get_post` | read-only | One post by `id`: content, tags, category, publish state, `translations[]` and `availableLanguages` (sorted codes). `language` returns only that translation as `translation` (no source body, no `translations`; unknown code is `LANGUAGE_NOT_FOUND` with the available list). `includeContent: false` drops the `content` bodies (previews stay) and adds `contentOmitted: true` (the key is absent otherwise). `includeTranslations: false` leaves out the `translations` array and keeps the source `content` and `availableLanguages` (`language` wins and ignores it). A result larger than `MCP_MAX_RESULT_BYTES` is `RESULT_TOO_LARGE`, never truncated. An unknown `id` is `NOT_FOUND: post <id> not found`; a non-string `language` or a non-boolean `includeContent` or `includeTranslations` is `VALIDATION`. Every `get_post` error ends with ` Next step: <action>`. A success also carries the same JSON object as `structuredContent`, described by the tool's `outputSchema`; an error never does. |
+| `get_post` | read-only | One post by `id`: content, `contentFormat` (`markdown`, or `html` for a body that is not converted yet; also on every translation, and kept by `includeContent: false`), tags, category, publish state, `translations[]` and `availableLanguages` (sorted codes). `language` returns only that translation as `translation` (no source body, no `translations`; unknown code is `LANGUAGE_NOT_FOUND` with the available list). `includeContent: false` drops the `content` bodies (previews stay) and adds `contentOmitted: true` (the key is absent otherwise). `includeTranslations: false` leaves out the `translations` array and keeps the source `content` and `availableLanguages` (`language` wins and ignores it). A result larger than `MCP_MAX_RESULT_BYTES` is `RESULT_TOO_LARGE`, never truncated. An unknown `id` is `NOT_FOUND: post <id> not found`; a non-string `language` or a non-boolean `includeContent` or `includeTranslations` is `VALIDATION`. Every `get_post` error ends with ` Next step: <action>`. A success also carries the same JSON object as `structuredContent`, described by the tool's `outputSchema`; an error never does. |
 | `list_categories` | read-only | Categories (ids for `categoryId`). |
-| `create_post` | mutating | Create a post. |
-| `edit_post` | mutating | Edit a post's source-language fields; only the fields given change. `content` replaces the whole body (read it with `get_post`, revise, send the full text); pass `rowVersion` from `get_post` so a concurrent edit is rejected. Translations are kept; a `translations` argument is refused with `VALIDATION` (use `save_post_translation`). |
+| `create_post` | mutating | Create a post. `content` is GitHub-style Markdown, declared with `contentFormat: "markdown"`. |
+| `edit_post` | mutating | Edit a post's source-language fields; only the fields given change. `content` replaces the whole body (read it with `get_post`, revise, send the full text) and must be Markdown, declared with `contentFormat: "markdown"`; `contentFormat` without `content` is refused. Sending Markdown for an `html` post converts it, and the old HTML is kept as a backup. Pass `rowVersion` from `get_post` so a concurrent edit is rejected. Translations are kept; a `translations` argument is refused with `VALIDATION` (use `save_post_translation`). |
 | `publish_post` | mutating | Publish a post. |
 | `create_category` | mutating | Create a category. |
 | `edit_category` | mutating | Edit a category; only the fields given change. |
@@ -37,7 +37,7 @@ Do **not** treat GoTrue as an OAuth authorization server. Do **not** paste a GoT
 | `rename_tag` | mutating | Rename a standalone tag. |
 | `assign_tags_to_post` | mutating | Replace a post's tags. |
 | `assign_tags_to_category` | mutating | Replace a category's tags. |
-| `save_post_translation` | mutating | Save a translation you produced for post `id` in `language` (e.g. `de`, `pt-BR`; read the source with `get_post {id}`). Creates the language or replaces the existing one (matched case-insensitively). The server checks paragraph coverage and HTML structure against the source. Returns `{translationId, language, replaced}`. |
+| `save_post_translation` | mutating | Save a translation you produced for post `id` in `language` (e.g. `de`, `pt-BR`; read the source with `get_post {id}`). Creates the language or replaces the existing one (matched case-insensitively). `content` is Markdown, declared with `contentFormat: "markdown"`, also when the source is `html`. The server checks coverage and raw HTML against the source. Returns `{translationId, language, replaced}`. |
 
 ### Arguments
 
@@ -50,21 +50,23 @@ Every tool's `inputSchema` in `tools/list` names its fields and the required one
 | `list_posts` | — | `published`, `limit` (default 20, max 100), `offset` |
 | `get_post` | `id` | `language`, `includeContent` (default `true`), `includeTranslations` (default `true`) |
 | `list_categories` | — | — |
-| `create_post` | `title`, `content`, `categoryId` | `previewContent`, `published` (default `false`), `tagNames`, `thumbnailPaths` (default `[]`) |
-| `edit_post` | `id` | `title`, `content`, `previewContent`, `categoryId`, `published`, `tagNames`, `thumbnailPaths`, `rowVersion` |
+| `create_post` | `title`, `content`, `contentFormat`, `categoryId` | `previewContent`, `published` (default `false`), `tagNames`, `thumbnailPaths` (default `[]`) |
+| `edit_post` | `id` | `title`, `content`, `contentFormat` (required with `content`), `previewContent`, `categoryId`, `published`, `tagNames`, `thumbnailPaths`, `rowVersion` |
 | `publish_post` | `id` | `rowVersion` |
 | `create_category` | `displayName`, `categoryType` (`Blog` or `Other`) | `parentId`, `tagNames` |
 | `edit_category` | `id` | `displayName`, `categoryType`, `parentId`, `tagNames`, `rowVersion` |
 | `create_tag` | `name` | — |
 | `rename_tag` | `id`, `name` | — |
 | `assign_tags_to_post` / `assign_tags_to_category` | `id`, `tagNames` | — |
-| `save_post_translation` | `id`, `language`, `title`, `content` | `previewContent` |
+| `save_post_translation` | `id`, `language`, `title`, `content`, `contentFormat` | `previewContent` |
 
 Edits are partial: the server reads the current record and lays the given fields over it, so an omitted `tagNames` keeps the existing tags. `rowVersion` is an optional optimistic-concurrency check; without it the current version is used. Edits never change translations (use `save_post_translation`). `list_posts` pages in memory after loading every post (`apps/api/domain_mcp/src/handlers/tools.rs`); fine for this CMS's size, move paging into SQL if the post count grows large.
 
-Translate flow: read the source with `get_post {id}`, translate it with your own AI, save it with `save_post_translation {id, language, title, previewContent, content}`, then read `get_post {id, language}`. The server calls no AI provider. Validation and replace rules: [ai-translation.md](ai-translation.md).
+Translate flow: read the source with `get_post {id}`, translate it with your own AI, save it with `save_post_translation {id, language, title, previewContent, content, contentFormat: "markdown"}`, then read `get_post {id, language}`. The server calls no AI provider. Validation and replace rules: [ai-translation.md](ai-translation.md).
 
-`save_post_translation` writes HTML that the public site renders; its threats and mitigations are the **Translation write** row of [mcp-security-review.md](mcp-security-review.md).
+New or changed text that is not declared as Markdown is refused, whoever sends it: `New or changed content must be Markdown. Send contentFormat "markdown".` A client with an older `tools/list` does not know the field and gets this text; reconnect or refresh it.
+
+`save_post_translation` writes text that the public site renders; its threats and mitigations are the **Translation write** row of [mcp-security-review.md](mcp-security-review.md).
 
 ## Protocol versions
 
@@ -74,8 +76,8 @@ Translate flow: read the source with `get_post {id}`, translate it with your own
 
 ## Read, revise, save with an AI harness
 
-1. `get_post {id}` returns the full post (`content`, `previewContent`, `tagNames`, `categoryId`, `published`, `rowVersion`, `translations[]`, `availableLanguages`).
-2. Revise the text, then `edit_post {id, content, rowVersion}` with the full revised body and the `rowVersion` from step 1. A stale `rowVersion` is rejected (`Row version is not matched`); read again and retry.
+1. `get_post {id}` returns the full post (`content`, `contentFormat`, `previewContent`, `tagNames`, `categoryId`, `published`, `rowVersion`, `translations[]`, `availableLanguages`).
+2. Revise the text, then `edit_post {id, content, contentFormat: "markdown", rowVersion}` with the full revised body in Markdown and the `rowVersion` from step 1. A stale `rowVersion` is rejected (`Row version is not matched`); read again and retry.
 3. `get_post {id}` to confirm. For another language use `save_post_translation`; `edit_post` never changes translations.
 
 Writes need `MCP_MUTATIONS_ENABLED=true`, which is allowed only after the named human sign-off in [mcp-security-review.md](mcp-security-review.md). Until then `edit_post` returns `MUTATIONS_FAIL_CLOSED`.
@@ -94,7 +96,7 @@ call '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 # 3. get_post: expect content, previewContent, rowVersion, translations, availableLanguages
 call "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_post\",\"arguments\":{\"id\":\"$POST_ID\"}}}"
 # 4. edit_post: sends CONTENT as the whole body and ROW_VERSION from step 3
-call "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"edit_post\",\"arguments\":{\"id\":\"$POST_ID\",\"content\":\"$CONTENT\",\"rowVersion\":$ROW_VERSION}}}"
+call "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"edit_post\",\"arguments\":{\"id\":\"$POST_ID\",\"content\":\"$CONTENT\",\"contentFormat\":\"markdown\",\"rowVersion\":$ROW_VERSION}}}"
 # 5. get_post again: content should equal $CONTENT and rowVersion should be one higher
 call "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get_post\",\"arguments\":{\"id\":\"$POST_ID\"}}}"
 ```
