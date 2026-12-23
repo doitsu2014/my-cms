@@ -1,3 +1,4 @@
+import { renderArticleHtml } from 'editor-prose';
 import type { BlogPost, Category } from '../types/content';
 
 export type SupportedLocale = 'en' | 'vi';
@@ -88,21 +89,25 @@ function routeFromUrl(url: string): {
   return { locale, kind: 'unknown' };
 }
 
+const NAMED_ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&nbsp;': ' ',
+};
+
+function decodeEntity(entity: string, hexadecimal: string | undefined): string {
+  if (!hexadecimal) return NAMED_ENTITIES[entity.toLowerCase()] ?? ' ';
+  const code = Number.parseInt(hexadecimal, 16);
+  return code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
+}
+
 function stripMarkup(value: string): string {
   return value
     .replace(/<[^>]*>/g, ' ')
-    .replace(
-      /&(?:amp|lt|gt|quot|#39|nbsp);/gi,
-      (entity) =>
-        ({
-          '&amp;': '&',
-          '&lt;': '<',
-          '&gt;': '>',
-          '&quot;': '"',
-          '&#39;': "'",
-          '&nbsp;': ' ',
-        })[entity.toLowerCase()] ?? ' ',
-    )
+    .replace(/&(?:amp|lt|gt|quot|#39|nbsp|#x([\da-f]+));/gi, decodeEntity)
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -213,8 +218,7 @@ export function resolvePublicMetadata(
     const description =
       localizedPost?.previewContent ||
       input.post.previewContent ||
-      input.post.content ||
-      undefined;
+      renderArticleHtml(input.post.content || '', input.post.contentFormat);
     return profile(input.config, route.locale, {
       title,
       description,

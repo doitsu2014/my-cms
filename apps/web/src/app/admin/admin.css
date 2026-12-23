@@ -3,3 +3,21 @@
   background-color: color-mix(in oklch, var(--color-base-content) 10%, transparent);
   color: var(--color-base-content);
 }
+
+/* What the shared article styles expect from the page around them. Spacing as on the public site, colours of the theme. */
+.article-prose {
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --bg: var(--color-base-100);
+  --surface: var(--color-base-100);
+  --fg: var(--color-base-content);
+  --ink-deep: var(--color-base-content);
+  --muted: color-mix(in oklab, var(--color-base-content) 75%, var(--color-base-100));
+  --border: color-mix(in oklab, var(--color-base-content) 25%, var(--color-base-100));
+  --accent: color-mix(in oklab, var(--color-primary) 55%, var(--color-base-content));
+}

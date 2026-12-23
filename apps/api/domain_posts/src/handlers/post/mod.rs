@@ -6,5 +6,6 @@
 pub mod create;
 pub mod delete;
 pub mod modify;
+mod original_html;
 pub mod read;
 pub mod translate;

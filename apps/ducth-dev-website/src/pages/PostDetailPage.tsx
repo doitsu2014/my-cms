@@ -80,7 +80,8 @@ const PostDetailPage = () => {
         />
         <div ref={contentRef}>
           <ArticleProse
-            html={localizedPost.content}
+            content={localizedPost.content}
+            format={localizedPost.contentFormat}
             mermaidLabels={currentLang === 'vi'
               ? {
                   loading: 'Đang hiển thị sơ đồ…',

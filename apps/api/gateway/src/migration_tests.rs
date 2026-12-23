@@ -148,7 +148,9 @@ async fn ai_tables(conn: &DatabaseConnection) -> (Option<String>, Option<String>
 async fn post_translations_snapshot(conn: &DatabaseConnection) -> Vec<String> {
     conn.query_all(Statement::from_string(
         DbBackend::Postgres,
-        "SELECT t::text AS row FROM post_translations t ORDER BY id".to_owned(),
+        "SELECT (t.id, t.post_id, t.language_code, t.title, t.slug, t.preview_content, t.content)::text AS row
+         FROM post_translations t ORDER BY id"
+            .to_owned(),
     ))
     .await
     .unwrap()
@@ -214,7 +216,8 @@ async fn drop_ai_translation_keeps_post_translations() {
         .expect("second run is a no-op");
     assert_eq!(post_translations_snapshot(&conn).await, before);
 
-    Migrator::down(&conn, Some(1)).await.expect("down restores");
+    // Two steps: m20261223_000001_content_format sits above the drop migration.
+    Migrator::down(&conn, Some(2)).await.expect("down restores");
     let (jobs, embeddings) = ai_tables(&conn).await;
     assert!(jobs.is_some() && embeddings.is_some());
     Migrator::up(&conn, None).await.expect("up drops again");
@@ -232,4 +235,75 @@ async fn drop_ai_translation_succeeds_without_pgvector() {
         .await
         .contains(&DROP_MIGRATION_ID.to_string()));
     assert_eq!(ai_tables(&conn).await, (None, None));
+}
+
+const PREVIOUS_POST_COLUMNS: &str = "id, title, preview_content, content, thumbnail_paths, slug, published, created_by, created_at, last_modified_by, last_modified_at, category_id, row_version";
+
+/// Every column `posts` had before the content format migration, per row.
+async fn posts_snapshot(conn: &DatabaseConnection) -> Vec<String> {
+    conn.query_all(Statement::from_string(
+        DbBackend::Postgres,
+        format!("SELECT ({PREVIOUS_POST_COLUMNS})::text AS row FROM posts ORDER BY id"),
+    ))
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.try_get::<String>("", "row").unwrap())
+    .collect()
+}
+
+/// `(content_format, original_html)` of every row of both content tables.
+async fn formats_and_backups(conn: &DatabaseConnection) -> Vec<(String, Option<String>)> {
+    conn.query_all(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT content_format, original_html FROM posts
+         UNION ALL SELECT content_format, original_html FROM post_translations"
+            .to_owned(),
+    ))
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| {
+        (
+            row.try_get("", "content_format").unwrap(),
+            row.try_get("", "original_html").unwrap(),
+        )
+    })
+    .collect()
+}
+
+#[tokio::test]
+#[ignore = "requires Docker for PostgreSQL testcontainer"]
+async fn content_format_migration_keeps_existing_rows() {
+    use domain_posts::migrations::{Migrator, MigratorTrait};
+    let space = setup_test_space_with_pgvector().await;
+    let conn = connect_untouched(&space).await;
+    // Seed at m20261210 (the seed fills the AI tables too), then stop at the
+    // migration right before content_format.
+    Migrator::up(&conn, Some(5)).await.expect("seedable schema");
+    conn.execute_unprepared(SEED_AI_TRANSLATION_DATA)
+        .await
+        .expect("seed a post and two translations");
+    Migrator::up(&conn, Some(1)).await.expect("previous head");
+    let posts = posts_snapshot(&conn).await;
+    let translations = post_translations_snapshot(&conn).await;
+    assert_eq!((posts.len(), translations.len()), (1, 2));
+
+    for boot in ["first", "second"] {
+        run_orchestrator(&posts_and_seo(), &conn)
+            .await
+            .unwrap_or_else(|e| panic!("{boot} migrate up: {e:?}"));
+        assert_eq!(posts_snapshot(&conn).await, posts, "{boot}");
+        assert_eq!(post_translations_snapshot(&conn).await, translations);
+        assert_eq!(
+            formats_and_backups(&conn).await,
+            vec![("html".to_string(), None); 3],
+            "{boot}"
+        );
+    }
+
+    let refused = conn
+        .execute_unprepared("UPDATE posts SET content_format = 'rtf'")
+        .await;
+    assert!(refused.is_err(), "only html and markdown are storable");
 }

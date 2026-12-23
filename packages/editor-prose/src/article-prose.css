@@ -65,3 +65,29 @@
 @media (prefers-reduced-motion: reduce) {
   .article-prose .mermaid-diagram { scroll-behavior: auto; }
 }
+
+/*
+ * Markdown articles. Rendered Markdown has no classes, and CSS resets such as Tailwind's take the
+ * size of headings and the markers of lists away. Old HTML articles keep the rules above only.
+ */
+.article-prose[data-format='markdown'] :is(h1, h4, h5, h6) { color: var(--ink-deep); font-family: var(--font-display); }
+.article-prose[data-format='markdown'] h1 { margin-block: var(--space-8) var(--space-4); font-size: clamp(32px, 4vw, 44px); line-height: 1.1; }
+.article-prose[data-format='markdown'] h4 { margin-block: var(--space-6) var(--space-3); font-size: 19px; line-height: 1.3; }
+.article-prose[data-format='markdown'] h5 { margin-block: var(--space-6) var(--space-3); font-size: 17px; line-height: 1.35; }
+.article-prose[data-format='markdown'] h6 { margin-block: var(--space-6) var(--space-3); color: var(--muted); font-size: 16px; line-height: 1.4; }
+
+.article-prose[data-format='markdown'] ul { list-style: disc; }
+.article-prose[data-format='markdown'] ul ul { list-style: circle; }
+.article-prose[data-format='markdown'] ol { list-style: decimal; }
+.article-prose[data-format='markdown'] ul.contains-task-list { padding-inline-start: 0; list-style: none; }
+.article-prose[data-format='markdown'] ul ul.contains-task-list { padding-inline-start: var(--space-6); }
+.article-prose[data-format='markdown'] li.task-list-item { padding-inline-start: 0; }
+.article-prose[data-format='markdown'] li.task-list-item input[type='checkbox'] { width: 1.1em; height: 1.1em; margin-inline-end: var(--space-2); accent-color: var(--accent); vertical-align: -0.15em; }
+
+.article-prose[data-format='markdown'] table { width: 100%; margin-block: var(--space-6); border-collapse: collapse; border: 1px solid var(--border); background: var(--surface); font-size: 16px; line-height: 1.55; }
+.article-prose[data-format='markdown'] :is(th, td) { padding: var(--space-3) var(--space-4); border: 1px solid var(--border); vertical-align: top; }
+.article-prose[data-format='markdown'] th { color: var(--ink-deep); font-family: var(--font-display); font-weight: 600; background: color-mix(in oklch, var(--surface) 80%, var(--border)); }
+.article-prose[data-format='markdown'] th:not([align]) { text-align: left; }
+.article-prose[data-format='markdown'] tbody tr:nth-child(even) { background: color-mix(in oklch, var(--surface) 90%, var(--bg)); }
+
+.article-prose[data-format='markdown'] del { color: var(--muted); }

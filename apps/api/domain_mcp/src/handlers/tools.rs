@@ -17,6 +17,7 @@ const EDIT_POST_FIELDS: &[&str] = &[
     "id",
     "title",
     "content",
+    "contentFormat",
     "previewContent",
     "categoryId",
     "published",
@@ -29,6 +30,8 @@ pub fn catalog() -> Vec<Value> {
     let id = json!({"type": "string", "format": "uuid"});
     let tags = json!({"type": "array", "items": {"type": "string"}});
     let category_type = json!({"type": "string", "enum": ["Blog", "Other"]});
+    let markdown = json!({"type": "string", "description": "GitHub-style Markdown, stored exactly as sent. Safe inline HTML is allowed; a mermaid code fence draws a diagram"});
+    let markdown_format = json!({"type": "string", "enum": ["markdown"], "description": "Format of the content you send. New or changed content must be markdown"});
     let row_version = json!({"type": "integer", "description": "Optional optimistic-concurrency check; defaults to the current version"});
     vec![
         tool("list_posts", "List posts, newest first (bounded page: limit default 20, max 100). Returns summaries without content.", json!({
@@ -39,21 +42,23 @@ pub fn catalog() -> Vec<Value> {
                 "offset": {"type": "integer", "minimum": 0}
             }
         }), read_only()),
-        with_output_schema(tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies (the result then has contentOmitted: true); pass includeTranslations=false to leave out the translations array and keep the source body. Use rowVersion from this result when calling edit_post.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}, "includeTranslations": {"type": "boolean", "default": true}}), &["id"]), read_only()), post_output_schema()),
+        with_output_schema(tool("get_post", "Read one post by id: full content, tags, category, publish state, every translation and availableLanguages. contentFormat says whether a body is markdown or, for an article not converted yet, html. Pass language to get only that translation (no source body); pass includeContent=false to omit content bodies (the result then has contentOmitted: true); pass includeTranslations=false to leave out the translations array and keep the source body. Use rowVersion from this result when calling edit_post.", obj(json!({"id": id, "language": {"type": "string"}, "includeContent": {"type": "boolean", "default": true}, "includeTranslations": {"type": "boolean", "default": true}}), &["id"]), read_only()), post_output_schema()),
         tool("list_categories", "List categories (use an id as categoryId for create_post)", json!({"type": "object", "properties": {}}), read_only()),
-        tool("create_post", "Create a post", obj(json!({
+        tool("create_post", "Create a post. content is GitHub-style Markdown and contentFormat must be markdown.", obj(json!({
             "title": {"type": "string"},
-            "content": {"type": "string"},
+            "content": markdown,
+            "contentFormat": markdown_format,
             "previewContent": {"type": "string"},
             "categoryId": id,
             "published": {"type": "boolean", "default": false},
             "tagNames": tags,
             "thumbnailPaths": {"type": "array", "items": {"type": "string"}, "default": []}
-        }), &["title", "content", "categoryId"]), write(false, false)),
-        tool("edit_post", "Edit a post's source-language fields; only the fields given change. content replaces the whole body: read it with get_post, revise, and send the full text. Pass rowVersion from get_post so a concurrent edit is rejected instead of overwritten. Translations are not edited here; use save_post_translation.", obj(json!({
+        }), &["title", "content", "contentFormat", "categoryId"]), write(false, false)),
+        tool("edit_post", "Edit a post's source-language fields; only the fields given change. content replaces the whole body: read it with get_post, revise, and send the full text. New content is GitHub-style Markdown: send contentFormat markdown with it. An older post may still be html (see contentFormat in get_post); sending Markdown content for it converts the post to markdown. Pass rowVersion from get_post so a concurrent edit is rejected instead of overwritten. Translations are not edited here; use save_post_translation.", obj(json!({
             "id": id,
             "title": {"type": "string"},
-            "content": {"type": "string"},
+            "content": markdown,
+            "contentFormat": {"type": "string", "enum": ["markdown"], "description": "Required with content, and not accepted without it"},
             "previewContent": {"type": "string"},
             "categoryId": id,
             "published": {"type": "boolean"},
@@ -80,7 +85,7 @@ pub fn catalog() -> Vec<Value> {
         tool("rename_tag", "Standalone tag rename", obj(json!({"id": id, "name": {"type": "string"}}), &["id", "name"]), write(true, true)),
         tool("assign_tags_to_post", "Replace a post's tags (transactional with update)", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"]), write(true, true)),
         tool("assign_tags_to_category", "Replace a category's tags", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"]), write(true, true)),
-        tool("save_post_translation", "Save a translation of a post that you produced (read the source with get_post {id}). Creates the language or replaces the existing one. The server checks paragraph coverage and HTML structure against the source.", obj(json!({"id": id, "language": {"type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"}, "title": {"type": "string"}, "previewContent": {"type": "string"}, "content": {"type": "string"}}), &["id", "language", "title", "content"]), write(true, true)),
+        tool("save_post_translation", "Save a translation of a post that you produced (read the source with get_post {id}). Creates the language or replaces the existing one. Send GitHub-style Markdown with contentFormat markdown, also when the source is still html (see contentFormat in get_post): translate its HTML into Markdown. Replacing an html translation converts it. The server refuses a translation that drops more than half of the source's paragraphs, list items and table cells, uses raw HTML elements the source does not have, or contains event handlers or javascript:, vbscript: or data: addresses.", obj(json!({"id": id, "language": {"type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"}, "title": {"type": "string"}, "previewContent": {"type": "string"}, "content": markdown, "contentFormat": markdown_format}), &["id", "language", "title", "content", "contentFormat"]), write(true, true)),
     ]
 }
 
@@ -130,6 +135,7 @@ fn post_output_schema() -> Value {
         "availableLanguages": {"type": "array", "items": string, "description": "Sorted language codes of the stored translations"},
         "previewContent": {"type": ["string", "null"], "description": "Absent when language is given"},
         "content": {"type": "string", "description": "The article body. Absent when language is given or includeContent is false"},
+        "contentFormat": content_format_schema("Format of content. With language, the format of the source body, which is left out"),
         "translations": {"type": "array", "items": translation_schema(&["id", "postId"]), "description": "Every translation. Absent when language is given or includeTranslations is false"},
         "translation": translation,
         "contentOmitted": {"type": "boolean", "description": "true when includeContent is false, absent otherwise"}
@@ -149,8 +155,14 @@ fn post_output_schema() -> Value {
         "tagNames",
         "tags",
         "availableLanguages",
+        "contentFormat",
     ];
     obj(properties, &required)
+}
+
+/// `html` is an article written before Markdown; every new or changed body is `markdown`.
+fn content_format_schema(description: &str) -> Value {
+    json!({"type": "string", "enum": ["html", "markdown"], "description": description})
 }
 
 fn tag_schema(string: &Value, nullable_string: &Value) -> Value {
@@ -188,6 +200,11 @@ fn translation_schema(id_fields: &[&str]) -> Value {
         "content".into(),
         json!({"type": "string", "description": "The translated body. Absent when includeContent is false"}),
     );
+    properties.insert(
+        "contentFormat".into(),
+        content_format_schema("Format of this translation's content"),
+    );
+    required.push("contentFormat");
     obj(Value::Object(properties), &required)
 }
 
@@ -503,7 +520,8 @@ fn post_view(mut post: Value, args: &Value) -> Result<Value, Value> {
             "translation".into(),
             json!({
                 "languageCode": t["languageCode"], "title": t["title"], "slug": t["slug"],
-                "previewContent": t["previewContent"], "content": t["content"]
+                "previewContent": t["previewContent"], "content": t["content"],
+                "contentFormat": t["contentFormat"]
             }),
         );
     }
@@ -549,10 +567,12 @@ fn valid_language(s: &str) -> bool {
 
 /// Current record with the caller's fields laid over it, so partial edits keep the rest
 /// (tags in particular: a missing tagNames would otherwise clear them). Translations are
-/// left out: absent means "unchanged" to the modify handlers.
+/// left out: absent means "unchanged" to the modify handlers. The stored contentFormat is
+/// dropped too: new text needs a format the caller declares, never one it did not send.
 fn overlay(mut current: Value, args: &Value) -> Value {
     if let Some(base) = current.as_object_mut() {
         base.remove("translations");
+        base.remove("contentFormat");
         if let Some(fields) = args.as_object() {
             for (k, v) in fields {
                 base.insert(k.clone(), v.clone());
@@ -593,6 +613,12 @@ async fn mutate_edit_post(ctx: &DomainContext, actor: &AuthenticatedActor, args:
         return err(
             "VALIDATION",
             "edit_post does not change translations; use save_post_translation",
+        );
+    }
+    if args.get("contentFormat").is_some() && args.get("content").is_none() {
+        return err(
+            "VALIDATION",
+            "contentFormat describes content; send both or neither",
         );
     }
     let merged = match current_post(ctx, &args).await {
@@ -724,6 +750,7 @@ async fn mutate_save_translation(
         title,
         preview_content: text("previewContent"),
         content,
+        content_format: text("contentFormat"),
     };
     match save_post_translation(
         ctx.conn.as_ref(),

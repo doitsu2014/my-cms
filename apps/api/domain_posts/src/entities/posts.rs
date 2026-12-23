@@ -3,6 +3,10 @@
 //! `application_core/src/entities/posts.rs` per the
 //! `consolidate-category-ai-translate-into-domain-posts` change. Regenerate
 //! against the `domain_posts` migration set if the schema ever changes.
+//!
+//! The table also has `original_html` (the HTML an article had before its first
+//! Markdown save). It is left out on purpose: Seaography publishes every entity
+//! column on the public GraphQL endpoint.
 
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -18,6 +22,8 @@ pub struct Model {
     pub preview_content: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub content: String,
+    /// `html` or `markdown`; see `domain::content_format`.
+    pub content_format: String,
     pub thumbnail_paths: Vec<String>,
     #[sea_orm(unique)]
     pub slug: String,

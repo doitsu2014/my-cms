@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const websiteRoot = fileURLToPath(new URL('../..', import.meta.url));
@@ -250,6 +251,50 @@ describe('production website server', { timeout: 30_000 }, () => {
       expect(body).toContain('id="app-config"');
       expect(body).toContain('Test title');
       expect(body).not.toContain('WEBSITE_SEO_HEAD_ASSETS_API_URL');
+    } finally {
+      await closeServer(graphqlServer);
+      await closeServer(seoServer);
+    }
+  });
+
+  it('inserts article text and SEO assets as they are, without reading $ as a pattern (AC15)', async () => {
+    const patterns = "$` $& $$ $'";
+    const article = {
+      __typename: 'Post', id: 'post-1', title: `Sample ${patterns}`, slug: 'sample', previewContent: `Preview ${patterns}`,
+      content: `Shell variables: \`\` ${patterns} \`\``, contentFormat: 'markdown',
+      createdBy: null, createdAt: '2025-03-14T00:00:00.000Z', lastModifiedBy: null, lastModifiedAt: null,
+      categoryId: null, categories: null, rowVersion: 1, published: true, thumbnailPaths: [],
+      postTags: { nodes: [] }, postTranslations: { nodes: [] },
+    };
+    const graphqlServer = createServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ data: { posts: { nodes: [article] } } }));
+    });
+    const seoServer = createServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ data: [
+        { id: 'a', label: 'a', html: `<meta name="verification-a" content="${patterns}">`, sortOrder: 1, updatedAt: '2026-08-22T00:00:00Z' },
+      ] }));
+    });
+    const graphqlPort = await listen(graphqlServer);
+    const seoPort = await listen(seoServer);
+    const websitePort = await getAvailablePort();
+    try {
+      startProductionServer(websitePort, `http://127.0.0.1:${graphqlPort}/posts/graphql/immutable`, { seoApiUrl: `http://127.0.0.1:${seoPort}/seo/head-assets/ducth-dev` });
+      const response = await waitForResponse(`http://127.0.0.1:${websitePort}/en/posts/sample`);
+      const body = await response.text();
+      expect(response.status).toBe(200);
+
+      const page = new JSDOM(body).window.document;
+      expect(page.querySelector('.article-prose[data-format="markdown"] code')?.textContent).toBe(patterns);
+      expect(page.querySelector('meta[name="verification-a"]')?.getAttribute('content')).toBe(patterns);
+      const stateScript = [...page.querySelectorAll('script')].find((script) => script.textContent?.startsWith('window.__APOLLO_STATE__='));
+      const state = JSON.parse(stateScript?.textContent?.replace('window.__APOLLO_STATE__=', '') ?? '');
+      expect(Object.values(state)).toContainEqual(expect.objectContaining({ content: article.content }));
+
+      for (const once of [/<!doctype html>/gi, /<head>/g, /<\/head>/g, /<body>/g, /<\/body>/g, /<\/html>/g, /id="app-config"/g]) {
+        expect(body.match(once), String(once)).toHaveLength(1);
+      }
     } finally {
       await closeServer(graphqlServer);
       await closeServer(seoServer);

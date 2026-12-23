@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import path from 'node:path';
 
 export default defineConfig({
@@ -7,6 +7,8 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    // Run by `pnpm test:browser`.
+    exclude: [...configDefaults.exclude, '**/*.browser.test.tsx'],
     coverage: {
       provider: 'v8',
       reporter: ['text-summary', ['lcov', { projectRoot: '../..' }]],

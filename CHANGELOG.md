@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Admin: articles and translations are written as Markdown, with Vim keys (can be switched off), a toolbar, Mermaid diagrams, and images pasted or dropped into the text. An old HTML article opens as a Markdown draft with a list of what the conversion loses. It stays HTML until the author edits it and confirms, and the API then keeps the old HTML as a backup. See `docs/features/editor-prose-contract.md`.
+- API: posts and post translations have a `contentFormat`, `html` (all existing rows) or `markdown`. REST, GraphQL and MCP return it.
+- `editor-prose` renders Markdown for the public site and the admin preview, reduced to a fixed list of allowed HTML.
 - MCP: `get_post` declares an `outputSchema` and returns the post as `structuredContent`, next to the unchanged JSON text. Errors and other tools keep their form. `MCP_MAX_RESULT_BYTES` still measures the text only, so the response body of `get_post` is about twice as large for the same limit. See `docs/features/mcp.md`.
 - MCP: `get_post` takes `includeTranslations` (boolean, default `true`); `false` leaves out the `translations` array and keeps the source `content`, so a large post can be read in parts (`includeTranslations: false`, then `language`).
 - MCP: `MCP_MAX_RESULT_BYTES` (default 8 MiB, positive integer) caps a tool result; a larger result is refused with `RESULT_TOO_LARGE` (never truncated) and tells the caller how to read in parts.
@@ -19,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (MCP):** `create_post` and `save_post_translation` require `contentFormat: "markdown"`, and `edit_post` requires it with `content`. HTML is no longer accepted. A client with an older tool list is refused with `New or changed content must be Markdown. Send contentFormat "markdown".` and must refresh its tools. `get_post` returns `contentFormat` for the post and each translation, also in its `outputSchema`.
+- **Breaking (REST):** `POST /posts` and `PUT /posts` refuse new or changed content without `contentFormat: "markdown"`. Unchanged text is accepted as before. `PUT /posts` also refuses a translation `id` of another post, and a translation without `id` now updates the stored one of the same language.
+- **Breaking (GraphQL):** `/posts/graphql/mutable` has no create, update or delete mutations for posts and post translations any more. Use REST or MCP.
+- Checks on pushed translations work for Markdown and HTML sources: they count list items and table cells too, and refuse every event handler and `javascript:`, `vbscript:` or `data:` address. Markdown that would take quadratic time or too much memory to parse (quotes and lists nested more than 100 deep, a link title over more than 20 lines, tables of more than 500,000 cells) is refused. See `docs/features/ai-translation.md`.
+- **Release order:** deploy the API, then the site, then the admin, each pinned to its own image. The images built on merge are tagged `sha-` plus the first 7 characters of the merge commit; only images built for a GitHub release carry the full SHA. Tell authors before the release: between the API and the admin deploy, saving a changed article in the old admin fails, and it shows only "Failed to save post", without the reason. Never go back to an older site or API once Markdown has been saved.
 - MCP: `initialize` negotiates the protocol version: it echoes `2025-03-26` or `2025-06-18`, and answers `2025-06-18` to anything else (it always answered `2025-03-26` before). The `mcp client` log line gains `protocol_version`, the version the client asked for.
 - MCP: every `get_post` error text now ends with ` Next step: <action>` (the code and message before it are unchanged). The last-resort empty-result guard now reads `INTERNAL: empty tool result` (the old text named only `get_post`) and applies to every tool.
 - MCP: `get_post` for an unknown post id now returns `NOT_FOUND: post <id> not found` (was `DOMAIN: Not found`).

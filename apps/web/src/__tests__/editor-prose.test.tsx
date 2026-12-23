@@ -6,7 +6,7 @@ const fixture = '<h2>Heading</h2><p>Paragraph</p><ul><li>List item</li></ul><blo
 
 describe('editor-prose package', () => {
   it('serializes the same article wrapper and TipTap fixture as the reader', () => {
-    const { container } = render(<ArticleProse html={fixture} />);
+    const { container } = render(<ArticleProse content={fixture} format="html" />);
 
     expect(container.innerHTML).toBe(`<div class="article-prose">${fixture}</div>`);
   });

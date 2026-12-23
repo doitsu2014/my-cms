@@ -1,11 +1,15 @@
 import type { CategoryModel } from './category';
 import type { TagModel } from './tag';
 
+/** `html` for articles from before the Markdown editor. */
+export type ContentFormat = 'html' | 'markdown';
+
 export interface PostModel {
   id: string;
   title: string;
   previewContent: string;
   content: string;
+  contentFormat: ContentFormat;
   thumbnailPaths: string[];
   slug: string;
   published: boolean;
@@ -27,6 +31,7 @@ export interface PostTranslationModel {
   title: string;
   previewContent: string;
   content: string;
+  contentFormat: ContentFormat;
   slug: string;
 }
 

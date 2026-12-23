@@ -20,6 +20,7 @@ const post = {
   slug: 'fallback-title',
   previewContent: 'Fallback preview',
   content: '<p>Article body</p>',
+  contentFormat: 'html',
   createdAt: '2025-01-01',
   published: true,
   thumbnailPaths: ['images/post.png'],
@@ -76,6 +77,20 @@ describe('resolvePublicMetadata', () => {
         post: { ...post, published: false },
       }).robots,
     ).toBe('noindex, nofollow');
+  });
+
+  it('describes a Markdown article without a preview in plain words', () => {
+    const profile = resolvePublicMetadata({
+      url: '/en/posts/fallback-title',
+      config,
+      post: {
+        ...post,
+        previewContent: '',
+        content: '# Setup\n\nUse **bold** & `a < b`, or `&lt;`.<script>x()</script>',
+        contentFormat: 'markdown',
+      },
+    });
+    expect(profile.description).toBe('Setup Use bold & a < b , or &lt; .');
   });
 
   it('bounds descriptions and never uses raw HTML', () => {

@@ -25,13 +25,13 @@ beforeEach(() => {
 
 describe('ArticleProse Mermaid enhancement', () => {
   it('does not load a runtime for ordinary article HTML', () => {
-    render(<ArticleProse html={'<p>Ordinary prose</p><pre><code class="language-javascript">const a = 1</code></pre>'} />);
+    render(<ArticleProse content={'<p>Ordinary prose</p><pre><code class="language-javascript">const a = 1</code></pre>'} format="html" />);
     expect(renderMermaid).not.toHaveBeenCalled();
   });
 
   it('keeps Mermaid source while loading and renders an inert image after success', async () => {
     renderMermaid.mockResolvedValue({ ok: true, svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' });
-    const { container } = render(<ArticleProse html={diagram} />);
+    const { container } = render(<ArticleProse content={diagram} format="html" />);
 
     expect(screen.getByText('Rendering diagram…')).toBeInTheDocument();
     expect(container.querySelector('code.language-mermaid')?.textContent).toBe('flowchart LR\nA --> B');
@@ -43,7 +43,7 @@ describe('ArticleProse Mermaid enhancement', () => {
 
   it('keeps a local fallback for a failed diagram without changing ordinary code', async () => {
     renderMermaid.mockResolvedValue({ ok: false, category: 'syntax' });
-    const { container } = render(<ArticleProse html={`${diagram}<pre><code class="language-mermaid-note">keep me as code</code></pre>`} />);
+    const { container } = render(<ArticleProse content={`${diagram}<pre><code class="language-mermaid-note">keep me as code</code></pre>`} format="html" />);
 
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Diagram could not be rendered. Source remains available.'));
     expect(container.querySelector('code.language-mermaid-note')?.textContent).toBe('keep me as code');
@@ -52,7 +52,7 @@ describe('ArticleProse Mermaid enhancement', () => {
 
   it('falls back to source when the rendered SVG image cannot load', async () => {
     renderMermaid.mockResolvedValue({ ok: true, svg: '<svg></svg>' });
-    render(<ArticleProse html={diagram} />);
+    render(<ArticleProse content={diagram} format="html" />);
 
     const image = await screen.findByRole('img');
     fireEvent.error(image);
@@ -66,9 +66,9 @@ describe('ArticleProse Mermaid enhancement', () => {
     let resolveFirst: (value: { ok: true; svg: string }) => void = () => undefined;
     renderMermaid.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }));
     renderMermaid.mockResolvedValueOnce({ ok: true, svg: '<svg></svg>' });
-    const { rerender, unmount } = render(<ArticleProse html={diagram} />);
+    const { rerender, unmount } = render(<ArticleProse content={diagram} format="html" />);
 
-    rerender(<ArticleProse html={'<pre><code class="language-mermaid">flowchart LR\nC --> D</code></pre>'} />);
+    rerender(<ArticleProse content={'<pre><code class="language-mermaid">flowchart LR\nC --> D</code></pre>'} format="html" />);
     resolveFirst({ ok: true, svg: '<svg id="old"></svg>' });
 
     await waitFor(() => expect(screen.getByRole('img')).toBeInTheDocument());

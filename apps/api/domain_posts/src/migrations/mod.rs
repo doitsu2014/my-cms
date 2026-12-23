@@ -17,6 +17,7 @@ pub(crate) mod m20260126_040610_release_300;
 pub(crate) mod m20260531_000001_pgvector;
 pub(crate) mod m20261210_000001_tags_normalized_unique;
 pub(crate) mod m20261217_000001_drop_ai_translation;
+pub(crate) mod m20261223_000001_content_format;
 
 #[derive(Debug)]
 pub struct Migrator;
@@ -31,6 +32,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260531_000001_pgvector::Migration),
             Box::new(m20261210_000001_tags_normalized_unique::Migration),
             Box::new(m20261217_000001_drop_ai_translation::Migration),
+            Box::new(m20261223_000001_content_format::Migration),
         ]
     }
 }
@@ -47,6 +49,7 @@ pub const POST_MIGRATION_IDS: &[&str] = &[
     "m20260531_000001_pgvector",
     "m20261210_000001_tags_normalized_unique",
     "m20261217_000001_drop_ai_translation",
+    "m20261223_000001_content_format",
 ];
 
 /// Re-exported migration descriptors that the gateway's orchestrator
