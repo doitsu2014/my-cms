@@ -1,0 +1,6 @@
+{
+  // Apart from the other tests: `vitest/browser` has its own types for the `expect` matchers.
+  "extends": "./tsconfig.json",
+  "include": ["src/env.d.ts", "src/**/*.browser.test.tsx"],
+  "exclude": []
+}

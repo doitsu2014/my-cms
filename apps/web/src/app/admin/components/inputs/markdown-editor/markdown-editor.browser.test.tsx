@@ -1,5 +1,5 @@
 import { EditorView } from '@codemirror/view';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
@@ -90,3 +90,13 @@ it.each(['Vim', 'plain text'])('lets Tab leave the editor in %s mode', async (mo
   expect(screen.getByRole('checkbox', { name: 'Vim keys' })).toHaveFocus();
   expect(text()).toBe('a');
 });
+
+it('draws the valid diagram in the preview, and shows the source of the invalid one (AC17)', async () => {
+  await setup('```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nflowchart LR\n  A --> --> B[\n```');
+  await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+  const image = await screen.findByRole<HTMLImageElement>('img', { name: /Mermaid diagram/ }, { timeout: 20_000 });
+  await waitFor(() => expect(image.naturalWidth).toBeGreaterThan(50));
+  await screen.findByText('Diagram could not be rendered. Source remains available.', undefined, { timeout: 20_000 });
+  expect(screen.getAllByRole('img', { name: /Mermaid diagram/ })).toHaveLength(1);
+  expect(screen.getByRole('dialog').querySelector('details[open] code')?.textContent).toContain('A --> --> B[');
+}, 30_000);

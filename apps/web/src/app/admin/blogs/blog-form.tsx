@@ -1,10 +1,10 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm, Controller, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
 import { blogFormSchema, type BlogFormData } from '@/schemas/blog.schema';
-import type { PostModel } from '@/domains/post';
+import type { ContentFormat, PostModel } from '@/domains/post';
 import type { CategoryModel } from '@/domains/category';
 import MultiChipInput, {
   getRandomColor,
@@ -24,21 +24,94 @@ import {
   ChevronDown,
   RotateCw,
 } from 'lucide-react';
-import { RichTextEditor } from '../components/inputs/rich-text-editor/rich-text-editor';
 import ThumbnailsInput from '../components/inputs/thumbnail-input';
 import { getApiUrl, authenticatedFetch } from '@/config/api.config';
 import { useAuth } from '@/auth/AuthContext';
+import { convertArticle } from '../components/inputs/markdown-editor/conversion-loss';
+import { ArticleBodyField, type ArticleBody } from './article-body-field';
+import { ConversionDialog, type ConvertedBody } from './conversion-dialog';
 
 const AVAILABLE_LANGUAGES = [{ code: 'vi', displayName: 'Vietnamese (vi)' }];
+
+const EMPTY_FORM: BlogFormData = {
+  title: '',
+  previewContent: '',
+  content: '',
+  contentFormat: 'markdown',
+  thumbnailPaths: [],
+  published: false,
+  tagNames: [],
+  categoryId: '',
+  translations: [],
+  rowVersion: 0,
+};
+
+const toFormData = (post: PostModel): BlogFormData => ({
+  title: post.title,
+  previewContent: post.previewContent,
+  content: post.content,
+  contentFormat: post.contentFormat,
+  thumbnailPaths: post.thumbnailPaths ?? [],
+  published: post.published,
+  tagNames: post.tags?.map((tag) => tag.name) ?? [],
+  categoryId: post.categoryId,
+  translations: post.translations?.map((t) => ({
+    id: t.id,
+    languageCode: t.languageCode,
+    title: t.title,
+    previewContent: t.previewContent,
+    content: t.content,
+    contentFormat: t.contentFormat,
+    slug: t.slug,
+  })) ?? [],
+  rowVersion: post.rowVersion,
+});
+
+/** The texts of `data` that are stored as HTML and would be saved as Markdown. */
+const findConversions = (data: BlogFormData, stored: PostModel | undefined): ConvertedBody[] => {
+  const convertedBody = (name: string, before: ArticleBody | undefined, format: ContentFormat): ConvertedBody[] =>
+    before?.contentFormat === 'html' && format === 'markdown' ? [{ name, losses: convertArticle(before.content).losses }] : [];
+  return [
+    ...convertedBody('Main article', stored, data.contentFormat),
+    ...data.translations.flatMap((translation) =>
+      convertedBody(`Translation (${translation.languageCode})`, storedTranslation(stored, translation.id), translation.contentFormat)),
+  ];
+};
+
+const storedTranslation = (stored: PostModel | undefined, id: string | undefined) =>
+  stored?.translations?.find((translation) => translation.id === id);
+
+/** Puts the stored HTML back wherever it would be replaced. */
+const keepHtml = (data: BlogFormData, stored: PostModel | undefined): BlogFormData => {
+  const restore = <T extends ArticleBody>(body: T, before: ArticleBody | undefined): T =>
+    before?.contentFormat === 'html' ? { ...body, content: before.content, contentFormat: before.contentFormat } : body;
+  return {
+    ...restore(data, stored),
+    translations: data.translations.map((translation) => restore(translation, storedTranslation(stored, translation.id))),
+  };
+};
+
+/** The reason that the API gives, for example why it refuses a text. */
+const readErrorMessage = async (response: Response): Promise<string> => {
+  const fallback = 'Failed to save post';
+  try {
+    const { errors } = await response.json() as { errors?: string[] };
+    return errors?.join(' ') || fallback;
+  } catch {
+    return fallback;
+  }
+};
 
 export default function BlogForm({ id }: { id?: string }) {
   const navigate = useNavigate();
   const { token } = useAuth();
   const [categories, setCategories] = useState<CategoryModel[]>([]);
-  const [originalContent, setOriginalContent] = useState('');
-  const [originalTranslationContents, setOriginalTranslationContents] = useState<
-    Record<number, string>
-  >({});
+  const [storedPost, setStoredPost] = useState<PostModel>();
+  // A new version gives the editors the text that was just loaded.
+  const [loadVersion, setLoadVersion] = useState(0);
+  const [isSaving, setIsSaving] = useState(false);
+  const [uploadingBodies, setUploadingBodies] = useState<readonly string[]>([]);
+  const [pendingSave, setPendingSave] = useState<{ data: BlogFormData; conversions: ConvertedBody[] }>();
   const [fetchingData, setFetchingData] = useState(false);
   const [activeTranslationTab, setActiveTranslationTab] = useState(0);
   const [activeMainTab, setActiveMainTab] = useState<'main' | 'translations'>('main');
@@ -58,34 +131,26 @@ export default function BlogForm({ id }: { id?: string }) {
     reset,
     watch,
     setValue,
-    formState: { errors, isSubmitting, isDirty },
+    formState: { errors, isSubmitting, isSubmitted, isDirty },
   } = useForm<BlogFormData>({
     resolver: zodResolver(blogFormSchema),
-    defaultValues: {
-      title: '',
-      previewContent: '',
-      content: '',
-      thumbnailPaths: [],
-      published: false,
-      tagNames: [],
-      categoryId: '',
-      translations: [],
-      rowVersion: 0,
-    },
+    defaultValues: EMPTY_FORM,
   });
 
   const { fields, append, remove } = useFieldArray({
     control,
     name: 'translations',
+    // The default, `id`, would hide the id of the translation itself.
+    keyName: 'fieldKey',
   });
 
   const translations = watch('translations');
-  const isLoading = isSubmitting || fetchingData;
+  const isLoading = isSubmitting || isSaving || fetchingData;
+  const isUploading = uploadingBodies.length > 0;
 
-  // Reusable function to reload post data
-  const reloadPostData = useCallback(async () => {
+  const reloadPostData = async () => {
     if (!id) return;
-    
+
     setFetchingData(true);
     try {
       const response = await authenticatedFetch(
@@ -93,37 +158,12 @@ export default function BlogForm({ id }: { id?: string }) {
         token,
         { cache: 'no-store' }
       );
-      
+
       if (response && response.ok) {
         const res: { data: PostModel } = await response.json();
-        setOriginalContent(res.data.content);
-
-        // Store original translation contents for rich text editors
-        const translationContents: Record<number, string> = {};
-        res.data.translations?.forEach((t, index) => {
-          translationContents[index] = t.content;
-        });
-        setOriginalTranslationContents(translationContents);
-
-        reset({
-          title: res.data.title,
-          previewContent: res.data.previewContent,
-          content: res.data.content,
-          thumbnailPaths: res.data.thumbnailPaths ?? [],
-          published: res.data.published,
-          tagNames: res.data.tags?.map((tag) => tag.name) ?? [],
-          categoryId: res.data.categoryId,
-          translations:
-            res.data.translations?.map((t) => ({
-              id: t.id,
-              languageCode: t.languageCode,
-              title: t.title,
-              previewContent: t.previewContent,
-              content: t.content,
-              slug: t.slug,
-            })) ?? [],
-          rowVersion: res.data.rowVersion,
-        });
+        setStoredPost(res.data);
+        setLoadVersion((version) => version + 1);
+        reset(toFormData(res.data));
       } else {
         toast.error('Failed to load post data');
       }
@@ -133,28 +173,23 @@ export default function BlogForm({ id }: { id?: string }) {
     } finally {
       setFetchingData(false);
     }
-  }, [id, token, reset]);
+  };
 
-  useEffect(() => {
+  const loadForm = useEffectEvent(() => {
     if (id) {
-      reloadPostData();
+      void reloadPostData();
     } else {
-      reset({
-        title: '',
-        previewContent: '',
-        content: '',
-        thumbnailPaths: [],
-        published: false,
-        tagNames: [],
-        categoryId: '',
-        translations: [],
-        rowVersion: 0,
-      });
-      setOriginalContent('');
-      setOriginalTranslationContents({});
+      reset(EMPTY_FORM);
+      setStoredPost(undefined);
+      setLoadVersion((version) => version + 1);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per id/token; reloadPostData is stable enough here
-  }, [id, reset, token]);
+  });
+
+  // Not on every new token: those come while the author writes, and loading would drop the text.
+  const hasToken = Boolean(token);
+  useEffect(() => {
+    loadForm();
+  }, [id, hasToken]);
 
   useEffect(() => {
     const fetchCategories = async () => {
@@ -183,17 +218,19 @@ export default function BlogForm({ id }: { id?: string }) {
     fetchCategories();
   }, [id, token, setValue, watch]);
 
-  const onSubmit = async (data: BlogFormData) => {
+  const savePost = async (data: BlogFormData) => {
+    setIsSaving(true);
     try {
       const postData = {
         id,
         ...data,
-        translations: data.translations?.map((t) => ({
+        translations: data.translations.map((t) => ({
           id: t.id || undefined,
           languageCode: t.languageCode,
           title: t.title,
           previewContent: t.previewContent,
           content: t.content,
+          contentFormat: t.contentFormat,
           slug: t.slug || undefined,
         })),
       };
@@ -216,15 +253,33 @@ export default function BlogForm({ id }: { id?: string }) {
         toast.success(id ? 'Post updated successfully' : 'Post created successfully');
         navigate('/admin/blogs');
       } else {
-        const errorData = await response.json();
-        console.error(errorData, response.status);
-        toast.error(errorData.message || 'Failed to save post');
+        toast.error(await readErrorMessage(response));
       }
     } catch (error) {
       console.error('Error submitting form:', error);
       toast.error('Network error. Please try again.');
+    } finally {
+      setIsSaving(false);
     }
   };
+
+  const onSubmit = async (data: BlogFormData) => {
+    if (isUploading) {
+      toast.error('Wait until the image upload has finished');
+      return;
+    }
+    const conversions = findConversions(data, storedPost);
+    if (conversions.length > 0) setPendingSave({ data, conversions });
+    else await savePost(data);
+  };
+
+  const confirmSave = (data: BlogFormData) => {
+    setPendingSave(undefined);
+    void savePost(data);
+  };
+
+  const setBodyUploading = (key: string, isBodyUploading: boolean) =>
+    setUploadingBodies((current) => [...current.filter((other) => other !== key), ...(isBodyUploading ? [key] : [])]);
 
   const onFormError = (formErrors: typeof errors) => {
     // Collect all error messages
@@ -271,6 +326,7 @@ export default function BlogForm({ id }: { id?: string }) {
       title: '',
       previewContent: '',
       content: '',
+      contentFormat: 'markdown',
       slug: '',
     });
     setActiveTranslationTab(fields.length);
@@ -278,18 +334,6 @@ export default function BlogForm({ id }: { id?: string }) {
 
   const removeTranslationTab = (index: number) => {
     remove(index);
-    // Update original contents mapping
-    const newContents: Record<number, string> = {};
-    Object.entries(originalTranslationContents).forEach(([key, value]) => {
-      const keyNum = parseInt(key);
-      if (keyNum < index) {
-        newContents[keyNum] = value;
-      } else if (keyNum > index) {
-        newContents[keyNum - 1] = value;
-      }
-    });
-    setOriginalTranslationContents(newContents);
-
     if (activeTranslationTab >= fields.length - 1) {
       setActiveTranslationTab(Math.max(0, fields.length - 2));
     }
@@ -357,8 +401,8 @@ export default function BlogForm({ id }: { id?: string }) {
       {/* Tab Content */}
       <div className="bg-base-100 rounded-2xl border border-base-300 p-6 shadow-sm">
         {/* Main Content Tab */}
-        {activeMainTab === 'main' && (
-          <div className="space-y-4">
+        {/* Both tabs stay mounted: an editor that is removed loses its cursor and undo history. */}
+          <div className="space-y-4" hidden={activeMainTab !== 'main'}>
             {/* Basic Information - Collapsible */}
             <div className="collapse bg-base-100 border border-base-300 rounded-xl">
               <input
@@ -577,41 +621,31 @@ export default function BlogForm({ id }: { id?: string }) {
               </div>
               <div className="collapse-content">
                 <div className="pt-2">
-                  <div
-                    className="form-control w-full bg-base-100 rounded-xl border-2 border-base-300 overflow-hidden"
-                    key="main-editor"
-                  >
-                    <Controller
-                      name="content"
-                      control={control}
-                      render={({ field }) => (
-                        <RichTextEditor
-                          key={`editor-${id}`}
-                          id="content-editor"
-                          defaultValue={originalContent}
-                          onTextChange={(value: string) => {
-                            field.onChange(value);
-                          }}
-                          onSelectionChange={() => {}}
-                          readOnly={false}
-                        />
-                      )}
+                  {id && !storedPost ? (
+                    <div className="skeleton h-80 w-full" />
+                  ) : (
+                    <ArticleBodyField
+                      key={loadVersion}
+                      id="content-editor"
+                      label="Full article content"
+                      subject="article"
+                      stored={storedPost}
+                      value={{ content: watch('content'), contentFormat: watch('contentFormat') }}
+                      onChange={({ content, contentFormat }) => {
+                        setValue('content', content, { shouldDirty: true, shouldValidate: isSubmitted });
+                        setValue('contentFormat', contentFormat, { shouldDirty: true });
+                      }}
+                      onUploadingChange={(isBodyUploading) => setBodyUploading('main', isBodyUploading)}
+                      error={errors.content?.message ?? errors.contentFormat?.message}
                     />
-                  </div>
-                  {errors.content && (
-                    <div className="label">
-                      <span className="label-text-alt text-error">{errors.content.message}</span>
-                    </div>
                   )}
                 </div>
               </div>
             </div>
           </div>
-        )}
 
         {/* Translations Tab */}
-        {activeMainTab === 'translations' && (
-          <div className="space-y-4">
+          <div className="space-y-4" hidden={activeMainTab !== 'translations'}>
             <div className="flex justify-end gap-2">
               {id && (
                 <button
@@ -658,7 +692,7 @@ export default function BlogForm({ id }: { id?: string }) {
                   {fields.map((field, index) => {
                     return (
                       <button
-                        key={field.id}
+                        key={field.fieldKey}
                         type="button"
                         className={`relative px-4 py-2 rounded-xl font-medium text-sm transition-all duration-300 flex items-center gap-2
                           ${activeTranslationTab === index
@@ -680,7 +714,7 @@ export default function BlogForm({ id }: { id?: string }) {
                 {/* Translation Content */}
                 {fields.map((field, index) => (
                   <div
-                    key={field.id}
+                    key={field.fieldKey}
                     className={`space-y-4 ${activeTranslationTab === index ? '' : 'hidden'}`}
                   >
                     <div className="flex items-center justify-between p-3 bg-base-200/50 rounded-xl">
@@ -779,38 +813,26 @@ export default function BlogForm({ id }: { id?: string }) {
                       <div className="label">
                         <span className="label-text font-medium">Translated Full Content</span>
                       </div>
-                      <div className="bg-base-100 rounded-xl border-2 border-base-300 overflow-hidden">
-                        <Controller
-                          name={`translations.${index}.content`}
-                          control={control}
-                          render={({ field: contentField }) => (
-                            <RichTextEditor
-                              key={`translation-editor-${index}-${id}`}
-                              id={`translation-content-editor-${index}`}
-                              defaultValue={originalTranslationContents[index] || ''}
-                              onTextChange={(value: string) => {
-                                contentField.onChange(value);
-                              }}
-                              onSelectionChange={() => {}}
-                              readOnly={false}
-                            />
-                          )}
-                        />
-                      </div>
-                      {errors.translations?.[index]?.content && (
-                        <div className="label">
-                          <span className="label-text-alt text-error">
-                            {errors.translations[index]?.content?.message}
-                          </span>
-                        </div>
-                      )}
+                      <ArticleBodyField
+                        key={loadVersion}
+                        id={`translation-content-editor-${field.fieldKey}`}
+                        label={`Content of translation #${index + 1}`}
+                        subject="translation"
+                        stored={storedTranslation(storedPost, field.id)}
+                        value={translations[index] ?? field}
+                        onChange={({ content, contentFormat }) => {
+                          setValue(`translations.${index}.content`, content, { shouldDirty: true, shouldValidate: isSubmitted });
+                          setValue(`translations.${index}.contentFormat`, contentFormat, { shouldDirty: true });
+                        }}
+                        onUploadingChange={(isBodyUploading) => setBodyUploading(field.fieldKey, isBodyUploading)}
+                        error={errors.translations?.[index]?.content?.message ?? errors.translations?.[index]?.contentFormat?.message}
+                      />
                     </div>
                   </div>
                 ))}
               </>
             )}
           </div>
-        )}
       </div>
 
       {/* Action Buttons - Custom FAB with toggle */}
@@ -820,6 +842,7 @@ export default function BlogForm({ id }: { id?: string }) {
           {/* Cancel Button */}
           <button
             type="button"
+            aria-label="Cancel"
             className="btn btn-lg btn-circle shadow-md bg-base-100 hover:bg-base-200"
             onClick={() => {
               navigate('/admin/blogs');
@@ -833,10 +856,11 @@ export default function BlogForm({ id }: { id?: string }) {
           {/* Save/Update Button */}
           <button
             type="submit"
+            aria-label="Save"
             className="btn btn-lg btn-circle btn-success shadow-md"
-            disabled={isLoading}
+            disabled={isLoading || isUploading}
           >
-            {isSubmitting ? (
+            {isSubmitting || isSaving ? (
               <span className="loading loading-spinner loading-sm"></span>
             ) : (
               <Save className="w-5 h-5" />
@@ -847,12 +871,23 @@ export default function BlogForm({ id }: { id?: string }) {
         {/* Main FAB Trigger */}
         <button
           type="button"
+          aria-label="Actions"
+          aria-expanded={fabOpen}
           className={`btn btn-lg btn-circle btn-primary shadow-lg transition-transform duration-300 ${fabOpen ? 'rotate-45' : ''}`}
           onClick={() => setFabOpen(!fabOpen)}
         >
           <Plus className="w-5 h-5" />
         </button>
       </div>
+
+      {pendingSave && (
+        <ConversionDialog
+          bodies={pendingSave.conversions}
+          onCancel={() => setPendingSave(undefined)}
+          onKeepHtml={() => confirmSave(keepHtml(pendingSave.data, storedPost))}
+          onConvert={() => confirmSave(pendingSave.data)}
+        />
+      )}
     </form>
   );
 }
