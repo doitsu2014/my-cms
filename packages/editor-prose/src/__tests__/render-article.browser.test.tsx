@@ -8,6 +8,8 @@ declare global {
   }
 }
 
+const SCRIPT_PROTOCOLS = ['javascript:', 'data:', 'vbscript:'];
+
 let container: HTMLDivElement;
 
 beforeEach(() => {
@@ -22,8 +24,8 @@ afterEach(() => container.remove());
 const show = async (html: string) => {
   container.innerHTML = html;
   for (const element of container.querySelectorAll<HTMLElement>('a, p, input, button, summary')) {
-    // A followed link would leave the test page; `javascript:` links still run.
-    if (!(element instanceof HTMLAnchorElement) || element.protocol === 'javascript:') element.click();
+    // A followed link would leave the test page; links that carry a script are still tried.
+    if (!(element instanceof HTMLAnchorElement) || SCRIPT_PROTOCOLS.includes(element.protocol)) element.click();
   }
   await new Promise((resolve) => setTimeout(resolve, 150));
 };

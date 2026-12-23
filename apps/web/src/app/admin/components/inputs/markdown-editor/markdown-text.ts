@@ -35,7 +35,14 @@ export const escapeMarkdownText = (text: string): string =>
     .replace(/^(\s*)([-+=#>])/, '$1\\$2')
     .replace(/^(\s*\d+)([.)])(?=\s|$)/, '$1\\$2');
 
+/**
+ * The title of a link or image, after its address. Markdown reads only escapes and character
+ * references in it; a `|` would also end a table cell, and a blank line the whole link.
+ */
+export const titleMarkdown = (title: string): string =>
+  title ? ` "${title.replace(/[\\"&|]/g, '\\$&').replace(/[\r\n]+/g, ' ')}"` : '';
+
 export const imageMarkdown = (address: string, alt = '', title = ''): string => {
-  const caption = title && ` "${escapeMarkdownText(title).replace(/"/g, '\\"')}"`;
+  const caption = titleMarkdown(title);
   return `![${escapeMarkdownText(alt)}](${escapeMarkdownAddress(address)}${caption})`;
 };

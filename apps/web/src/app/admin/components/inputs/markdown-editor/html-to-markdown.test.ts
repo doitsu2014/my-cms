@@ -65,6 +65,40 @@ describe('converted Markdown', () => {
   });
 });
 
+describe('text that needs escapes in a title or in code', () => {
+  it.each([
+    'say "a"', 'a\\', 'a\\"b', 'a|b', 'a\\|b', '&copy; &amp;', '`a` *b* [c](d) <e>', '(a) \'b\'',
+  ])('keeps the title %j, also in a table', (title) => {
+    const link = document.createElement('a');
+    link.href = 'https://e.test';
+    link.title = title;
+    link.textContent = 'x';
+    const image = document.createElement('img');
+    image.src = 'a.png';
+    image.title = title;
+    const both = `<p>${link.outerHTML}${image.outerHTML}</p>`;
+    for (const html of [both, `<table><tbody><tr><th>${both}</th><th>y</th></tr></tbody></table>`]) {
+      const rendered = render(html);
+      expect(rendered.querySelector('a')?.getAttribute('title'), html).toBe(title);
+      expect(rendered.querySelector('img')?.getAttribute('title'), html).toBe(title);
+    }
+  });
+
+  it.each([
+    'a|b', 'a\\|b', 'a\\\\|b', '\\|', '|\\', 'a\\', 'a\\b', '*a*\\|`b`', '<i>\\|&amp;',
+  ])('keeps the code %j in a table and in a paragraph', (source) => {
+    const code = document.createElement('code');
+    code.textContent = source;
+    const cell = `<table><tbody><tr><th>${code.outerHTML}</th><th>y</th></tr><tr><td>${code.outerHTML}</td><td>z</td></tr></tbody></table>`;
+    for (const html of [`<p>${code.outerHTML}</p>`, cell]) {
+      const rendered = render(html);
+      const texts = Array.from(rendered.querySelectorAll('code'), (element) => element.textContent);
+      expect(texts, html).toEqual(html === cell ? [source, source] : [source]);
+      expect(text(rendered), html).toBe(text(parseHtml(html)));
+    }
+  });
+});
+
 describe('losses', () => {
   const youtube = 'https://www.youtube.com/embed/dQw4w9WgXcQ';
   it.each([

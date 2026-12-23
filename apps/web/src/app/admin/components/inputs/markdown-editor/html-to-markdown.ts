@@ -1,6 +1,6 @@
 import TurndownService from 'turndown';
 import { alignmentOf, imageWidth, languageOf, toCleanHtml } from './clean-html';
-import { escapeMarkdownAddress, escapeMarkdownText, imageMarkdown } from './markdown-text';
+import { escapeMarkdownAddress, escapeMarkdownText, imageMarkdown, titleMarkdown } from './markdown-text';
 import { parseYoutubeUrl, youtubeEmbedHtml } from './youtube';
 
 const HEADINGS = 'h1, h2, h3, h4, h5, h6';
@@ -45,13 +45,21 @@ const codeFence = (text: string, language = ''): string => {
   return `\n\n${fence}${language}\n${text.replace(/\n$/, '')}\n${fence}\n\n`;
 };
 
+/** Every punctuation mark as a character reference, so that Markdown reads none of them. */
+const asReferences = (text: string): string =>
+  text.replace(/[!-/:-@[-`{-~]/g, (character) => `&#${character.charCodeAt(0)};`);
+
 const inlineCode = (element: Element): string => {
   const text = (element.textContent ?? '').replace(/\r?\n/g, ' ');
   if (!text) return '';
+  const isInCell = element.closest('td, th') !== null;
+  // In a table, a backslash before `|` cannot be written in a code span: the tag can.
+  if (isInCell && text.includes('\\|')) return `<code>${asReferences(text)}</code>`;
   const fence = '`'.repeat(longestRun(text, /`+/g) + 1);
   const padding = /^`|`$|^ .*[^ ].* $/.test(text) ? ' ' : '';
   const code = `${fence}${padding}${text}${padding}${fence}`;
-  return element.closest('td, th') ? code.replace(/\|/g, '\\|') : code;
+  // A table reads `\|` as `|`, also in code.
+  return isInCell ? code.split('|').join('\\|') : code;
 };
 
 const WORD = /[^\s\p{P}\p{S}]/u;
@@ -179,8 +187,7 @@ const createConverter = (): TurndownService => {
     return content.trim() ? `<${tag}>${content}</${tag}>` : content;
   });
   rule('link', (node) => node.nodeName === 'A' && node.hasAttribute('href'), (content, element) => {
-    const title = element.getAttribute('title');
-    const caption = title ? ` "${escapeMarkdownText(title).replace(/"/g, '\\"')}"` : '';
+    const caption = titleMarkdown(element.getAttribute('title') ?? '');
     return content.trim() ? `[${content}](${escapeMarkdownAddress(element.getAttribute('href') ?? '')}${caption})` : content;
   });
   rule('image', 'img', (_content, element) => {
