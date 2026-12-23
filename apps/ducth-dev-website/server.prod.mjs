@@ -57,7 +57,7 @@ app.get('/robots.txt', async (_req, res, next) => {
     );
     const sitemapUrl = `${CONFIG.siteUrl.replace(/\/+$/, '')}/sitemap.xml`;
     const robots = /^Sitemap:\s*.*$/im.test(source)
-      ? source.replace(/^Sitemap:\s*.*$/im, `Sitemap: ${sitemapUrl}`)
+      ? source.replace(/^Sitemap:\s*.*$/im, () => `Sitemap: ${sitemapUrl}`)
       : `${source.trimEnd()}\nSitemap: ${sitemapUrl}\n`;
     res
       .set('Cache-Control', 'public, max-age=3600')
@@ -102,14 +102,17 @@ app.get('/{*path}', async (req, res) => {
         const rendered = await render(req.path);
         const documentLang = rendered.documentLang === 'vi' ? 'vi' : 'en';
         const state = `<script id="app-config" type="application/json">${escapeJsonForScript(CONFIG)}</script>`;
+        const headAssets = (await headAssetClient.getAssets()).map((asset) => asset.html).join('');
+        // Data is inserted by functions: in a replacement string, `$&` or "$`" in an article
+        // would copy parts of this template into the page.
         const html = template
           .replace(/<title>[\s\S]*?<\/title>/i, '')
-          .replace(/<html lang="[^"]*"/, `<html lang="${documentLang}"`)
-          .replace('<!--app-content-->', rendered.html)
-          .replace('</head>', `${rendered.metadataHead}${(await headAssetClient.getAssets()).map((asset) => asset.html).join('')}${state}</head>`)
+          .replace(/<html lang="[^"]*"/, () => `<html lang="${documentLang}"`)
+          .replace('<!--app-content-->', () => rendered.html)
+          .replace('</head>', () => `${rendered.metadataHead}${headAssets}${state}</head>`)
           .replace(
             '</body>',
-            `<script>window.__APOLLO_STATE__=${escapeJsonForScript(rendered.apolloState)}</script></body>`,
+            () => `<script>window.__APOLLO_STATE__=${escapeJsonForScript(rendered.apolloState)}</script></body>`,
           );
         span.setStatus(200);
         res.status(200).send(html);
