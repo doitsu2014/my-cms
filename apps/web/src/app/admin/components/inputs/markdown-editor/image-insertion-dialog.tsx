@@ -2,19 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useAuth } from '@/auth/AuthContext';
-import { authenticatedFetch, createAuthHeaders, getApiUrl, getMediaUploadApiUrl } from '@/config/api.config';
+import { authenticatedFetch, getApiUrl } from '@/config/api.config';
 import { getFileName, isImageContentType, type MediaMetadata } from '@/models/MediaModels';
+import { uploadImage } from './image-upload';
 
 export interface ImageInsertionDialogProps {
   isOpen: boolean;
   onInsert: (urls: string[]) => void;
   onClose: () => void;
+  onUploadingChange?: (isUploading: boolean) => void;
   restoreFocusTo?: HTMLElement | null;
 }
 
 type QueryState = 'idle' | 'loading' | 'ready' | 'error';
 
-export function ImageInsertionDialog({ isOpen, onInsert, onClose, restoreFocusTo }: ImageInsertionDialogProps) {
+export function ImageInsertionDialog({ isOpen, onInsert, onClose, onUploadingChange, restoreFocusTo }: ImageInsertionDialogProps) {
   const { token } = useAuth();
   const [queryState, setQueryState] = useState<QueryState>('idle');
   const [images, setImages] = useState<MediaMetadata[]>([]);
@@ -82,22 +84,13 @@ export function ImageInsertionDialog({ isOpen, onInsert, onClose, restoreFocusTo
     if (files.length === 0) return;
 
     setIsUploading(true);
+    onUploadingChange?.(true);
     setUploadFeedback('');
     const urls: string[] = [];
     let failures = 0;
     for (const file of files) {
       try {
-        const formData = new FormData();
-        formData.append('image', file);
-        const response = await fetch(getMediaUploadApiUrl(), {
-          method: 'POST',
-          headers: createAuthHeaders(token),
-          body: formData,
-        });
-        if (!response.ok) throw new Error('Image upload failed');
-        const body = await response.json() as { data?: { url?: string } };
-        if (!body.data?.url) throw new Error('Image upload returned no URL');
-        urls.push(body.data.url);
+        urls.push(await uploadImage(file, token));
       } catch (error) {
         failures += 1;
         console.error('Unable to upload image', error);
@@ -106,6 +99,7 @@ export function ImageInsertionDialog({ isOpen, onInsert, onClose, restoreFocusTo
 
     if (fileInputRef.current) fileInputRef.current.value = '';
     setIsUploading(false);
+    onUploadingChange?.(false);
     const message = urls.length > 0
       ? `${urls.length} image${urls.length === 1 ? '' : 's'} added, ${failures} failed.`
       : `No images added, ${failures} failed.`;
@@ -116,7 +110,7 @@ export function ImageInsertionDialog({ isOpen, onInsert, onClose, restoreFocusTo
     } else {
       toast.error(message);
     }
-  }, [onInsert, token]);
+  }, [onInsert, onUploadingChange, token]);
 
   if (!isOpen) return null;
 
@@ -128,10 +122,10 @@ export function ImageInsertionDialog({ isOpen, onInsert, onClose, restoreFocusTo
           <button type="button" className="btn btn-sm btn-circle btn-ghost" aria-label="Close image insertion" onClick={close}>✕</button>
         </div>
 
-        <label className="mt-4 block text-sm font-medium" htmlFor="rich-text-image-upload">Upload local images</label>
+        <label className="mt-4 block text-sm font-medium" htmlFor="article-image-upload">Upload local images</label>
         <input
           ref={fileInputRef}
-          id="rich-text-image-upload"
+          id="article-image-upload"
           type="file"
           accept="image/*"
           multiple

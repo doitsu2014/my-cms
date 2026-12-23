@@ -29,7 +29,7 @@ import { useAuth } from '@/auth/AuthContext';
 
 import { Toolbar } from './toolbar/toolbar';
 import { EditorInsertionTarget } from './editor-insertion-target';
-import { ImageInsertionDialog } from './image-insertion-dialog';
+import { ImageInsertionDialog } from '../markdown-editor/image-insertion-dialog';
 import { QuickToolbar, type QuickToolbarAction } from './quick-toolbar';
 import './tiptap-editor.css';
 import 'editor-prose/styles.css';
