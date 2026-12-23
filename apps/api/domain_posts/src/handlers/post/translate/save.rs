@@ -1,19 +1,25 @@
 //! Save a translation produced by an MCP client (`save_post_translation`).
 //!
-//! Validates the translation against its source post, then creates the
-//! language or replaces the existing one (language matched case-insensitively;
+//! Applies the write rule of `domain::content_format`, validates new text
+//! against its source post, then creates the language or replaces the existing one (language matched case-insensitively;
 //! with several matches the lowest `id` is updated). The server calls no AI.
 
 use sea_orm::{
     sea_query::{Expr, Func},
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, TransactionTrait,
 };
 use uuid::Uuid;
 
 use super::translation_validator::validate_translation;
-use crate::domain::{content_format::ContentFormat, error::AppError, extensions::StringExtension};
+use crate::domain::{
+    content_format::{decide_body_write, BodyWrite, ContentFormat, StoredBody},
+    error::AppError,
+    extensions::StringExtension,
+};
 use crate::entities::{post_translations, posts};
+use crate::handlers::post::modify::modify_request::body_columns;
+use crate::handlers::post::original_html::{back_up_original_html, BodyTable};
 
 #[derive(Debug)]
 pub struct SavePostTranslationRequest {
@@ -23,6 +29,8 @@ pub struct SavePostTranslationRequest {
     pub title: String,
     pub preview_content: Option<String>,
     pub content: String,
+    /// Required (`markdown`) when the content is new or changes.
+    pub content_format: Option<String>,
 }
 
 #[derive(Debug)]
@@ -39,19 +47,19 @@ pub async fn save_post_translation(
     req: SavePostTranslationRequest,
     actor_email: String,
 ) -> Result<SavedPostTranslation, AppError> {
-    let post = posts::Entity::find_by_id(req.post_id)
-        .one(db)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    require_text("title", &req.title)?;
-    require_text("content", &req.content)?;
-    let source_format = ContentFormat::from_stored(&post.content_format);
-    validate_translation(&post.content, source_format, &req.content)?;
-
     let post_id = req.post_id;
     let saved = db
         .transaction::<_, SavedPostTranslation, AppError>(|tx| {
             Box::pin(async move {
+                // Same lock order as `PUT /posts` (post, then translation), so the two
+                // writers cannot deadlock.
+                let post = posts::Entity::find_by_id(req.post_id)
+                    .lock_exclusive()
+                    .one(tx)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                require_text("title", &req.title)?;
+                require_text("content", &req.content)?;
                 let existing = post_translations::Entity::find()
                     .filter(post_translations::Column::PostId.eq(req.post_id))
                     .filter(
@@ -61,8 +69,22 @@ pub async fn save_post_translation(
                         .eq(req.language_code.to_lowercase()),
                     )
                     .order_by_asc(post_translations::Column::Id)
+                    .lock_exclusive()
                     .one(tx)
                     .await?;
+                let write = decide_body_write(
+                    existing.as_ref().map(|row| StoredBody {
+                        content: &row.content,
+                        content_format: &row.content_format,
+                    }),
+                    &req.content,
+                    req.content_format.as_deref(),
+                )?;
+                if write != BodyWrite::Keep {
+                    let source_format = ContentFormat::from_stored(&post.content_format);
+                    validate_translation(&post.content, source_format, &req.content)?;
+                }
+                let (content, content_format) = body_columns(&req.content, write);
                 let replaced = existing.is_some();
                 let (id, language_code) = match existing {
                     Some(row) => (row.id, row.language_code),
@@ -75,10 +97,13 @@ pub async fn save_post_translation(
                     slug: Set(req.title.to_slug()),
                     title: Set(req.title),
                     preview_content: Set(req.preview_content.unwrap_or_default()),
-                    content: Set(req.content),
-                    ..Default::default()
+                    content,
+                    content_format,
                 };
                 if replaced {
+                    if write == (BodyWrite::Write { backup: true }) {
+                        back_up_original_html(tx, BodyTable::PostTranslations, id).await?;
+                    }
                     model.update(tx).await?;
                 } else {
                     model.insert(tx).await?;

@@ -85,7 +85,7 @@ pub fn catalog() -> Vec<Value> {
         tool("rename_tag", "Standalone tag rename", obj(json!({"id": id, "name": {"type": "string"}}), &["id", "name"]), write(true, true)),
         tool("assign_tags_to_post", "Replace a post's tags (transactional with update)", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"]), write(true, true)),
         tool("assign_tags_to_category", "Replace a category's tags", obj(json!({"id": id, "tagNames": tags}), &["id", "tagNames"]), write(true, true)),
-        tool("save_post_translation", "Save a translation of a post that you produced (read the source with get_post {id}). Creates the language or replaces the existing one. The server checks paragraph coverage and HTML structure against the source.", obj(json!({"id": id, "language": {"type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"}, "title": {"type": "string"}, "previewContent": {"type": "string"}, "content": {"type": "string"}}), &["id", "language", "title", "content"]), write(true, true)),
+        tool("save_post_translation", "Save a translation of a post that you produced (read the source with get_post {id}). Creates the language or replaces the existing one. Send GitHub-style Markdown with contentFormat markdown, also when the source is still html (see contentFormat in get_post): translate its HTML into Markdown. Replacing an html translation converts it. The server refuses a translation that drops more than half of the source's paragraphs, list items and table cells, uses raw HTML elements the source does not have, or contains event handlers or javascript:, vbscript: or data: addresses.", obj(json!({"id": id, "language": {"type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"}, "title": {"type": "string"}, "previewContent": {"type": "string"}, "content": markdown, "contentFormat": markdown_format}), &["id", "language", "title", "content", "contentFormat"]), write(true, true)),
     ]
 }
 
@@ -750,6 +750,7 @@ async fn mutate_save_translation(
         title,
         preview_content: text("previewContent"),
         content,
+        content_format: text("contentFormat"),
     };
     match save_post_translation(
         ctx.conn.as_ref(),

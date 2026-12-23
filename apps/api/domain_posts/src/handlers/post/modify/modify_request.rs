@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 
 /// The `content` and `content_format` columns of a save: both unset on `Keep`, so the
 /// statement leaves the stored bytes alone.
-fn body_columns(content: &str, write: BodyWrite) -> (ActiveValue<String>, ActiveValue<String>) {
+pub(crate) fn body_columns(
+    content: &str,
+    write: BodyWrite,
+) -> (ActiveValue<String>, ActiveValue<String>) {
     match write {
         BodyWrite::Keep => (NotSet, NotSet),
         BodyWrite::Write { .. } => (

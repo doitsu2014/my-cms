@@ -1000,7 +1000,7 @@ async fn tools_catalog_lists_translation_tools() {
     let save = find("save_post_translation").unwrap();
     assert_eq!(
         save["inputSchema"]["required"],
-        json!(["id", "language", "title", "content"])
+        json!(["id", "language", "title", "content", "contentFormat"])
     );
     let save_props = &save["inputSchema"]["properties"];
     assert!(save_props.get("previewContent").is_some());
@@ -1885,7 +1885,8 @@ fn save_args(id: uuid::Uuid, language: &str, content: &str) -> Value {
         "language": language,
         "title": "Neuer Titel",
         "previewContent": "Neue Vorschau",
-        "content": content
+        "content": content,
+        "contentFormat": "markdown"
     })
 }
 
@@ -1898,7 +1899,7 @@ async fn save_post_translation_creates_and_is_public() {
     let (_, source) = call_json(&app, &access, "get_post", json!({"id": id})).await;
     assert_eq!(result_json(&source)["content"], THREE_PART_SOURCE);
 
-    let content = "<p>Eins</p><p>Zwei</p><h2>H</h2>";
+    let content = "Eins\n\nZwei\n\n## H";
     let (_, body) = call_json(
         &app,
         &access,
@@ -1928,14 +1929,14 @@ async fn save_post_translation_creates_and_is_public() {
         domain_posts::domain::graphql::contribute_post_schema(conn.clone(), None, None, false)
             .unwrap();
     let query = format!(
-        r#"{{ postTranslations(filters: {{ postId: {{ eq: "{id}" }}, languageCode: {{ eq: "de" }} }}) {{ nodes {{ title content }} }} }}"#
+        r#"{{ postTranslations(filters: {{ postId: {{ eq: "{id}" }}, languageCode: {{ eq: "de" }} }}) {{ nodes {{ title content contentFormat }} }} }}"#
     );
     let response = public.execute(query.as_str()).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let data = response.data.into_json().unwrap();
     assert_eq!(
         data["postTranslations"]["nodes"],
-        json!([{"title": "Neuer Titel", "content": content}])
+        json!([{"title": "Neuer Titel", "content": content, "contentFormat": "markdown"}])
     );
     restore_mutations_flag(previous);
 }
@@ -2031,7 +2032,7 @@ async fn save_post_translation_rejects_low_paragraph_coverage() {
         &app,
         &access,
         "save_post_translation",
-        save_args(id, "de", "<p>a</p><p>b</p>"),
+        save_args(id, "de", "a\n\nb"),
     )
     .await;
     assert_eq!(body["result"]["isError"], true, "{body}");
@@ -2054,8 +2055,8 @@ async fn save_post_translation_rejects_new_tags_and_handlers() {
     let count_before = count_translations(&conn).await;
 
     for content in [
-        "<p>Eins</p><p>Zwei</p><h2>H</h2><script>alert(1)</script>",
-        r#"<p onclick="alert(1)">Eins</p><p>Zwei</p><h2>H</h2>"#,
+        "Eins\n\nZwei\n\n<script>alert(1)</script>",
+        "<p onclick=\"alert(1)\">Eins</p>\n\nZwei\n\n## H",
         "Eins\n\nZwei\n\n[x](javascript:alert(1))",
     ] {
         let (_, body) = call_json(
@@ -3045,7 +3046,7 @@ async fn edit_post_backs_up_the_html_once_and_never_returns_it() {
 fn write_tool_schemas_declare_the_content_format() {
     let tools = domain_mcp::handlers::tools::catalog();
     let find = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
-    for name in ["create_post", "edit_post"] {
+    for name in ["create_post", "edit_post", "save_post_translation"] {
         let input = &find(name)["inputSchema"];
         assert_eq!(
             input["properties"]["contentFormat"]["enum"],
@@ -3057,9 +3058,110 @@ fn write_tool_schemas_declare_the_content_format() {
             .unwrap()
             .contains("Markdown"));
     }
-    let required = &find("create_post")["inputSchema"]["required"];
-    assert!(required
-        .as_array()
-        .unwrap()
-        .contains(&json!("contentFormat")));
+    for name in ["create_post", "save_post_translation"] {
+        let required = &find(name)["inputSchema"]["required"];
+        assert!(required
+            .as_array()
+            .unwrap()
+            .contains(&json!("contentFormat")));
+    }
+}
+
+#[tokio::test]
+async fn save_post_translation_refuses_html_and_undeclared_content() {
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_html_post(&conn, THREE_PART_SOURCE).await;
+    seed_translation(&conn, id, "de").await;
+    let before = translation_rows(&conn, id).await;
+    // A replaced language and a new one.
+    for language in ["de", "fr"] {
+        for format in [Value::Null, json!("html")] {
+            let mut args = save_args(id, language, "<p>Eins</p><p>Zwei</p><h2>H</h2>");
+            args["contentFormat"] = format;
+            let (_, body) = call_json(&app, &access, "save_post_translation", args).await;
+            assert_eq!(body["result"]["isError"], true, "{body}");
+            assert!(result_text(&body).contains(FORMAT_REFUSAL), "{body}");
+        }
+    }
+    assert_eq!(translation_rows(&conn, id).await, before);
+}
+
+/// The same checks for a source that is still HTML and for a Markdown one.
+#[tokio::test]
+async fn save_post_translation_checks_both_source_formats() {
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let html = "<h2>H</h2><p>One</p><p>Two <u>x</u></p><ul><li>a</li><li>b</li></ul>\
+                <pre><code>&lt;script&gt;</code></pre>";
+    let markdown = "## H\n\nOne\n\nTwo <u>x</u>\n\n- a\n- b\n\n```\n<script>\n```";
+    let faithful =
+        "## H\n\nEins\n\nZwei <u>x</u>\n\n- a\n- b\n\n```\n<script>alert(1)</script>\n```";
+    for (source, format) in [(html, "html"), (markdown, "markdown")] {
+        let id = seed_html_post(&conn, source).await;
+        set_format(&conn, "posts", id, format).await;
+        for (content, reason) in [
+            ("## H\n\nEins".to_string(), "minimum required is 2"),
+            (
+                format!("{faithful}\n\n<iframe src=\"https://x\"></iframe>"),
+                "iframe",
+            ),
+            (format!("{faithful}\n\n<u onclick=\"x\">y</u>"), "onclick"),
+            (format!("{faithful}\n\n[y](javascript:x)"), "javascript:"),
+        ] {
+            let args = save_args(id, "de", &content);
+            let (_, body) = call_json(&app, &access, "save_post_translation", args).await;
+            assert_eq!(
+                body["result"]["isError"], true,
+                "{format} {content}: {body}"
+            );
+            assert!(result_text(&body).contains(reason), "{format}: {body}");
+            assert!(translation_rows(&conn, id).await.is_empty());
+        }
+        let args = save_args(id, "de", faithful);
+        let (_, body) = call_json(&app, &access, "save_post_translation", args).await;
+        assert_eq!(body["result"]["isError"], false, "{format}: {body}");
+        let row = &translation_rows(&conn, id).await[0];
+        assert_eq!(row.content, faithful);
+        assert_eq!(row.content_format, "markdown");
+    }
+}
+
+#[tokio::test]
+async fn save_post_translation_backs_up_the_html_once() {
+    let _guard = ENV.lock().await;
+    let _flag = FlagGuard::set(Some("true"));
+    let (_m, conn, app, access) = tool_setup(vec![WRITER]).await;
+    let id = seed_post(&conn).await;
+    seed_translation(&conn, id, "de").await;
+    let html = "<p>ORIGINAL-HTML</p>\r\n";
+    set_translation_content(&conn, id, "de", html.into()).await;
+    let translation_id = translation_rows(&conn, id).await[0].id;
+
+    // The stored text sent back unchanged converts nothing, even when only the title changes.
+    let mut same = save_args(id, "de", html);
+    same["contentFormat"] = json!("html");
+    let (_, body) = call_json(&app, &access, "save_post_translation", same).await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    assert_eq!(
+        stored_body(&conn, "post_translations", translation_id).await,
+        (html.into(), "html".into(), None)
+    );
+    assert_eq!(translation_rows(&conn, id).await[0].title, "Neuer Titel");
+
+    for content in ["Erste", "Zweite"] {
+        let args = save_args(id, "DE", content);
+        let (_, body) = call_json(&app, &access, "save_post_translation", args).await;
+        assert_eq!(body["result"]["isError"], false, "{body}");
+        assert_eq!(
+            stored_body(&conn, "post_translations", translation_id).await,
+            (content.into(), "markdown".into(), Some(html.into()))
+        );
+    }
+    for args in [json!({"id": id}), json!({"id": id, "language": "de"})] {
+        let (_, body) = call_json(&app, &access, "get_post", args).await;
+        assert!(!body.to_string().contains("ORIGINAL-HTML"), "{body}");
+    }
 }
