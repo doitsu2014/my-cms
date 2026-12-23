@@ -515,3 +515,80 @@ async fn stale_row_version_changes_nothing_and_is_reported_before_the_format() {
             .await;
     }
 }
+
+const INTROSPECTION: &str = "{ __schema {
+    mutationType { fields { name } }
+    types { name fields { name } inputFields { name } }
+} }";
+
+#[tokio::test]
+async fn graphql_schemas_cannot_write_articles_and_hide_the_backup() {
+    let cms = Cms::start().await;
+    for (with_mutations, endpoint) in [(false, "immutable"), (true, "mutable")] {
+        let uri = format!("/posts/graphql/{endpoint}");
+        let (_, body) = cms
+            .send("POST", &uri, &json!({"query": INTROSPECTION}))
+            .await;
+        let schema = &body["data"]["__schema"];
+        assert!(!schema.to_string().contains("originalHtml"), "{endpoint}");
+        for name in ["Posts", "PostTranslations"] {
+            let types = schema["types"].as_array().unwrap();
+            let fields = &types.iter().find(|t| t["name"] == name).unwrap()["fields"];
+            assert!(fields.to_string().contains("\"contentFormat\""), "{name}");
+        }
+        let mutations: Vec<&str> = schema["mutationType"]["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f["name"].as_str())
+            .collect();
+        let on_articles = |name: &&&str| {
+            ["posts", "postTranslations"]
+                .iter()
+                .any(|entity| name.starts_with(entity))
+        };
+        assert_eq!(mutations.iter().find(on_articles), None, "{mutations:?}");
+        for kept in [
+            "categoriesCreateOne",
+            "categoriesUpdate",
+            "tagsDelete",
+            "postTagsCreateOne",
+        ] {
+            assert_eq!(
+                mutations.contains(&kept),
+                with_mutations,
+                "{kept}: {mutations:?}"
+            );
+        }
+    }
+}
+
+/// The fields `apps/ducth-dev-website/src/infrastructure/graphql/queries.ts` asks for.
+#[tokio::test]
+async fn public_graphql_answers_the_site_article_query() {
+    let cms = Cms::start().await;
+    let id = cms.seed_html_post().await;
+    cms.seed_translation(id, "vi").await;
+    let query = "query GetPostBySlug($slug: String!) {
+        posts(filters: { slug: { eq: $slug } }) { nodes {
+            id title previewContent thumbnailPaths slug content contentFormat published
+            createdBy createdAt lastModifiedBy lastModifiedAt categoryId
+            categories { displayName slug }
+            rowVersion
+            postTags { nodes { tags { id name slug } } }
+            postTranslations { nodes {
+                languageCode title previewContent content contentFormat
+            } }
+        } }
+    }";
+    let request = json!({"query": query, "variables": {"slug": format!("old-{id}")}});
+    let (_, body) = cms.send("POST", "/posts/graphql/immutable", &request).await;
+    assert!(body.get("errors").is_none(), "{body}");
+    let post = &body["data"]["posts"]["nodes"][0];
+    assert_eq!(post["content"], POST_HTML);
+    assert_eq!(post["contentFormat"], "html");
+    assert_eq!(post["categories"]["slug"], "cat");
+    let translation = &post["postTranslations"]["nodes"][0];
+    assert_eq!(translation["content"], TRANSLATION_HTML);
+    assert_eq!(translation["contentFormat"], "html");
+}

@@ -21,6 +21,24 @@ lazy_static::lazy_static! {
     };
 }
 
+/// `seaography::register_entity!` without the generated mutations. They could write any
+/// column, which would go around the write rule of `domain::content_format`: article bodies
+/// are written through `/posts` and the MCP tools only.
+macro_rules! register_for_queries_only {
+    ($builder:ident, $module:ident) => {
+        $builder.register_entity::<$module::Entity>(
+            <$module::RelatedEntity as sea_orm::Iterable>::iter()
+                .map(|relation| {
+                    seaography::RelationBuilder::get_relation(&relation, $builder.context)
+                })
+                .collect(),
+        );
+        $builder = $builder
+            .register_entity_dataloader_one_to_one($module::Entity, tokio::spawn)
+            .register_entity_dataloader_one_to_many($module::Entity, tokio::spawn);
+    };
+}
+
 /// Build the post-domain's contribution to a Seaography schema.
 pub fn contribute_post_schema(
     database: DatabaseConnection,
@@ -34,13 +52,13 @@ pub fn contribute_post_schema(
         [
             categories,
             category_tags,
-            posts,
             post_tags,
             tags,
-            category_translations,
-            post_translations
+            category_translations
         ]
     );
+    register_for_queries_only!(builder, posts);
+    register_for_queries_only!(builder, post_translations);
     builder.register_enumeration::<crate::entities::sea_orm_active_enums::CategoryType>();
     if !is_mutation_supported {
         builder.mutations = vec![];
