@@ -181,6 +181,44 @@ describe('TipTap feasibility prototype in Vim mode', () => {
     expect(prototype.text()).toBe(INITIAL_TEXT);
   });
 
+  it('Ctrl+Alt+Shift+Enter requests a suggestion in insert mode without inserting a newline or leaving insert mode', async () => {
+    const prototype = setup({ mode: 'vim' });
+    prototype.focus();
+
+    await press('i');
+    expect(prototype.modeLabel()).toBe('VIM INSERT');
+    const prevention = listKeyPrevention('Enter');
+
+    await press(REQUEST_KEYS);
+    prevention.stop();
+
+    expect(prototype.onRequest).toHaveBeenCalledTimes(1);
+    expect(prototype.onAccept).not.toHaveBeenCalled();
+    expect(prototype.onDismiss).not.toHaveBeenCalled();
+    expect(prototype.text()).toBe(INITIAL_TEXT);
+    expect(prototype.paragraphCount()).toBe(1);
+    expect(prototype.modeLabel()).toBe('VIM INSERT');
+    expect(prevention.prevented).toEqual([true]);
+  });
+
+  it('Alt-Enter accepts only the preview sentence in normal mode, without running a Vim command or changing mode', async () => {
+    const prototype = setup({ mode: 'vim', previewText: SUGGESTION });
+    prototype.focus();
+    expect(prototype.modeLabel()).toBe('VIM NORMAL');
+    const prevention = listKeyPrevention('Enter');
+
+    await press(ACCEPT_KEYS);
+    prevention.stop();
+
+    expect(prototype.onAccept).toHaveBeenCalledTimes(1);
+    expect(prototype.onRequest).not.toHaveBeenCalled();
+    expect(prototype.onDismiss).not.toHaveBeenCalled();
+    expect(prototype.text()).toBe(`${SUGGESTION}${INITIAL_TEXT}`);
+    expect(prototype.paragraphCount()).toBe(1);
+    expect(prototype.modeLabel()).toBe('VIM NORMAL');
+    expect(prevention.prevented).toEqual([true]);
+  });
+
   it('Vim keys reach the editor: x deletes a character and i enters insert mode', async () => {
     const prototype = setup({ mode: 'vim' });
     prototype.focus();
