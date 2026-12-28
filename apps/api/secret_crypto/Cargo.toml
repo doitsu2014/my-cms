@@ -1,0 +1,19 @@
+[package]
+name = "secret_crypto"
+version = "0.1.0"
+edition = "2021"
+description = "Reusable authenticated-encryption facility for deployment-key-protected secrets."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "secret_crypto"
+path = "src/lib.rs"
+
+[dependencies]
+base64 = "0.23.1"
+ring = "0.17"
+thiserror = "2.0"
+
+[dev-dependencies]
+tempfile = "3"
