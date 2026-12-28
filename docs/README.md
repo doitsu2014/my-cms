@@ -10,6 +10,9 @@ This documentation describes the system as it is implemented in this repository.
   validation rules, replace behaviour, and manual editing.
 - [Backup and restore](features/backup-restore.md) — admin-managed portable
   backups, ZIP import, instance selection, and restore safety contract.
+- [AI autocomplete](features/ai-autocomplete.md) — admin provider setup,
+  encrypted credential storage and rotation, draft consent/privacy, shortcuts,
+  manual compatibility matrix and rate limiting.
 - [MCP](features/mcp.md) — Streamable HTTP MCP server for AI clients: OAuth
   (plus fallback `mcp_` credentials), 14 tools for posts, categories, tags and
   translations, and the fail-closed mutation gate.

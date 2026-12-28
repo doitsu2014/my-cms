@@ -152,9 +152,17 @@ services:
       BACKUP_JOB_DEADLINE_SECS: ${BACKUP_JOB_DEADLINE_SECS:-600}
       BACKUP_ALLOC_MAX_BYTES: ${BACKUP_ALLOC_MAX_BYTES:-268435456}
       BACKUP_TOTAL_MAX_BYTES: ${BACKUP_TOTAL_MAX_BYTES:-1073741824}
+      # AI autocomplete provider-credential encryption (domain_ai). The key is a mounted
+      # secret file, never an environment value; a missing key never stops the API.
+      AI_ENCRYPTION_KEY_FILE: /run/secrets/ai_encryption_key
+      AI_ENCRYPTION_KEY_ID: ${AI_ENCRYPTION_KEY_ID:-ai-key-1}
+      # Optional one-step rotation: mount ai_previous_encryption_key and uncomment both.
+      # AI_PREVIOUS_ENCRYPTION_KEY_FILE: /run/secrets/ai_previous_encryption_key
+      # AI_PREVIOUS_ENCRYPTION_KEY_ID: ${AI_PREVIOUS_ENCRYPTION_KEY_ID:-}
     secrets:
       - backup_instances
       - backup_encryption_key
+      - ai_encryption_key
     volumes:
       # Node-local staging for packages, uploads and restore temp files.
       # The image pre-creates this path with mode 0700 (the config requires exactly 0700).
@@ -266,14 +274,23 @@ services:
       - "traefik.http.routers.website.middlewares=website-compress"
 
 # ========================================
-# Secrets (backup and restore)
+# Secrets (backup and restore, AI provider credential encryption)
 # File-based, mounted at /run/secrets/<name>. On the host the files must be mode
 # 0600 or 0400 (the API refuses looser modes) and must never be committed.
 #   backup_instances       JSON array of allowlisted instances (db_url, storage_url, service_role_key...)
 #   backup_encryption_key  base64 of the 32-byte master key; keep an offline copy
-# Generate the key with: openssl rand -base64 32 > secrets/backup_encryption_key && chmod 600 secrets/backup_encryption_key
-# Compose fails to start if a file is missing even with BACKUP_ENABLED=false: create empty
-# placeholders (mkdir -p secrets && touch secrets/backup_instances.json secrets/backup_encryption_key).
+#   ai_encryption_key      base64 of the 32-byte AI provider-credential master key; keep an offline copy
+# Generate the keys with:
+#   openssl rand -base64 32 > secrets/backup_encryption_key && chmod 600 secrets/backup_encryption_key
+#   openssl rand -base64 32 > secrets/ai_encryption_key && chmod 600 secrets/ai_encryption_key
+# Compose fails to start if a file is missing even with BACKUP_ENABLED=false or no stored
+# provider key: create empty placeholders (mkdir -p secrets && touch secrets/backup_instances.json
+# secrets/backup_encryption_key secrets/ai_encryption_key).
+# Optional AI key rotation: add a previous-key file secret and mount it, for example:
+#   ai_previous_encryption_key:
+#     file: ${AI_PREVIOUS_ENCRYPTION_KEY_SECRET_FILE:-./secrets/ai_previous_encryption_key}
+# then add `ai_previous_encryption_key` to my-cms-api.secrets and uncomment the
+# AI_PREVIOUS_ENCRYPTION_KEY_* environment entries above. Remove it after rotate-credentials.
 # For a real swarm stack replace `file:` with `external: true` (docker secret create ...).
 # ========================================
 secrets:
@@ -281,6 +298,8 @@ secrets:
     file: ${BACKUP_INSTANCES_SECRET_FILE:-./secrets/backup_instances.json}
   backup_encryption_key:
     file: ${BACKUP_ENCRYPTION_KEY_SECRET_FILE:-./secrets/backup_encryption_key}
+  ai_encryption_key:
+    file: ${AI_ENCRYPTION_KEY_SECRET_FILE:-./secrets/ai_encryption_key}
 
 # ========================================
 # Volumes

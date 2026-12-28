@@ -91,6 +91,44 @@ terminates SSL and Traefik routes on `:80`.
   are genuinely shared (`POSTGRES_PASSWORD`, `JWT_SECRET`, `ANON_KEY`,
   `SERVICE_ROLE_KEY`) need to agree across files.
 
+## AI autocomplete credential encryption and rotation checklist
+
+AI autocomplete provider settings are managed in `/admin/ai-settings`; the provider API key is
+encrypted in the CMS database under a mounted master key. See
+[AI autocomplete](../../docs/features/ai-autocomplete.md) for the full feature and security-review
+scope.
+
+- [ ] Provision `ai_encryption_key` as a base64-encoded 32-byte master key
+  (`openssl rand -base64 32`), on a regular host file with mode 0600 or 0400, never in git, env or a
+  database dump. Set `AI_ENCRYPTION_KEY_SECRET_FILE` to its host path and `AI_ENCRYPTION_KEY_ID` to
+  its label (Compose default `ai-key-1`). The API reads it at `/run/secrets/ai_encryption_key` and
+  requires mode 0600 or 0400; verify the **mounted** mode and ownership, not only the host mode.
+- [ ] For local Compose, create an empty placeholder file (`mkdir -p secrets && touch
+  secrets/ai_encryption_key`): Compose fails when a declared secret file is missing even before a
+  provider key is stored. For a real Swarm stack, replace `file:` with `external: true`.
+- [ ] Keep an offline copy of the key file and its key id. Database backups hold only ciphertext,
+  key id and algorithm version. Keep old key files alongside old database backups so restored rows
+  remain decryptable; after restoring a database backup, provide the matching key file/key id or
+  re-enter the provider key in AI settings.
+- [ ] Rotation: generate a new 32-byte key and a new key id; mount it as the active key
+  (`AI_ENCRYPTION_KEY_FILE=/run/secrets/ai_encryption_key`,
+  `AI_ENCRYPTION_KEY_ID=<new-id>`) and the old key as previous
+  (`AI_PREVIOUS_ENCRYPTION_KEY_FILE=/run/secrets/ai_previous_encryption_key`,
+  `AI_PREVIOUS_ENCRYPTION_KEY_ID=<old-id>`), declaring and mounting
+  `ai_previous_encryption_key` in Compose; restart the API; run
+  `my-cms-api ai rotate-credentials` (reads `DATABASE_URL` and the key ring) and check that it
+  prints counts only (`rotated=… skipped=… failed=…`) and exits zero. A second run is idempotent
+  (`rotated=0 skipped=…`). Confirm rows use the new key id, then remove the previous key mount and
+  secret declaration and restart the API.
+- [ ] Lost-key recovery: if the master key is lost, stored provider credentials cannot be
+  decrypted. Provision a new key file and key id, restart, sign in as administrator, re-enter the
+  provider API key in AI settings (overwriting the unreadable ciphertext under the new key), and
+  verify Fetch models and a suggestion. Never fall back to plaintext.
+- [ ] Fail-closed checks: a missing, invalid or looser-mode key file must not stop the CMS; `GET
+  /ai/settings` reports `keyStorageAvailable: false`, saving a key returns 503 `AI_KEY_UNAVAILABLE`,
+  and ciphertext whose key id is not in the key ring returns 409 `AI_CREDENTIAL_UNREADABLE`. Never
+  log key material, ciphertext or draft text.
+
 ## Backup deployment checklist for another environment
 
 This is an operator checklist, not a deployment command. Adapt the local Compose
