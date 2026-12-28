@@ -62,7 +62,7 @@ describe('admin routes and guards', () => {
   });
 
   // AC-2 (Writer)
-  it.each(['/admin/users', '/admin/users/create', '/admin/users/edit/abc', '/admin/backup'])(
+  it.each(['/admin/users', '/admin/users/create', '/admin/users/edit/abc', '/admin/backup', '/admin/ai-settings'])(
     'a Writer gets the permission alert on %s',
     (path) => {
       auth.userInfo.roles = [UserRoleEnum.Writer];
