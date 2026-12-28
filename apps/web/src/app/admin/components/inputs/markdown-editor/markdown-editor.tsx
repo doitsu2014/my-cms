@@ -1,9 +1,10 @@
 import { isolateHistory } from '@codemirror/commands';
 import { Compartment, EditorState } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { getCM, vim } from '@replit/codemirror-vim';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useAuth } from '@/auth/AuthContext';
+import { AiSuggestionPanel } from './ai-suggestion-panel';
 import { ArticlePreviewDialog } from './article-preview-dialog';
 import { editorSetup } from './editor-setup';
 import { ImageInsertionDialog } from './image-insertion-dialog';
@@ -11,6 +12,7 @@ import { imagesOf, uploadImage } from './image-upload';
 import { imagesMarkdown, insertVideo, markdownCommands, type MarkdownCommand } from './markdown-commands';
 import { imageMarkdown } from './markdown-text';
 import { Toolbar } from './toolbar';
+import { useAiSuggestion } from './use-ai-suggestion';
 import { VideoDialog } from './video-dialog';
 import { useVimPreference } from './vim-preference';
 
@@ -30,6 +32,8 @@ export interface MarkdownEditorProps {
   storedHtml?: string;
   /** The id of the error message of this field, when there is one. */
   errorId?: string;
+  /** Enables AI suggestions for this body field only (article or translation body). */
+  aiTarget?: 'article_body' | 'translation_body';
 }
 
 /** A place in the text that keeps its meaning while the text around it changes. */
@@ -43,7 +47,7 @@ const fieldAttributes = new Compartment();
 const LINE_BREAK = /\r\n?/g;
 
 export function MarkdownEditor({
-  id, label, initialValue, onChange, onUploadingChange, formatLabel = 'Markdown', storedHtml, errorId,
+  id, label, initialValue, onChange, onUploadingChange, formatLabel = 'Markdown', storedHtml, errorId, aiTarget,
 }: MarkdownEditorProps) {
   const { token } = useAuth();
   const [isVimOn, setVimOn] = useVimPreference();
@@ -59,6 +63,11 @@ export function MarkdownEditor({
   const viewRef = useRef<EditorView>(null);
   const positionsRef = useRef(new Set<TrackedPosition>());
   const dialogPositionRef = useRef<TrackedPosition>(null);
+  const getView = useCallback(() => viewRef.current, []);
+  const aiSuggestion = useAiSuggestion({ aiTarget, getView });
+  const onAiKeyDown = useEffectEvent((event: KeyboardEvent) => aiSuggestion.handleKeyDown(event));
+  const onAiEditorUpdate = useEffectEvent((update: ViewUpdate) => aiSuggestion.handleEditorUpdate(update));
+  const onAiModeChange = useEffectEvent(() => aiSuggestion.handleModeChange());
 
   const trackPosition = (offset: number): TrackedPosition => {
     const position = { offset };
@@ -130,6 +139,7 @@ export function MarkdownEditor({
           fieldAttributes.of([]),
           editorSetup,
           EditorView.updateListener.of((update) => {
+            onAiEditorUpdate(update);
             if (!update.docChanged) return;
             positions.forEach((position) => {
               position.offset = update.changes.mapPos(position.offset, -1);
@@ -140,16 +150,33 @@ export function MarkdownEditor({
       }),
     });
     // In Vim, Escape only leaves a mode. It must not also close something on the page.
-    view.dom.addEventListener('keydown', (event) => {
+    const stopVimEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && getCM(view)) event.stopPropagation();
-    });
+    };
+    view.dom.addEventListener('keydown', stopVimEscape);
     viewRef.current = view;
     return () => {
       viewRef.current = null;
+      view.dom.removeEventListener('keydown', stopVimEscape);
       positions.clear();
       view.destroy();
     };
   }, [loadedText]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !aiTarget) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = onAiKeyDown(event);
+      if (action) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+      }
+    };
+    view.dom.addEventListener('keydown', onKeyDown, true);
+    return () => view.dom.removeEventListener('keydown', onKeyDown, true);
+  }, [aiTarget, loadedText]);
 
   useEffect(() => {
     viewRef.current?.dispatch({
@@ -166,10 +193,13 @@ export function MarkdownEditor({
     if (!view) return;
     // The document, the cursor and the undo history belong to the editor, not to the Vim keys.
     view.dispatch({ effects: vimKeys.reconfigure(isVimOn ? vim() : []) });
+    onAiModeChange();
     const adapter = getCM(view);
     if (!adapter) return;
-    const showMode = ({ mode, subMode }: { mode: string; subMode?: string }) =>
+    const showMode = ({ mode, subMode }: { mode: string; subMode?: string }) => {
       setVimMode([mode, subMode?.replace('wise', '')].filter(Boolean).join(' ').toUpperCase());
+      onAiModeChange();
+    };
     adapter.on('vim-mode-change', showMode);
     return () => {
       adapter.off('vim-mode-change', showMode);
@@ -245,6 +275,20 @@ export function MarkdownEditor({
         </div>
       )}
       <div ref={hostRef} className="min-h-0 flex-1" />
+      {aiTarget && (
+        <AiSuggestionPanel
+          suggestionEnabled={aiSuggestion.suggestionEnabled}
+          onSuggestionEnabledChange={aiSuggestion.setSuggestionEnabled}
+          consent={aiSuggestion.consent}
+          onConsentChange={aiSuggestion.setConsent}
+          preview={aiSuggestion.preview?.sentence ?? null}
+          phase={aiSuggestion.phase}
+          errorMessage={aiSuggestion.errorMessage}
+          rateLimit={aiSuggestion.rateLimit}
+          onAccept={aiSuggestion.accept}
+          onDismiss={aiSuggestion.dismiss}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-b-lg border-t border-base-300 bg-base-200 px-3 py-1.5 font-mono text-xs">
         <span role="status" aria-label="Editor mode" className="font-bold">{isVimOn ? vimMode : 'PLAIN TEXT'}</span>
         <span>{formatLabel}</span>
