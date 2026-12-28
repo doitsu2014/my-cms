@@ -1380,6 +1380,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain_ai"
+version = "0.1.0"
+dependencies = [
+ "async-graphql",
+ "async-trait",
+ "axum",
+ "chrono",
+ "domain_interface",
+ "reqwest",
+ "sea-orm",
+ "sea-orm-migration",
+ "secret_crypto",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "testcontainers",
+ "testcontainers-modules",
+ "thiserror 2.0.18",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "domain_auth"
 version = "0.1.1"
 dependencies = [
