@@ -20,5 +20,8 @@ mod integration_tests;
 pub use api::{routes, routes_with_state};
 pub use domain::config::{AiConfig, AiConfigState};
 pub use domain::error::AiError;
+pub use handlers::rotate_credentials::{
+    rotate_credentials, RotateCredentialsError, RotationReport,
+};
 pub use handlers::AiApiState;
 pub use service::DomainAiService;

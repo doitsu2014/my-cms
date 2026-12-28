@@ -17,6 +17,7 @@
 
 #![deny(unsafe_code)]
 
+mod ai_cli;
 mod backup_cli;
 mod migrate_cli;
 mod oauth_ingress;
@@ -37,6 +38,7 @@ use axum::{
     routing::get,
     Router,
 };
+use domain_ai::service::DomainAiService;
 use domain_auth::service::DomainAuthService;
 use domain_backup::domain::config::{BackupConfig, BackupConfigState};
 use domain_backup::service::DomainBackupService;
@@ -71,6 +73,7 @@ pub fn manifest(
         Box::new(DomainSeoService::new()),
         Box::new(backup),
         Box::new(DomainMcpService::new()),
+        Box::new(DomainAiService::new()),
     ]
 }
 
@@ -132,6 +135,9 @@ async fn main() -> ExitCode {
     }
     if args.first().map(|s| s.as_str()) == Some("backup") {
         return backup_cli::handle_args(&args[1..]).await;
+    }
+    if args.first().map(|s| s.as_str()) == Some("ai") {
+        return ai_cli::handle_args(&args[1..]).await;
     }
 
     // Keep the OTLP guard alive until the HTTP server finishes so its exporter
@@ -1000,13 +1006,13 @@ mod tests {
     }
 
     #[test]
-    fn manifest_includes_all_seven_services() {
+    fn manifest_includes_all_eight_services() {
         let services = manifest(
             stub_media_config(),
             stub_user_state(),
             stub_backup_service(),
         );
-        assert_eq!(services.len(), 7);
+        assert_eq!(services.len(), 8);
         let names: Vec<&str> = services.iter().map(|s| s.health().name).collect();
         assert!(names.contains(&"domain-posts"));
         assert!(names.contains(&"domain-auth"));
@@ -1015,6 +1021,7 @@ mod tests {
         assert!(names.contains(&"domain-seo"));
         assert!(names.contains(&"domain-backup"));
         assert!(names.contains(&"domain-mcp"));
+        assert!(names.contains(&"domain-ai"));
     }
 
     const API_ENV_EXAMPLE: &str = include_str!("../../.env.example");
@@ -2297,7 +2304,7 @@ mod tests {
         );
     }
 
-    /// RK-08 / WU-10: backup identities are chained after the SEO identities in
+    /// RK-08 / WU-10: AI identities are chained after SEO and before backup in
     /// `migrate --list`.
     #[test]
     fn migrate_list_chains_backup_identities_after_seo() {
@@ -2305,11 +2312,18 @@ mod tests {
         let backup = domain_backup::migrations_cli::list_identities();
         assert!(!backup.is_empty());
         assert!(ids.ends_with(&backup), "backup ids must come last: {ids:?}");
-        let seo = domain_seo::migrations_cli::list_identities();
-        let seo_end = ids.len() - backup.len();
+        let ai = domain_ai::migrations_cli::list_identities();
+        assert!(!ai.is_empty());
+        let before_backup = ids.len() - backup.len();
         assert!(
-            ids[..seo_end].ends_with(&seo),
-            "seo ids precede backup ids: {ids:?}"
+            ids[..before_backup].ends_with(&ai),
+            "ai ids precede backup ids: {ids:?}"
+        );
+        let seo = domain_seo::migrations_cli::list_identities();
+        let before_ai = before_backup - ai.len();
+        assert!(
+            ids[..before_ai].ends_with(&seo),
+            "seo ids precede ai ids: {ids:?}"
         );
     }
 
@@ -2322,6 +2336,7 @@ mod tests {
             "USAGE must state that down/status cover the posts migrator only: {usage}"
         );
         assert!(usage.contains("seaql_migrations_backup"), "{usage}");
+        assert!(usage.contains("seaql_migrations_ai"), "{usage}");
     }
 
     fn oauth_ingress_app(proxied: bool) -> Router {
@@ -2544,4 +2559,96 @@ mod tests {
         );
     }
 
+
+    /// R4/R6/R7: `/ai/settings` and `/ai/models` are administrator-only;
+    /// `/ai/suggestions` is on the writer+administrator protected mount.
+    #[tokio::test]
+    async fn ai_routes_enforce_administrator_and_protected_mount_auth() {
+        let (_space, conn) = cms_db().await;
+        domain_ai::migrations_cli::run(&conn)
+            .await
+            .expect("ai migrations");
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let config = domain_ai::AiConfig::load(|_| None, "127.0.0.1");
+        let services: Vec<Box<dyn DomainService>> =
+            vec![Box::new(DomainAiService::with_config(config))];
+        let app = compose_for_test(&services, &ctx, IngressLimits::OWNER_APPROVED);
+        let writer = cms_token(&conn, WRITER_SUB).await;
+        let admin = cms_token(&conn, ADMIN_SUB).await;
+        let suggestion_body =
+            r#"{"field":"article_body","contextBefore":"x","contextAfter":"","draftConsent":true}"#;
+        let json_request = |token: Option<&str>| {
+            let mut builder = Request::builder()
+                .method("POST")
+                .uri("/ai/suggestions")
+                .header("host", LOCAL_HOST_HEADER)
+                .header("content-type", "application/json");
+            if let Some(token) = token {
+                builder = builder.header("authorization", format!("Bearer {token}"));
+            }
+            builder.body(Body::from(suggestion_body)).unwrap()
+        };
+
+        for (method, uri) in [("GET", "/ai/settings"), ("GET", "/ai/models")] {
+            let response = app
+                .clone()
+                .oneshot(request(method, uri, &[]))
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {uri}"
+            );
+        }
+        let response = app.clone().oneshot(json_request(None)).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "POST /ai/suggestions"
+        );
+
+        for uri in ["/ai/settings", "/ai/models"] {
+            let response = app
+                .clone()
+                .oneshot(request("GET", uri, &[bearer(&writer)]))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "writer {uri}");
+        }
+
+        let response = app
+            .clone()
+            .oneshot(request("GET", "/ai/settings", &[bearer(&admin)]))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_str(&body_text(response).await).expect("settings JSON");
+        assert_eq!(body["provider"], "openai");
+        assert_eq!(body["keyStorageAvailable"], false);
+
+        let response = app
+            .clone()
+            .oneshot(request("GET", "/ai/models", &[bearer(&admin)]))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body: serde_json::Value =
+            serde_json::from_str(&body_text(response).await).expect("models JSON");
+        assert_eq!(body["errorCode"], "AI_NOT_CONFIGURED");
+
+        // Writer and administrator both reach the handler on the protected suggestions mount.
+        for token in [&writer, &admin] {
+            let response = app
+                .clone()
+                .oneshot(json_request(Some(token)))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            let body: serde_json::Value =
+                serde_json::from_str(&body_text(response).await).expect("suggestions JSON");
+            assert_eq!(body["errorCode"], "AI_NOT_CONFIGURED");
+        }
+    }
 }

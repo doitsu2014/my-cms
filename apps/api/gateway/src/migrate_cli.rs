@@ -7,7 +7,7 @@
 //! - `down` / `status`: thin forward to `domain_posts::migrations_cli::handle_args`. They
 //!   cover the posts migrator only (RK-08); the seo and backup migrators have their own
 //!   tables and are applied by `up` and listed by `--list`.
-//! - `--list` / `--help`: print the chained identities (posts, seo, backup) or the usage.
+//! - `--list` / `--help`: print the chained identities (posts, seo, ai, backup) or the usage.
 //! - unknown verb: prints usage to stderr, exits with `ExitCode::FAILURE`.
 
 use std::process::ExitCode;
@@ -23,10 +23,10 @@ Verbs:\n  \
   --help   Print this help and exit 0.\n\
 \n\
 Limits:\n  \
-  down and status operate on the posts migrator only. The seo and backup\n  \
+  down and status operate on the posts migrator only. The seo, ai and backup\n  \
   migrators keep their own tables (seaql_migrations_seo,\n  \
-  seaql_migrations_backup); they are applied by `up` and listed by --list,\n  \
-  but are not reverted or reported by down or status.\n\
+  seaql_migrations_ai, seaql_migrations_backup); they are applied by `up` and\n  \
+  listed by --list, but are not reverted or reported by down or status.\n\
 \n\
 Environment:\n  \
   DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, MEDIA_BUCKET,\n  \
@@ -86,6 +86,7 @@ pub(crate) fn all_migration_identities() -> Vec<&'static str> {
     domain_posts::migrations_cli::list_identities()
         .into_iter()
         .chain(domain_seo::migrations_cli::list_identities())
+        .chain(domain_ai::migrations_cli::list_identities())
         .chain(domain_backup::migrations_cli::list_identities())
         .collect()
 }
@@ -177,9 +178,8 @@ mod tests {
     }
 
     #[test]
-    fn all_migration_identities_include_seo_after_posts() {
-        // RK-08 (WU-10): the backup identities are chained after the SEO identity, so SEO
-        // stays after posts and backup comes last.
+    fn all_migration_identities_include_ai_after_seo_and_backup_last() {
+        // RK-08 (WU-10): the chained list is posts, seo, ai, backup.
         let ids = all_migration_identities();
         let seo = ids
             .iter()
@@ -190,6 +190,16 @@ mod tests {
             .checked_sub(1)
             .expect("posts identities");
         assert!(seo > posts_last, "seo identities follow posts: {ids:?}");
+        let ai = ids
+            .iter()
+            .position(|id| *id == "m20261228_000001_ai_provider_settings")
+            .expect("ai identity listed");
+        assert!(ai > seo, "ai identities follow seo: {ids:?}");
+        let backup = ids
+            .iter()
+            .position(|id| *id == "m20261122_000001_backup_core")
+            .expect("backup identity listed");
+        assert!(backup > ai, "backup identities follow ai: {ids:?}");
         assert_eq!(ids.last(), Some(&"m20261202_000003_backup_restore"));
     }
 }

@@ -1,4 +1,5 @@
 pub mod models;
+pub mod rotate_credentials;
 pub mod settings;
 pub mod suggestions;
 
