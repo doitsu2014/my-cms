@@ -16,6 +16,7 @@ The current backend is a **pluggable domain-service workspace**. One deployable 
 - **Public reader** — the `ducth-dev-website` React application reads the public GraphQL API and renders the same prose package used by the admin.
 - **Domain-owned backend** — posts own content, categories, tags, translations, GraphQL contribution, and canonical migrations; media owns Supabase Storage access; users own Supabase Admin operations; auth owns JWT verification.
 - **Post translation** — your own AI platform translates a post through MCP (`get_post`, then `save_post_translation`); the server validates and stores it and calls no AI provider. See [Post translation](docs/features/ai-translation.md).
+- **AI autocomplete** — optional, off-by-default one-sentence suggestions in article and translation bodies, configured by an administrator with a provider, endpoint, encrypted write-only API key and fetched or manual model id. See [AI autocomplete](docs/features/ai-autocomplete.md).
 - **Self-hosted platform** — Docker Compose runs Supabase (PostgreSQL + pgvector, GoTrue, Storage, Kong, Studio, and supporting services), Traefik, Jaeger, the API, and both web apps.
 
 ## Architecture
@@ -199,13 +200,31 @@ Every key is read by `apps/api/domain_backup/src/domain/config.rs`. Keys marked 
 
 The operator CLI `my-cms-api backup decrypt <package.zip> <out-dir>` verifies and decrypts a package offline with the same master key (read from `BACKUP_ENCRYPTION_KEY_FILE`); any other `backup` subcommand prints usage and exits non-zero. See `docs/features/backup-restore.md` for the restore drill.
 
-Backup tables use their own migration table, `seaql_migrations_backup`; the backup migrations run on every `migrate up` and gateway start, whether or not backup is enabled. `my-cms-api migrate down` and `migrate status` cover the posts migrator only; `migrate --list` prints the posts, SEO and backup identities in that order.
+Backup tables use their own migration table, `seaql_migrations_backup`; the backup migrations run on every `migrate up` and gateway start, whether or not backup is enabled. `my-cms-api migrate down` and `migrate status` cover the posts migrator only; `migrate --list` prints the posts, SEO, AI and backup identities in that order.
+
+## AI autocomplete configuration
+
+AI autocomplete in the admin editor is configured in **AI settings** (`/admin/ai-settings`) by an administrator: provider (OpenAI API or Anthropic API), endpoint URL, write-only provider API key, server-side **Fetch models**, and a model chosen from the fetched list or typed manually. The provider key is encrypted in PostgreSQL (`ai_provider_settings`) with AES-256-GCM under a deployment-provided mounted master key; it is never returned to the browser, stored in environment variables or written to logs. Draft text is sent only after explicit per-editor consent (off by default), and suggestion requests are limited to 10 per minute per authenticated user through a shared PostgreSQL sliding window.
+
+Every AI key is read by `apps/api/domain_ai/src/domain/config.rs`. A missing or invalid key never stops the CMS: `GET /ai/settings` reports `keyStorageAvailable: false`, and sealing/decrypting returns a clear API error.
+
+| Key | Default or required value | Notes |
+| --- | --- | --- |
+| `AI_ENCRYPTION_KEY_FILE` | default `/run/secrets/ai_encryption_key` | Base64 of the 32-byte master key in a regular file with mode 0600 or 0400 (Docker secret). The Compose stack mounts `/run/secrets/ai_encryption_key`. Keep an offline copy: losing the key makes stored provider keys unrecoverable. |
+| `AI_ENCRYPTION_KEY_ID` | required to seal or rotate; Compose default `ai-key-1` | Label of the active master key (letters, digits, `.`, `_`, `-`; max 64 characters). |
+| `AI_PREVIOUS_ENCRYPTION_KEY_FILE` | optional rotation pair | Previous key file used to decrypt rows while rotating; must be set together with `AI_PREVIOUS_ENCRYPTION_KEY_ID`. |
+| `AI_PREVIOUS_ENCRYPTION_KEY_ID` | optional rotation pair | Label of the previous key; must differ from `AI_ENCRYPTION_KEY_ID`. |
+
+Rotate stored provider keys with the operator CLI `my-cms-api ai rotate-credentials` (uses `DATABASE_URL` and the mounted key ring, re-encrypts each row atomically under the active key, prints counts only and is idempotent). See [AI autocomplete](docs/features/ai-autocomplete.md) for provider setup, key permissions, rotation, backup and lost-key recovery.
+
+AI tables use their own migration table, `seaql_migrations_ai`; the AI migrations run on every `migrate up` and gateway start. `my-cms-api migrate down` and `migrate status` still cover the posts migrator only; `migrate --list` prints the posts, SEO, AI and backup identities in that order.
 
 ## Documentation and change process
 
 - [Documentation index](docs/README.md) — entry point for current project documentation.
 - [Software architecture](docs/architecture/software-architecture.md) — workspace, gateway, and domain ownership details.
 - [Post translation](docs/features/ai-translation.md) — MCP save flow, validation, and replace behaviour.
+- [AI autocomplete](docs/features/ai-autocomplete.md) — provider setup, encrypted credential storage and rotation, consent/privacy, shortcuts and the manual compatibility matrix.
 - [Editor prose contract](docs/features/editor-prose-contract.md) — shared TipTap reader rendering across the admin and public website.
 - [Agent workflow](docs/development/agent-team.md) — Claude Code and AI-DLC delivery rules.
 - [Project knowledge](aidlc/spaces/default/knowledge/aidlc-shared/) — current requirements migrated from the removed spec tree.

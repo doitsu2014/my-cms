@@ -36,6 +36,12 @@ export function ArticleBodyField({ id, label, subject, stored, value, onChange, 
   const isConverting = value.contentFormat === 'markdown';
   const saveMarkdown = (content: string) => onChange({ content, contentFormat: 'markdown' });
   const errorId = `${id}-error`;
+  const aiTarget =
+    subject === 'article'
+      ? ('article_body' as const)
+      : subject === 'translation'
+        ? ('translation_body' as const)
+        : undefined;
 
   return (
     <div>
@@ -62,6 +68,7 @@ export function ArticleBodyField({ id, label, subject, stored, value, onChange, 
         formatLabel={conversion ? (isConverting ? 'HTML, will save as Markdown' : 'Stored as HTML') : 'Markdown'}
         storedHtml={storedHtml}
         errorId={error && errorId}
+        aiTarget={aiTarget}
       />
       {error && <p id={errorId} className="mt-1 text-sm text-error">{error}</p>}
       {isComparing && conversion && (

@@ -47,6 +47,9 @@ startup. The current manifest registers:
 | `domain_media` | Media upload/read/delete and bucket management | Supabase Storage |
 | `domain_user` | Administrative user operations | Supabase GoTrue management API |
 | `domain_backup` | Backup and restore of an allowlisted Supabase instance (Database, Auth users, Storage) as one encrypted ZIP: jobs, worker, staging lifecycle, upload, preflight, restore with rollback | CMS PostgreSQL, a private staging volume, and each instance's PostgreSQL and Storage API |
+| `domain_seo` | Administrator-managed validated SEO head assets and public delivery (`/seo/head-assets`, `/seo/head-assets/ducth-dev`) | CMS PostgreSQL (own migration table `seaql_migrations_seo`) |
+| `domain_mcp` | Streamable HTTP MCP server for AI clients (`/mcp`, OAuth bearer and `mcp_` credentials, post/category/tag/translation tools, fail-closed mutation gate) | CMS PostgreSQL and `domain_posts::commands` |
+| `domain_ai` | AI autocomplete provider settings, encrypted provider credential (`ai_provider_settings`), shared PostgreSQL rate limiter (`ai_rate_limit_events`) and server-side OpenAI/Anthropic model discovery and one-sentence suggestions: `/ai/settings` and `/ai/models` on the Administrator mount, `/ai/suggestions` on Protected; own migration table `seaql_migrations_ai`; secret `ai_encryption_key` | CMS PostgreSQL and the configured provider endpoint (SSRF-controlled) |
 
 The gateway owns process-level work:
 
@@ -86,6 +89,20 @@ Cookies are never read. MCP tokens are issued for the other audience
 too. Roles come from a live GoTrue admin-API lookup, not from token claims.
 Each gateway process caches positive lookups for at most 30 s, so a revoked role
 or a ban takes effect within 30 s.
+
+### AI domain composition and shared crypto
+
+`domain_ai` registers two bare routers: the Administrator mount with prefix `/ai` for
+`GET/PUT /ai/settings` and `GET /ai/models`, and the Protected mount with prefix `/ai/suggestions`
+for suggestion requests (writer or administrator). It owns `ai_provider_settings` and
+`ai_rate_limit_events` in its own `seaql_migrations_ai` table and reads the
+`ai_encryption_key` deployment secret for credential encryption; a missing key never stops
+startup (`keyStorageAvailable: false`). `secret_crypto` is a reusable shared library facility
+(AES-256-GCM with random nonces, key id/algorithm version/AAD and private key-file validation)
+used by `domain_ai`; it is not a domain, is not in the gateway manifest, and is independent of
+`domain_backup`. The operator CLI `my-cms-api ai rotate-credentials` re-encrypts stored provider
+keys under the active key. `domain_posts` still calls no AI provider; model discovery and
+suggestions belong to `domain_ai`.
 
 ### Admin sign-in
 
@@ -235,7 +252,9 @@ of the process rather than recreated per request.
 - Media bytes and bucket policy live in Supabase Storage.
 - `domain_posts` calls no AI provider. Translations arrive through the
   `domain_mcp` tool `save_post_translation` (or manual admin editing) and are
-  validated in `domain_posts` before they are stored.
+  validated in `domain_posts` before they are stored. Editor AI autocomplete is
+  owned by `domain_ai`, which encrypts the provider credential with
+  `secret_crypto` and calls the configured OpenAI/Anthropic endpoint server-side.
 - `domain_mcp` calls `domain_posts` only through `domain_posts::commands`.
 
 ## Rules for extending the system
@@ -251,7 +270,7 @@ ownership. Keep the owning domain responsible for its schema, commands,
 validation, and migrations; use a designed integration point for everything
 else.
 
-The gateway manifest registers six domains: posts, auth, media, user, SEO, and
-backup. Record a non-trivial change through AI-DLC and follow
+The gateway manifest registers eight domains: posts, auth, media, user, SEO,
+backup, MCP, and AI. Record a non-trivial change through AI-DLC and follow
 [agent workflow](../development/agent-team.md). Requirements are in
 `aidlc/spaces/default/knowledge/aidlc-shared/`.
