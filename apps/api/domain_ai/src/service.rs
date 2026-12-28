@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use domain_interface::{
@@ -63,9 +64,8 @@ impl DomainService for DomainAiService {
         crate::migrations::migration_descriptors()
     }
 
-    // Step 6 replaces this empty stub with `crate::api::routes(ctx)`.
-    fn register_routes(&self, _ctx: &DomainContext) -> Vec<RouteRegistration> {
-        Vec::new()
+    fn register_routes(&self, ctx: &DomainContext) -> Vec<RouteRegistration> {
+        crate::api::routes(ctx, self.config.clone())
     }
 
     async fn startup_health(&self, ctx: &DomainContext) -> Result<(), DomainConfigError> {
@@ -73,6 +73,21 @@ impl DomainService for DomainAiService {
             .execute_unprepared("SELECT 1")
             .await
             .map_err(|_| DomainConfigError::StartupHealth("ai database probe failed".to_owned()))?;
+        // Periodic cleanup bounds dormant rate-limit rows; errors log a stable code only.
+        let limiter = crate::infra::pg_rate_limiter::PgRateLimiter::new(ctx.conn.clone());
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(600));
+            loop {
+                interval.tick().await;
+                if limiter.cleanup_expired().await.is_err() {
+                    tracing::warn!(
+                        outcome = "error",
+                        error_code = "AI_CLEANUP_FAILED",
+                        "ai rate-limit cleanup failed"
+                    );
+                }
+            }
+        });
         Ok(())
     }
 
@@ -136,8 +151,15 @@ mod tests {
     }
 
     #[test]
-    fn service_register_routes_is_empty_until_step_6() {
+    fn service_registers_administrator_and_protected_routes() {
         let service = DomainAiService::new();
-        assert!(service.register_routes(&stub_context()).is_empty());
+        let routes = service.register_routes(&stub_context());
+        assert_eq!(routes.len(), 2);
+        assert!(routes.iter().any(|route| {
+            route.mount == domain_interface::Mount::Administrator && route.prefix == "/ai"
+        }));
+        assert!(routes.iter().any(|route| {
+            route.mount == domain_interface::Mount::Protected && route.prefix == "/ai/suggestions"
+        }));
     }
 }

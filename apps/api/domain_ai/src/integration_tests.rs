@@ -11,9 +11,11 @@ mod tests {
 
     use crate::{
         domain::{
+            error::AiError,
             provider::Provider,
             settings::{ProviderSettings, ProviderSettingsRecord},
         },
+        handlers::{self, test_support, AiApiState},
         infra::{
             db_settings_store::DbSettingsStore, pg_rate_limiter::PgRateLimiter,
             secret_cipher::SecretCryptoCipher,
@@ -394,6 +396,115 @@ mod tests {
             .try_get::<i64>("", "count")
             .expect("count");
         assert_eq!(persisted, 10);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Docker for PostgreSQL testcontainer"]
+    async fn handlers_work_with_db_store_limiter_and_share_quota_across_instances() {
+        let db = setup().await;
+        let provider = Arc::new(test_support::FakeProvider::new(
+            Ok(vec!["gpt-5".into(), "gpt-4o".into(), "gpt-5".into()]),
+            Ok("One normalized sentence.".into()),
+        ));
+        let make_state = |conn: Arc<DatabaseConnection>,
+                          provider: Arc<test_support::FakeProvider>| {
+            let config = Arc::new(test_support::test_config(true));
+            AiApiState {
+                conn: conn.clone(),
+                config,
+                provider: Some(provider),
+                limiter: Arc::new(PgRateLimiter::new(conn.clone())),
+                store: Arc::new(DbSettingsStore::new(conn)),
+                cipher: Some(test_support::test_cipher()),
+            }
+        };
+        let state = make_state(Arc::new(db.conn.clone()), provider.clone());
+        let admin = test_support::test_actor("admin-integration");
+        let writer = test_support::test_actor("writer-integration");
+        let other_writer = test_support::test_actor("writer-integration-2");
+
+        let put = serde_json::json!({
+            "provider": "openai",
+            "endpointUrl": "https://api.openai.com/v1",
+            "model": "gpt-5",
+            "apiKey": "sk-integration-handler-key"
+        });
+        let view = handlers::settings::update_settings(&state, &admin, put.to_string().as_bytes())
+            .await
+            .expect("settings save");
+        assert!(view.has_credential);
+        assert!(view.key_storage_available);
+        let row = db
+            .conn
+            .query_one(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT row_to_json(t)::text AS row_json FROM (
+                    SELECT provider, endpoint_url, model, api_key_ciphertext,
+                           api_key_key_id, api_key_alg_version
+                    FROM ai_provider_settings WHERE id = 1
+                 ) t"
+                .to_owned(),
+            ))
+            .await
+            .expect("query row")
+            .expect("row");
+        let row_json = row.try_get::<String>("", "row_json").expect("json");
+        assert!(!row_json.contains("sk-integration-handler-key"));
+
+        let models = handlers::models::fetch_models(&state)
+            .await
+            .expect("models");
+        assert_eq!(
+            models.models,
+            vec!["gpt-4o".to_string(), "gpt-5".to_string()]
+        );
+
+        let payload = serde_json::json!({
+            "field": "article_body",
+            "contextBefore": "Draft context before",
+            "contextAfter": "Draft context after",
+            "draftConsent": true
+        })
+        .to_string()
+        .into_bytes();
+        for _ in 0..10 {
+            let response = handlers::suggestions::suggest(&state, &writer, &payload)
+                .await
+                .expect("suggestion");
+            assert_eq!(response.suggestion, "One normalized sentence.");
+        }
+        assert_eq!(
+            provider
+                .suggest_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            10
+        );
+
+        // A second limiter instance on a separate connection shares the quota in PostgreSQL.
+        let second_conn = Database::connect(&db.url).await.expect("second connection");
+        let second_state = make_state(Arc::new(second_conn), provider.clone());
+        match handlers::suggestions::suggest(&second_state, &writer, &payload).await {
+            Err(AiError::RateLimited {
+                retry_after_seconds,
+            }) => assert!((1..=60).contains(&retry_after_seconds)),
+            other => panic!("expected rate limit across instances, got {other:?}"),
+        }
+        assert_eq!(
+            provider
+                .suggest_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            10
+        );
+        // Another authenticated user still has an independent quota.
+        handlers::suggestions::suggest(&second_state, &other_writer, &payload)
+            .await
+            .expect("other user allowed");
+        assert_eq!(
+            provider
+                .suggest_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            11
+        );
     }
 
     #[test]

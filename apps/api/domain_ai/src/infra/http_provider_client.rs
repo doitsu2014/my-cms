@@ -638,33 +638,9 @@ mod tests {
         assert_eq!(public.len(), 1);
     }
 
-    struct SharedWriter(Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for SharedWriter {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("buffer").extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[tokio::test(flavor = "current_thread")]
     async fn logs_never_contain_key_draft_text_or_raw_upstream_body() {
-        let buffer = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
-        let writer = buffer.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::INFO)
-            .with_writer(move || SharedWriter(writer.clone()))
-            .with_ansi(false)
-            .without_time()
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-        // Re-evaluate the callsite cache: other tests may have hit the same callsites without
-        // a subscriber before this scoped one was installed.
-        tracing::callsite::rebuild_interest_cache();
+        let capture = crate::handlers::test_support::capture_logs();
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -696,7 +672,7 @@ mod tests {
             Err(AiError::ProviderError)
         );
 
-        let logs = String::from_utf8(buffer.lock().expect("buffer").clone()).expect("utf8");
+        let logs = capture.text();
         assert!(
             logs.contains("ai provider request"),
             "expected safe log lines: {logs}"
