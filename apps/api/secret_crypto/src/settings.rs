@@ -77,6 +77,40 @@ fn load_key_ring_with_default(
     Ok(KeyRing { active, opening })
 }
 
+/// Loads every key for reading old data offline. Only here may the new key be absent: when
+/// `CMS_ENCRYPTION_KEY_FILE` is not set, its default file does not exist and a transition key
+/// is given. The result cannot encrypt anything.
+pub fn load_offline_key_set(
+    lookup: impl Fn(&str) -> Option<String>,
+    legacy: &[LegacyKeySettings],
+) -> Result<KeySet, KeySettingsError> {
+    load_offline_key_set_with_default(&lookup, legacy, Path::new(DEFAULT_KEY_FILE))
+}
+
+fn load_offline_key_set_with_default(
+    lookup: &impl Fn(&str) -> Option<String>,
+    legacy: &[LegacyKeySettings],
+    default_file: &Path,
+) -> Result<KeySet, KeySettingsError> {
+    let active = load_active_key(lookup, default_file);
+    let may_be_absent = setting(lookup, KEY_FILE_SETTING).is_none()
+        && matches!(active, Err(CryptoError::KeyFileMissing));
+    match active {
+        Err(error) if may_be_absent => {
+            let has_legacy_key = legacy.iter().any(|names| {
+                setting(lookup, names.id).is_some() || setting(lookup, names.file).is_some()
+            });
+            if has_legacy_key {
+                load_opening_keys(lookup, legacy, None)
+            } else {
+                Err(KeySettingsError::new(KEY_FILE_SETTING, &error))
+            }
+        }
+        Err(error) => Err(KeySettingsError::new(KEY_FILE_SETTING, &error)),
+        Ok(active) => load_opening_keys(lookup, legacy, Some(&active)),
+    }
+}
+
 fn load_active_key(
     lookup: &impl Fn(&str) -> Option<String>,
     default_file: &Path,
@@ -212,6 +246,20 @@ mod tests {
                 &[LEGACY, LEGACY_PAIR],
                 &self.dir.path().join("default"),
             )
+        }
+
+        fn load_offline(&self) -> Result<KeySet, (&'static str, &'static str)> {
+            load_offline_key_set_with_default(
+                &|name| self.env.get(name).cloned(),
+                &[LEGACY, LEGACY_PAIR],
+                &self.dir.path().join("default"),
+            )
+            .map_err(|error| (error.setting, error.code))
+        }
+
+        fn set_old_key(&mut self) {
+            self.set(LEGACY.id, "old-1");
+            self.set_file(LEGACY.file, OLD, 0o600);
         }
 
         fn error(&self) -> (&'static str, &'static str) {
@@ -390,6 +438,68 @@ mod tests {
         keys.set_file(LEGACY.file, OLD, 0o600);
         keys.set_file(PREVIOUS_KEY_FILE_SETTING, OLDER, 0o600);
         assert_eq!(keys.error(), (KEY_FILE_SETTING, "KEY_FILE_UNREADABLE"));
+    }
+
+    #[test]
+    fn offline_old_key_alone_is_enough_when_no_new_key_exists() {
+        let mut keys = Keys::none();
+        keys.set_old_key();
+        for new_key_setting in [None, Some("")] {
+            if let Some(value) = new_key_setting {
+                keys.set(KEY_FILE_SETTING, value);
+            }
+            let set = keys.load_offline().expect("old key only");
+            assert!(set.get("old-1").is_some());
+            assert_eq!(set.keys.len(), 1);
+        }
+    }
+
+    #[test]
+    fn offline_without_any_key_is_unreadable() {
+        assert_eq!(
+            Keys::none().load_offline().expect_err("no key"),
+            (KEY_FILE_SETTING, "KEY_FILE_UNREADABLE")
+        );
+    }
+
+    #[test]
+    fn offline_bad_default_file_is_an_error_even_with_the_old_key() {
+        let mut keys = Keys::none();
+        keys.set_old_key();
+        keys.write("default", NEW, 0o644);
+        assert_eq!(
+            keys.load_offline().expect_err("loose default"),
+            (KEY_FILE_SETTING, "KEY_FILE_INSECURE_MODE")
+        );
+    }
+
+    #[test]
+    fn offline_new_key_setting_must_be_usable_when_set() {
+        let mut keys = Keys::none();
+        keys.set_old_key();
+        keys.set(KEY_FILE_SETTING, "/no/such/file");
+        assert_eq!(
+            keys.load_offline().expect_err("missing file"),
+            (KEY_FILE_SETTING, "KEY_FILE_UNREADABLE")
+        );
+    }
+
+    #[test]
+    fn offline_previous_key_must_be_usable_when_set() {
+        let mut keys = Keys::none();
+        keys.set_old_key();
+        keys.set(PREVIOUS_KEY_FILE_SETTING, "/no/such/file");
+        assert_eq!(
+            keys.load_offline().expect_err("missing file"),
+            (PREVIOUS_KEY_FILE_SETTING, "KEY_FILE_UNREADABLE")
+        );
+    }
+
+    #[test]
+    fn offline_loads_new_and_old_keys_together() {
+        let mut keys = Keys::with_new_key();
+        keys.set_old_key();
+        assert_eq!(keys.load_offline().expect("both").keys.len(), 2);
     }
 
     #[test]

@@ -40,7 +40,7 @@ use axum::{
 };
 use domain_ai::service::DomainAiService;
 use domain_auth::service::DomainAuthService;
-use domain_backup::domain::config::{BackupConfig, BackupConfigState};
+use domain_backup::domain::config::{BackupConfig, BackupConfigState, DisabledReason};
 use domain_backup::service::DomainBackupService;
 use domain_interface::{DomainContext, DomainService, Mount};
 use domain_mcp::service::DomainMcpService;
@@ -51,8 +51,9 @@ use domain_seo::service::DomainSeoService;
 use domain_user::api::state::UserApiState;
 use domain_user::handlers::supabase_admin_client::SupabaseAdminClient;
 use domain_user::service::DomainUserService;
+use secret_crypto::settings::KeySettingsError;
 use tower_cookies::CookieManagerLayer;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 /// Manifest of domain services registered into the gateway.
 ///
@@ -162,6 +163,10 @@ async fn main() -> ExitCode {
 
     let bind_host = effective_bind_host(env_lookup);
     let backup = DomainBackupService::new(build_backup_config(&bind_host, env_lookup));
+    log_encryption_key_state(
+        backup.config(),
+        &domain_ai::AiConfig::load(env_lookup, &bind_host),
+    );
     let ingress_limits = IngressLimits::from_backup_state(backup.config());
     let services = manifest(media_config, user_state, backup.clone());
     info!(
@@ -250,6 +255,65 @@ async fn main() -> ExitCode {
     }
 
     ExitCode::SUCCESS
+}
+
+/// Which encryption key a feature uses at start. Holds no key material and no path.
+#[derive(Debug, PartialEq, Eq)]
+enum EncryptionKeyState {
+    Active {
+        key_id: String,
+    },
+    Unavailable {
+        feature: &'static str,
+        error: KeySettingsError,
+    },
+}
+
+/// The active key id once, and every feature whose keys cannot be used. Backup counts only
+/// when it is enabled and its other settings are valid.
+fn encryption_key_states(
+    backup: &BackupConfigState,
+    ai: &domain_ai::AiConfig,
+) -> Vec<EncryptionKeyState> {
+    let backup_ring = match backup {
+        BackupConfigState::Enabled(config) => Some(config.encryption_keys()),
+        BackupConfigState::Disabled { .. } => None,
+    };
+    let active = backup_ring
+        .or(ai.key_ring())
+        .map(|ring| EncryptionKeyState::Active {
+            key_id: ring.active_key_id().to_owned(),
+        });
+    let backup_error = match backup {
+        BackupConfigState::Disabled {
+            reason: DisabledReason::KeyUnavailable(error),
+        } => Some(("backup", *error)),
+        _ => None,
+    };
+    let ai_error = ai.key_error().map(|error| ("ai", error));
+    active
+        .into_iter()
+        .chain(
+            backup_error
+                .into_iter()
+                .chain(ai_error)
+                .map(|(feature, error)| EncryptionKeyState::Unavailable { feature, error }),
+        )
+        .collect()
+}
+
+fn log_encryption_key_state(backup: &BackupConfigState, ai: &domain_ai::AiConfig) {
+    for state in encryption_key_states(backup, ai) {
+        match state {
+            EncryptionKeyState::Active { key_id } => info!(key_id, "active encryption key"),
+            EncryptionKeyState::Unavailable { feature, error } => warn!(
+                feature,
+                setting = error.setting,
+                code = error.code,
+                "encryption key unavailable"
+            ),
+        }
+    }
 }
 
 /// Owner-approved ingress limits for the backup router (CFG-17, CFG-18).
@@ -1660,6 +1724,65 @@ mod tests {
     }
 
     // ---- TS-08b ---------------------------------------------------------
+
+    #[test]
+    fn active_key_is_reported_once_and_broken_keys_per_feature() {
+        let root = link_free_root("key-state");
+        let env = backup_env(&root);
+        let states = |extra: &[(&str, &str)]| {
+            let lookup = |name: &str| {
+                extra
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+                    .or_else(|| env(name))
+            };
+            encryption_key_states(
+                &build_backup_config("127.0.0.1", lookup),
+                &domain_ai::AiConfig::load(lookup, "127.0.0.1"),
+            )
+        };
+        let active = || EncryptionKeyState::Active {
+            key_id: "cms-5403074f696d681c".to_owned(),
+        };
+        let unavailable = |feature, setting| EncryptionKeyState::Unavailable {
+            feature,
+            error: KeySettingsError {
+                setting,
+                code: "KEY_FILE_UNREADABLE",
+            },
+        };
+        const NEW: &str = "CMS_ENCRYPTION_KEY_FILE";
+        const MISSING: &str = "/no/such/file";
+
+        assert_eq!(states(&[]), [active()], "both features use the one key");
+        assert_eq!(
+            states(&[(NEW, MISSING)]),
+            [unavailable("backup", NEW), unavailable("ai", NEW)]
+        );
+        assert_eq!(
+            states(&[(NEW, MISSING), ("BACKUP_ENABLED", "false")]),
+            [unavailable("ai", NEW)],
+            "backup is reported only when it is enabled"
+        );
+        assert_eq!(
+            states(&[
+                ("AI_ENCRYPTION_KEY_ID", "ai-key-1"),
+                ("AI_ENCRYPTION_KEY_FILE", MISSING)
+            ]),
+            [active(), unavailable("ai", "AI_ENCRYPTION_KEY_FILE")]
+        );
+        assert_eq!(
+            states(&[
+                ("BACKUP_ENCRYPTION_KEY_ID", "k1"),
+                ("BACKUP_ENCRYPTION_KEY_FILE", MISSING)
+            ]),
+            [
+                active(),
+                unavailable("backup", "BACKUP_ENCRYPTION_KEY_FILE")
+            ]
+        );
+    }
 
     /// R1: a non-loopback bind no longer disables backup; it selects the proxied transport,
     /// which needs `BACKUP_ALLOWED_HOSTS` (TLS comes from the proxy's header per request).

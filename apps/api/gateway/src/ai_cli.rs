@@ -1,9 +1,10 @@
 //! Operator CLI for AI provider credential rotation:
 //! `my-cms-api ai rotate-credentials`.
 //!
-//! Reads `DATABASE_URL` and the AI key environment (`AI_ENCRYPTION_KEY_FILE`/`_ID` plus
-//! optional previous key pair) through `domain_ai`'s fail-closed config loader. Failures print
-//! only stable secret-free reason codes and never modify the database.
+//! Moves the stored provider key to the one key in `CMS_ENCRYPTION_KEY_FILE`. The old AI keys
+//! come from the transition settings `AI_ENCRYPTION_KEY_*` and `AI_PREVIOUS_ENCRYPTION_KEY_*`.
+//! Reads `DATABASE_URL` too. Failures print only stable secret-free reason codes and never
+//! modify the database.
 
 use std::env;
 use std::process::ExitCode;

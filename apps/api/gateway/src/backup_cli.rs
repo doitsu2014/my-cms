@@ -1,14 +1,14 @@
 //! Operator-only offline backup tooling: `my-cms-api backup decrypt <zip> <out-dir>`.
 //!
-//! Decrypts a backup package with the master key from `BACKUP_ENCRYPTION_KEY_FILE` (default
-//! `/run/secrets/backup_encryption_key`, base64 of 32 bytes) and the key id from
-//! `BACKUP_ENCRYPTION_KEY_ID`. It never contacts a database or the network and never executes
-//! anything found in the package. Failures print only a stable reason code.
+//! Reads the one key from `CMS_ENCRYPTION_KEY_FILE` and, for packages made before it existed,
+//! the transition settings `BACKUP_ENCRYPTION_KEY_ID` and `BACKUP_ENCRYPTION_KEY_FILE`. Either
+//! is enough. It never contacts a database or the network and never executes anything found in
+//! the package. Failures print only a stable reason code.
+use domain_backup::domain::config::LEGACY_KEY_SETTINGS;
 use domain_backup::package::{decrypt_to_dir, Limits};
-use secret_crypto::{KeySet, MasterKey};
-use std::{env, fs, path::Path, process::ExitCode};
+use secret_crypto::settings::load_offline_key_set;
+use std::{env, path::Path, process::ExitCode};
 
-const DEFAULT_KEY_FILE: &str = "/run/secrets/backup_encryption_key";
 const LIMITS: Limits = Limits {
     max_entries: 20_000,
     max_entry_bytes: 256 * 1024 * 1024,
@@ -16,8 +16,11 @@ const LIMITS: Limits = Limits {
 };
 
 const USAGE: &str = "Usage: my-cms-api backup decrypt <zip> <out-dir>\n\
-     Reads the master key from BACKUP_ENCRYPTION_KEY_FILE (default \
-     /run/secrets/backup_encryption_key) and its id from BACKUP_ENCRYPTION_KEY_ID.\n\
+     Reads the key from CMS_ENCRYPTION_KEY_FILE (default /run/secrets/cms_encryption_key).\n\
+     For a package made before that key existed, also set BACKUP_ENCRYPTION_KEY_ID and \
+     BACKUP_ENCRYPTION_KEY_FILE (default /run/secrets/backup_encryption_key). To read with the \
+     old key only, leave CMS_ENCRYPTION_KEY_FILE unset or empty.\n\
+     Every key file must have mode 0600 or 0400.\n\
      <out-dir> must not exist; it is created with mode 0700.";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -27,17 +30,6 @@ enum CliError {
     Failed(&'static str),
 }
 
-fn master_key(env: &impl Fn(&str) -> Option<String>) -> Result<KeySet, CliError> {
-    let key_id = env("BACKUP_ENCRYPTION_KEY_ID")
-        .filter(|v| !v.is_empty())
-        .ok_or(CliError::Failed("KEY_ID_MISSING"))?;
-    let key_file = env("BACKUP_ENCRYPTION_KEY_FILE").unwrap_or_else(|| DEFAULT_KEY_FILE.to_owned());
-    let b64 = fs::read_to_string(key_file).map_err(|_| CliError::Failed("KEY_FILE_UNREADABLE"))?;
-    MasterKey::from_base64(&key_id, b64.trim_end())
-        .and_then(|key| KeySet::new([key]))
-        .map_err(|_| CliError::Failed("INVALID_KEY"))
-}
-
 fn run(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<(), CliError> {
     let [cmd, zip, out] = args else {
         return Err(CliError::Usage);
@@ -45,7 +37,9 @@ fn run(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<(), CliE
     if cmd != "decrypt" {
         return Err(CliError::Usage);
     }
-    let keys = master_key(&env)?;
+    // Every key is checked before anything is written.
+    let keys = load_offline_key_set(env, LEGACY_KEY_SETTINGS)
+        .map_err(|error| CliError::Failed(error.code))?;
     decrypt_to_dir(Path::new(zip), Path::new(out), &keys, &LIMITS)
         .map_err(|e| CliError::Failed(e.reason_code()))
 }
@@ -71,29 +65,20 @@ pub async fn handle_args(args: &[String]) -> ExitCode {
 mod tests {
     use super::*;
     use domain_backup::package::{Counts, ManifestMeta, PackageWriter, SourceInfo, Versions};
+    use secret_crypto::{KeyRing, MasterKey};
+    use std::collections::HashMap;
     use std::io::Cursor;
+    use std::path::PathBuf;
 
-    const KEY_B64: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=";
+    const OLD_KEY: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=";
+    const NEW_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 
     fn args(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    fn env_with<'a>(
-        key_file: &'a Path,
-        key_id: Option<&'a str>,
-    ) -> impl Fn(&str) -> Option<String> + 'a {
-        move |k| match k {
-            "BACKUP_ENCRYPTION_KEY_FILE" => Some(key_file.to_string_lossy().into_owned()),
-            "BACKUP_ENCRYPTION_KEY_ID" => key_id.map(str::to_owned),
-            _ => None,
-        }
-    }
-
-    fn package() -> Vec<u8> {
-        let keys =
-            secret_crypto::KeyRing::new(MasterKey::from_base64("k1", KEY_B64).unwrap(), None)
-                .unwrap();
+    fn package(key: MasterKey) -> Vec<u8> {
+        let keys = KeyRing::new(key, None).unwrap();
         let mut w =
             PackageWriter::new(Cursor::new(Vec::new()), uuid::Uuid::from_u128(1), &keys).unwrap();
         w.add_component("database", "database.dump.enc", b"dump bytes")
@@ -148,17 +133,84 @@ mod tests {
         assert_eq!(handle_args(&args(&["nope"])).await, ExitCode::FAILURE);
     }
 
-    #[test]
-    fn decrypt_round_trip() {
-        let tmp = tempfile::tempdir().unwrap();
-        let zip = tmp.path().join("b.zip");
-        std::fs::write(&zip, package()).unwrap();
-        let key_file = tmp.path().join("key");
-        std::fs::write(&key_file, format!("{KEY_B64}\n")).unwrap();
-        let out = tmp.path().join("out");
-        let a = args(&["decrypt", zip.to_str().unwrap(), out.to_str().unwrap()]);
+    /// One run of the command: an old and a new package, and key files in a private folder.
+    struct Offline {
+        dir: tempfile::TempDir,
+        env: HashMap<&'static str, String>,
+    }
 
-        run(&a, env_with(&key_file, Some("k1"))).unwrap();
+    impl Offline {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let old = MasterKey::from_base64("k1", OLD_KEY).unwrap();
+            let new = MasterKey::from_key_material(NEW_KEY).unwrap();
+            std::fs::write(dir.path().join("old.zip"), package(old)).unwrap();
+            std::fs::write(dir.path().join("new.zip"), package(new)).unwrap();
+            std::fs::write(dir.path().join("junk.zip"), b"junk").unwrap();
+            Self {
+                dir,
+                env: HashMap::new(),
+            }
+        }
+
+        fn key(mut self, setting: &'static str, content: &str, mode: u32) -> Self {
+            let path = self.dir.path().join(setting);
+            std::fs::write(&path, content).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+            let _ = mode;
+            self.env
+                .insert(setting, path.to_string_lossy().into_owned());
+            self
+        }
+
+        fn set(mut self, setting: &'static str, value: &str) -> Self {
+            self.env.insert(setting, value.to_owned());
+            self
+        }
+
+        fn new_key(self) -> Self {
+            self.key("CMS_ENCRYPTION_KEY_FILE", NEW_KEY, 0o600)
+        }
+
+        fn old_pair(self) -> Self {
+            self.set("BACKUP_ENCRYPTION_KEY_ID", "k1").key(
+                "BACKUP_ENCRYPTION_KEY_FILE",
+                &format!("{OLD_KEY}\n"),
+                0o400,
+            )
+        }
+
+        fn out(&self) -> PathBuf {
+            self.dir.path().join("out")
+        }
+
+        fn decrypt(&self, zip: &str) -> Result<(), CliError> {
+            let zip = self.dir.path().join(zip);
+            run(
+                &args(&[
+                    "decrypt",
+                    zip.to_str().unwrap(),
+                    self.out().to_str().unwrap(),
+                ]),
+                |name| self.env.get(name).cloned(),
+            )
+        }
+
+        fn assert_refused(&self, zip: &str, code: &'static str) {
+            assert_eq!(self.decrypt(zip), Err(CliError::Failed(code)));
+            assert!(!self.out().exists(), "{code}: no output folder");
+        }
+    }
+
+    #[test]
+    fn old_pair_alone_opens_an_old_package() {
+        let offline = Offline::new().old_pair();
+        offline.decrypt("old.zip").unwrap();
+        let out = offline.out();
         assert_eq!(
             std::fs::read(out.join("database.dump")).unwrap(),
             b"dump bytes"
@@ -168,50 +220,93 @@ mod tests {
 
         // refuses to write into an existing directory
         assert_eq!(
-            run(&a, env_with(&key_file, Some("k1"))),
+            offline.decrypt("old.zip"),
             Err(CliError::Failed("IO_ERROR"))
         );
     }
 
     #[test]
-    fn decrypt_failures_report_only_reason_codes() {
-        let tmp = tempfile::tempdir().unwrap();
-        let zip = tmp.path().join("b.zip");
-        std::fs::write(&zip, package()).unwrap();
-        let key_file = tmp.path().join("key");
-        std::fs::write(&key_file, KEY_B64).unwrap();
-        let bad_key = tmp.path().join("bad");
-        std::fs::write(&bad_key, "not a key").unwrap();
-        let junk = tmp.path().join("junk.zip");
-        std::fs::write(&junk, b"junk").unwrap();
-        let go = |zip: &Path, env: &dyn Fn(&str) -> Option<String>| {
-            // every case fails before the output directory would be created
-            let out = tmp.path().join("out");
-            run(
-                &args(&["decrypt", zip.to_str().unwrap(), out.to_str().unwrap()]),
-                env,
-            )
-        };
+    fn empty_new_key_setting_counts_as_absent() {
+        let offline = Offline::new().old_pair().set("CMS_ENCRYPTION_KEY_FILE", "");
+        offline.decrypt("old.zip").unwrap();
+    }
 
-        assert_eq!(
-            go(&zip, &env_with(&key_file, None)),
-            Err(CliError::Failed("KEY_ID_MISSING"))
-        );
-        assert_eq!(
-            go(&zip, &env_with(&key_file, Some("other"))),
-            Err(CliError::Failed("UNKNOWN_KEY_ID"))
-        );
-        assert_eq!(
-            go(&zip, &env_with(&bad_key, Some("k1"))),
-            Err(CliError::Failed("INVALID_KEY"))
-        );
-        assert_eq!(
-            go(&zip, &env_with(&tmp.path().join("missing"), Some("k1"))),
-            Err(CliError::Failed("KEY_FILE_UNREADABLE"))
-        );
-        assert_eq!(
-            go(&junk, &env_with(&key_file, Some("k1"))),
-            Err(CliError::Failed("ZIP_CORRUPT"))
-        );
+    #[test]
+    fn new_key_alone_opens_a_new_package() {
+        Offline::new().new_key().decrypt("new.zip").unwrap();
+    }
+
+    #[test]
+    fn both_keys_open_both_packages() {
+        for zip in ["old.zip", "new.zip"] {
+            Offline::new().new_key().old_pair().decrypt(zip).unwrap();
+        }
+    }
+
+    #[test]
+    fn package_of_a_key_that_is_not_loaded_is_unknown() {
+        Offline::new()
+            .new_key()
+            .assert_refused("old.zip", "UNKNOWN_KEY_ID");
+        Offline::new()
+            .old_pair()
+            .assert_refused("new.zip", "UNKNOWN_KEY_ID");
+    }
+
+    #[test]
+    fn no_key_at_all_is_unreadable() {
+        Offline::new().assert_refused("new.zip", "KEY_FILE_UNREADABLE");
+    }
+
+    #[test]
+    fn bad_new_key_is_an_error_even_with_the_old_pair() {
+        Offline::new()
+            .old_pair()
+            .set("CMS_ENCRYPTION_KEY_FILE", "/no/such/file")
+            .assert_refused("old.zip", "KEY_FILE_UNREADABLE");
+        Offline::new()
+            .old_pair()
+            .key("CMS_ENCRYPTION_KEY_FILE", "not a key", 0o600)
+            .assert_refused("old.zip", "INVALID_KEY");
+    }
+
+    #[test]
+    fn bad_previous_key_is_an_error() {
+        Offline::new()
+            .new_key()
+            .set("CMS_PREVIOUS_ENCRYPTION_KEY_FILE", "/no/such/file")
+            .assert_refused("new.zip", "KEY_FILE_UNREADABLE");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn insecure_key_file_creates_no_output_dir() {
+        Offline::new()
+            .key("CMS_ENCRYPTION_KEY_FILE", NEW_KEY, 0o644)
+            .assert_refused("new.zip", "KEY_FILE_INSECURE_MODE");
+        Offline::new()
+            .set("BACKUP_ENCRYPTION_KEY_ID", "k1")
+            .key("BACKUP_ENCRYPTION_KEY_FILE", OLD_KEY, 0o644)
+            .assert_refused("old.zip", "KEY_FILE_INSECURE_MODE");
+    }
+
+    #[test]
+    fn old_key_problems_have_their_own_codes() {
+        Offline::new()
+            .key("BACKUP_ENCRYPTION_KEY_FILE", OLD_KEY, 0o600)
+            .assert_refused("old.zip", "KEY_ID_MISSING");
+        let new_id = MasterKey::from_key_material(NEW_KEY).unwrap();
+        Offline::new()
+            .new_key()
+            .set("BACKUP_ENCRYPTION_KEY_ID", new_id.key_id())
+            .key("BACKUP_ENCRYPTION_KEY_FILE", OLD_KEY, 0o600)
+            .assert_refused("new.zip", "KEY_ID_CONFLICT");
+    }
+
+    #[test]
+    fn junk_is_a_corrupt_zip() {
+        Offline::new()
+            .new_key()
+            .assert_refused("junk.zip", "ZIP_CORRUPT");
     }
 }

@@ -18,11 +18,10 @@ use secret_crypto::{KeyRing, MasterKey, SealedSecret};
 use test_helpers::setup_test_space;
 
 const OLD_KEY_ID: &str = "ai-old";
-const NEW_KEY_ID: &str = "ai-new";
-const LOST_KEY_ID: &str = "ai-lost";
 const OLD_KEY_B64: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 const NEW_KEY_B64: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const LOST_KEY_B64: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
+const WRONG_KEY_B64: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=";
 const PROVIDER_PLAINTEXT: &str = "sk-rotate-provider-key-secret";
 const REENTERED_PLAINTEXT: &str = "sk-reentered-provider-key-secret";
 
@@ -43,10 +42,8 @@ fn write_key(dir: &Path, name: &str, content: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn key_ring(active: (&str, &str), previous: Option<(&str, &str)>) -> KeyRing {
-    let active = MasterKey::from_base64(active.0, active.1).expect("active key");
-    let previous = previous.map(|(id, b64)| MasterKey::from_base64(id, b64).expect("previous key"));
-    KeyRing::new(active, previous).expect("key ring")
+fn one_key(b64: &str) -> MasterKey {
+    MasterKey::from_key_material(b64).expect("key")
 }
 
 fn sealed(ciphertext_base64: String, key_id: String, alg_version: i16) -> SealedSecret {
@@ -62,6 +59,8 @@ fn rotate_command(dir: &Path, env: &[(&str, &str)]) -> Command {
     command.current_dir(dir).arg("ai").arg("rotate-credentials");
     for name in [
         "DATABASE_URL",
+        "CMS_ENCRYPTION_KEY_FILE",
+        "CMS_PREVIOUS_ENCRYPTION_KEY_FILE",
         "AI_ENCRYPTION_KEY_FILE",
         "AI_ENCRYPTION_KEY_ID",
         "AI_PREVIOUS_ENCRYPTION_KEY_FILE",
@@ -195,16 +194,40 @@ async fn rotate_reencrypts_idempotently_recovers_lost_key_and_never_prints_secre
     let old_key_file = write_key(dir.path(), "old.key", OLD_KEY_B64);
     let new_key_file = write_key(dir.path(), "new.key", NEW_KEY_B64);
     let lost_key_file = write_key(dir.path(), "lost.key", LOST_KEY_B64);
+    let wrong_key_file = write_key(dir.path(), "wrong.key", WRONG_KEY_B64);
+    let (new_key, lost_key) = (one_key(NEW_KEY_B64), one_key(LOST_KEY_B64));
+    let (new_key_id, lost_key_id) = (new_key.key_id(), lost_key.key_id());
+
+    // The old id with other key bytes: the command fails and the row stays as it was.
+    let output = rotate_command(
+        dir.path(),
+        &[
+            ("DATABASE_URL", &database_url),
+            ("CMS_ENCRYPTION_KEY_FILE", &new_key_file),
+            ("AI_ENCRYPTION_KEY_FILE", &wrong_key_file),
+            ("AI_ENCRYPTION_KEY_ID", OLD_KEY_ID),
+            ("HOST", "127.0.0.1"),
+        ],
+    )
+    .output()
+    .expect("run with a wrong old key");
+    let text = combined(&output);
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("CREDENTIAL_UNREADABLE"), "{text}");
+    let (ciphertext, key_id, _) = read_row(&conn).await;
+    assert_eq!(
+        (ciphertext, key_id),
+        (old_ciphertext.clone(), OLD_KEY_ID.to_owned())
+    );
 
     // First run rotates the old credential to the new active key.
     let output = rotate_command(
         dir.path(),
         &[
             ("DATABASE_URL", &database_url),
-            ("AI_ENCRYPTION_KEY_FILE", &new_key_file),
-            ("AI_ENCRYPTION_KEY_ID", NEW_KEY_ID),
-            ("AI_PREVIOUS_ENCRYPTION_KEY_FILE", &old_key_file),
-            ("AI_PREVIOUS_ENCRYPTION_KEY_ID", OLD_KEY_ID),
+            ("CMS_ENCRYPTION_KEY_FILE", &new_key_file),
+            ("AI_ENCRYPTION_KEY_FILE", &old_key_file),
+            ("AI_ENCRYPTION_KEY_ID", OLD_KEY_ID),
             ("HOST", "127.0.0.1"),
         ],
     )
@@ -212,7 +235,10 @@ async fn rotate_reencrypts_idempotently_recovers_lost_key_and_never_prints_secre
     .expect("run rotate-credentials");
     let text = combined(&output);
     assert!(output.status.success(), "{text}");
-    assert!(text.contains("rotated=1 skipped=0 failed=0"), "{text}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "rotated=1 skipped=0 failed=0"
+    );
     for secret in [
         PROVIDER_PLAINTEXT,
         OLD_KEY_B64,
@@ -226,9 +252,9 @@ async fn rotate_reencrypts_idempotently_recovers_lost_key_and_never_prints_secre
     }
 
     let (new_ciphertext, key_id, alg_version) = read_row(&conn).await;
-    assert_eq!(key_id, NEW_KEY_ID);
+    assert_eq!(key_id, new_key_id);
     assert_ne!(new_ciphertext, old_ciphertext);
-    let new_ring = key_ring((NEW_KEY_ID, NEW_KEY_B64), Some((OLD_KEY_ID, OLD_KEY_B64)));
+    let new_ring = KeyRing::new(one_key(NEW_KEY_B64), None).expect("without the old key");
     assert_eq!(
         new_ring
             .open(
@@ -252,10 +278,9 @@ async fn rotate_reencrypts_idempotently_recovers_lost_key_and_never_prints_secre
         dir.path(),
         &[
             ("DATABASE_URL", &database_url),
-            ("AI_ENCRYPTION_KEY_FILE", &new_key_file),
-            ("AI_ENCRYPTION_KEY_ID", NEW_KEY_ID),
-            ("AI_PREVIOUS_ENCRYPTION_KEY_FILE", &old_key_file),
-            ("AI_PREVIOUS_ENCRYPTION_KEY_ID", OLD_KEY_ID),
+            ("CMS_ENCRYPTION_KEY_FILE", &new_key_file),
+            ("AI_ENCRYPTION_KEY_FILE", &old_key_file),
+            ("AI_ENCRYPTION_KEY_ID", OLD_KEY_ID),
             ("HOST", "127.0.0.1"),
         ],
     )
@@ -263,10 +288,13 @@ async fn rotate_reencrypts_idempotently_recovers_lost_key_and_never_prints_secre
     .expect("second run");
     let text = combined(&output);
     assert!(output.status.success(), "{text}");
-    assert!(text.contains("rotated=0 skipped=1 failed=0"), "{text}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "rotated=0 skipped=1 failed=0"
+    );
     let (again_ciphertext, again_key_id, _) = read_row(&conn).await;
     assert_eq!(again_ciphertext, new_ciphertext);
-    assert_eq!(again_key_id, NEW_KEY_ID);
+    assert_eq!(again_key_id, new_key_id);
 
     // Missing or invalid key files fail closed, non-zero, with no DB change or plaintext.
     let invalid_key_file = write_key(dir.path(), "invalid.key", "not-a-key");
@@ -289,8 +317,7 @@ async fn rotate_reencrypts_idempotently_recovers_lost_key_and_never_prints_secre
             dir.path(),
             &[
                 ("DATABASE_URL", &database_url),
-                ("AI_ENCRYPTION_KEY_FILE", &key_file),
-                ("AI_ENCRYPTION_KEY_ID", NEW_KEY_ID),
+                ("CMS_ENCRYPTION_KEY_FILE", &key_file),
                 ("HOST", "127.0.0.1"),
             ],
         )
@@ -303,13 +330,12 @@ async fn rotate_reencrypts_idempotently_recovers_lost_key_and_never_prints_secre
     }
     let (unchanged_ciphertext, unchanged_key_id, _) = read_row(&conn).await;
     assert_eq!(unchanged_ciphertext, new_ciphertext);
-    assert_eq!(unchanged_key_id, NEW_KEY_ID);
+    assert_eq!(unchanged_key_id, new_key_id);
 
     let output = rotate_command(
         dir.path(),
         &[
-            ("AI_ENCRYPTION_KEY_FILE", &new_key_file),
-            ("AI_ENCRYPTION_KEY_ID", NEW_KEY_ID),
+            ("CMS_ENCRYPTION_KEY_FILE", &new_key_file),
             ("HOST", "127.0.0.1"),
         ],
     )
@@ -324,8 +350,7 @@ async fn rotate_reencrypts_idempotently_recovers_lost_key_and_never_prints_secre
         dir.path(),
         &[
             ("DATABASE_URL", &database_url),
-            ("AI_ENCRYPTION_KEY_FILE", &lost_key_file),
-            ("AI_ENCRYPTION_KEY_ID", LOST_KEY_ID),
+            ("CMS_ENCRYPTION_KEY_FILE", &lost_key_file),
             ("HOST", "127.0.0.1"),
         ],
     )
@@ -336,14 +361,14 @@ async fn rotate_reencrypts_idempotently_recovers_lost_key_and_never_prints_secre
     assert!(text.contains("CREDENTIAL_UNREADABLE"), "{text}");
     let (after_lost_ciphertext, after_lost_key_id, _) = read_row(&conn).await;
     assert_eq!(after_lost_ciphertext, new_ciphertext);
-    assert_eq!(after_lost_key_id, NEW_KEY_ID);
+    assert_eq!(after_lost_key_id, new_key_id);
 
     // Administrator re-entry through PUT /ai/settings overwrites the unreadable ciphertext
     // under the new key and restores model fetch and suggestions.
-    let env = std::collections::HashMap::from([
-        ("AI_ENCRYPTION_KEY_FILE".to_owned(), lost_key_file.clone()),
-        ("AI_ENCRYPTION_KEY_ID".to_owned(), LOST_KEY_ID.to_owned()),
-    ]);
+    let env = std::collections::HashMap::from([(
+        "CMS_ENCRYPTION_KEY_FILE".to_owned(),
+        lost_key_file.clone(),
+    )]);
     let config = AiConfigState::load(move |key| env.get(key).cloned(), "127.0.0.1");
     assert!(config.key_storage_available());
     let cipher = Arc::new(SecretCryptoCipher::new(
@@ -381,12 +406,12 @@ async fn rotate_reencrypts_idempotently_recovers_lost_key_and_never_prints_secre
         .await
         .expect("re-entered settings");
     assert!(view.has_credential);
-    assert_eq!(view.credential_key_id.as_deref(), Some(LOST_KEY_ID));
+    assert_eq!(view.credential_key_id.as_deref(), Some(lost_key_id));
 
     let (reentered_ciphertext, reentered_key_id, reentered_alg) = read_row(&conn).await;
     assert_ne!(reentered_ciphertext, new_ciphertext);
-    assert_eq!(reentered_key_id, LOST_KEY_ID);
-    let lost_master = MasterKey::from_base64(LOST_KEY_ID, LOST_KEY_B64).expect("lost key");
+    assert_eq!(reentered_key_id, lost_key_id);
+    let lost_master = one_key(LOST_KEY_B64);
     assert_eq!(
         secret_crypto::open(
             &lost_master,
