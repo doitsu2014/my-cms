@@ -5,7 +5,7 @@ services:
       BACKUP_ALLOWED_HOSTS: localhost
       BACKUP_ALLOWED_ORIGINS: http://localhost:3002
       BACKUP_INSTANCES_FILE: /run/local-secrets/backup_instances
-      BACKUP_ENCRYPTION_KEY_FILE: /run/local-secrets/backup_encryption_key
+      CMS_ENCRYPTION_KEY_FILE: /run/local-secrets/cms_encryption_key
     volumes:
       - local_backup_secrets:/run/local-secrets:ro
     labels:
