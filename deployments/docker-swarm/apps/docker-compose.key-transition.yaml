@@ -1,0 +1,55 @@
+# docker-compose.key-transition.yaml (my-cms apps stack) - TRANSITION ONLY
+#
+# Mounts the old, separate backup and AI encryption keys beside the one key
+# (cms_encryption_key), so that data encrypted before the upgrade can still be read.
+# An old key only opens old data. It never encrypts and never replaces the one key.
+#
+# Usage (from this directory), together with the base file:
+#   docker compose -f docker-compose.yaml -f docker-compose.key-transition.yaml --env-file .env up -d
+# Upgrade steps: ../README.md "Upgrade to one encryption key".
+#
+# The values come from the .env you already have:
+#   BACKUP_ENCRYPTION_KEY_SECRET_FILE, BACKUP_ENCRYPTION_KEY_ID   (the id is required)
+#   AI_ENCRYPTION_KEY_SECRET_FILE, AI_ENCRYPTION_KEY_ID           (the id defaults to ai-key-1)
+#
+# - A key you do NOT have: remove its blocks, marked "Old backup key" or "Old AI key", in all
+#   three places below (environment, service secrets, secrets). An old key that is declared but
+#   unusable makes its feature unavailable.
+# - An AI key rotation was left unfinished, so you also have the AI key before the old one:
+#   uncomment the "Previous AI key" lines in the same three places and set
+#   AI_PREVIOUS_ENCRYPTION_KEY_SECRET_FILE and AI_PREVIOUS_ENCRYPTION_KEY_ID in .env.
+# - Key files must be mode 0600 or 0400, as seen inside the container.
+#
+# Stop using this file when nothing needs the old keys any more. Downloaded old packages do not
+# expire: keep the old backup key and its id offline with them.
+
+services:
+  my-cms-api:
+    environment:
+      # Old backup key: opens old packages.
+      BACKUP_ENCRYPTION_KEY_FILE: /run/secrets/backup_encryption_key
+      BACKUP_ENCRYPTION_KEY_ID: "${BACKUP_ENCRYPTION_KEY_ID:?set it to the id of the old backup key, or remove the old backup key blocks from docker-compose.key-transition.yaml}"
+      # Old AI key: opens the stored AI provider key.
+      AI_ENCRYPTION_KEY_FILE: /run/secrets/ai_encryption_key
+      AI_ENCRYPTION_KEY_ID: ${AI_ENCRYPTION_KEY_ID:-ai-key-1}
+      # Previous AI key: only after an unfinished rotation.
+      # AI_PREVIOUS_ENCRYPTION_KEY_FILE: /run/secrets/ai_previous_encryption_key
+      # AI_PREVIOUS_ENCRYPTION_KEY_ID: "${AI_PREVIOUS_ENCRYPTION_KEY_ID:?set it to the id of the previous AI key}"
+    secrets:
+      # Old backup key
+      - backup_encryption_key
+      # Old AI key
+      - ai_encryption_key
+      # Previous AI key
+      # - ai_previous_encryption_key
+
+secrets:
+  # Old backup key
+  backup_encryption_key:
+    file: ${BACKUP_ENCRYPTION_KEY_SECRET_FILE:-./secrets/backup_encryption_key}
+  # Old AI key
+  ai_encryption_key:
+    file: ${AI_ENCRYPTION_KEY_SECRET_FILE:-./secrets/ai_encryption_key}
+  # Previous AI key
+  # ai_previous_encryption_key:
+  #   file: ${AI_PREVIOUS_ENCRYPTION_KEY_SECRET_FILE:-./secrets/ai_previous_encryption_key}

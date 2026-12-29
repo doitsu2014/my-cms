@@ -38,62 +38,70 @@ Administrators configure the whole CMS at **Administration → AI settings**
 
 ## Credential encryption and key management
 
-The provider credential is encrypted by the reusable `apps/api/secret_crypto` crate (independent
-of `domain_backup`; it does not import backup internals):
+The provider credential is encrypted by the reusable `apps/api/secret_crypto` crate. `domain_backup`
+uses the same crate and the same key; `secret_crypto` does not import backup internals:
 
 - **Algorithm:** AES-256-GCM via `ring` 0.17, a fresh random 12-byte nonce per seal, stored as
   `base64(nonce(12) || ciphertext || tag(16))`, algorithm version `1` (`u16`).
 - **AAD:** an unambiguous length-prefixed encoding of algorithm version, key id and caller context
   (`AI_PROVIDER_KEY_CONTEXT = "ai.provider_settings:1:api_key"`), so tampering with any of them
   fails authentication.
-- **Key source:** a deployment-provided mounted secret file, never an environment value or database
-  column. `AI_ENCRYPTION_KEY_FILE` defaults to `/run/secrets/ai_encryption_key`;
-  `AI_ENCRYPTION_KEY_ID` labels the active key. In the Docker Compose stack the secret is declared
-  as `ai_encryption_key` using `AI_ENCRYPTION_KEY_SECRET_FILE` and mounted at
-  `/run/secrets/ai_encryption_key`; `AI_ENCRYPTION_KEY_ID` defaults to `ai-key-1`.
+- **Key source:** the one encryption key of the CMS, which also encrypts backup packages. It is a
+  mounted secret file, never an environment value or database column. `CMS_ENCRYPTION_KEY_FILE`
+  defaults to `/run/secrets/cms_encryption_key`. In the Docker Compose stack the secret is declared as
+  `cms_encryption_key` using `CMS_ENCRYPTION_KEY_SECRET_FILE`.
+- **Key id:** `cms-` and the first 16 hex characters of a SHA-256 over a fixed text and the key. There is
+  no id to choose. It is not secret; it is stored in `api_key_key_id` and logged once at start.
+- **Old keys, transition only:** `AI_ENCRYPTION_KEY_ID` with `AI_ENCRYPTION_KEY_FILE` (default
+  `/run/secrets/ai_encryption_key`), and the `AI_PREVIOUS_ENCRYPTION_KEY_ID` and
+  `AI_PREVIOUS_ENCRYPTION_KEY_FILE` pair after an unfinished rotation. They open the stored credential
+  and never encrypt. `CMS_PREVIOUS_ENCRYPTION_KEY_FILE` does the same when the one key is replaced. The
+  full table is in the [README](../../README.md#encryption-key-settings).
 - **Key file rules:** a regular, non-symlink file no larger than 4 KiB, containing standard
   base64 of exactly 32 bytes. On Unix its mode must be `0600` or `0400`. Missing, unreadable,
   invalid, symlinked or wrong-permission files yield `keyStorageAvailable: false`; startup is
-  never aborted and credential operations fail closed.
+  never aborted and credential operations fail closed. This applies to the one key and to every old
+  AI key that is set. An unusable old backup key does not affect AI. The API log names the setting
+  and a code, never the content or path.
 - **Database storage:** the singleton table `ai_provider_settings` (migration
   `m20261228_000001_ai_provider_settings`) stores `provider`, `endpoint_url`, `model`,
   `api_key_ciphertext`, `api_key_key_id`, `api_key_alg_version`, `api_key_updated_at`,
   `updated_at` and `updated_by`. No plaintext credential column exists.
 - **Fail-closed errors:** saving a key with unavailable key storage returns 503
-  `AI_KEY_UNAVAILABLE`; a missing/corrupt credential or a stored key id not in the ring returns
-  409 `AI_CREDENTIAL_UNREADABLE`; there is never a plaintext fallback. `Debug` implementations for
+  `AI_KEY_UNAVAILABLE`; a missing/corrupt credential, a stored key id not in the ring, or a key with
+  the same id but other bytes returns 409 `AI_CREDENTIAL_UNREADABLE` and keeps the row; there is never a plaintext fallback. `Debug` implementations for
   keys, key rings and sealed secrets are redacted.
 
 ### Rotation (`my-cms-api ai rotate-credentials`)
 
-1. Generate a new 32-byte key: `openssl rand -base64 32 > secrets/ai_encryption_key && chmod 600
-   secrets/ai_encryption_key` (new key id label, for example `ai-key-2`).
-2. Keep the old key file mounted as the previous key: set
-   `AI_PREVIOUS_ENCRYPTION_KEY_FILE=/run/secrets/ai_previous_encryption_key` and
-   `AI_PREVIOUS_ENCRYPTION_KEY_ID=<old-id>` alongside the new active key; declare and mount the
-   previous secret (see the commented example in `deployments/docker-swarm/apps/docker-compose.yaml`).
-   Restart the API.
-3. Run `my-cms-api ai rotate-credentials`. It reads `DATABASE_URL` and the active/previous key ring,
-   decrypts each encrypted row with the key matching its stored key id in memory, re-seals it under
-   the active key and updates the ciphertext, key id, algorithm version and timestamps in one
-   transaction. It prints only counts (`rotated=… skipped=… failed=…`) and exits non-zero on any
-   error without changing rows. Rows already on the active key id with a supported algorithm
-   version are verified and counted as `skipped` without rewriting, so a second run is idempotent
-   (`rotated=0 skipped=N failed=0`).
-4. Verify all rows use the new key id, then remove the previous key mount/environment and restart.
-   Keep old key files offline alongside old database backups.
+The command moves the stored credential from an old key to the one encryption key. Use it once after
+the [upgrade to one encryption key](../../deployments/docker-swarm/README.md#upgrade-to-one-encryption-key),
+and again whenever the key is replaced.
+
+1. Mount the new key as `cms_encryption_key` and keep the old key mounted: after the upgrade, the old
+   AI key through `docker-compose.key-transition.yaml` (transition only); later, the key you replace
+   through `CMS_PREVIOUS_ENCRYPTION_KEY_FILE`. Restart the API.
+2. Run `my-cms-api ai rotate-credentials`. It reads `DATABASE_URL` and the mounted keys, decrypts each
+   encrypted row with the key matching its stored key id in memory, re-seals it under the active key and
+   updates the ciphertext, key id, algorithm version and timestamps in one transaction. It prints only
+   counts (`rotated=… skipped=… failed=…`) and exits non-zero on any error without changing rows. Rows
+   already on the active key id with a supported algorithm version are verified and counted as `skipped`
+   without rewriting, so a second run is idempotent (`rotated=0 skipped=N failed=0`).
+3. Check for `failed=0` and exit code 0, then remove the old key mount and restart. Keep the old key file
+   and its id offline alongside old database backups.
 
 ### Backup implications
 
-Database backups contain only ciphertext, key id and algorithm version; the master key file is not
-in the database dump and must be stored separately and offline. Keep old key files beside old
-database backups so restored older rows remain decryptable. After restoring a database backup,
-provision the matching key file/key id or re-enter the provider key.
+Database backups contain only ciphertext, key id and algorithm version; the encryption key file is
+not in the database dump and must be stored separately and offline. Keep old key files with their ids
+for as long as you keep old database backups, so that restored older rows remain decryptable.
+Restoring an old backup brings back the row encrypted under the old AI key: mount that key again
+(transition only) and run `rotate-credentials`, or re-enter the provider key.
 
 ### Lost-key recovery
 
-If the master key (or all copies) is lost, stored provider credentials are unrecoverable. Provision
-a new key file and key id, restart the API (missing key storage is non-fatal), sign in as
+If the encryption key (or all copies) is lost, stored provider credentials are unrecoverable, and so
+are the backup packages made with it. Provision a new key file, restart the API (missing key storage is non-fatal), sign in as
 administrator and re-enter the provider API key in **AI settings**. This overwrites the unreadable
 ciphertext under the new key; then verify **Fetch models** and a suggestion. Never attempt plaintext
 fallback. In a Kubernetes deployment the AI key storage reports `keyStorageAvailable: false` until
@@ -221,7 +229,7 @@ Status of this matrix: **not yet manually verified**; automated tests do not rep
 | 409 | `AI_CREDENTIAL_UNREADABLE` | Stored ciphertext/key id/algorithm cannot be decrypted with the current key ring. |
 | 429 | `AI_RATE_LIMITED` | Per-user quota exhausted; includes `retryAfterSeconds` and `Retry-After`. |
 | 502 | `AI_PROVIDER_ERROR` | Bounded provider/normalization failure; no upstream body or key. |
-| 503 | `AI_KEY_UNAVAILABLE` | Master key storage is missing/invalid/unavailable; fail closed. |
+| 503 | `AI_KEY_UNAVAILABLE` | The encryption key is missing, invalid or unavailable; fail closed. |
 
 Routes: `GET /ai/settings`, `PUT /ai/settings`, `GET /ai/models` (Administrator);
 `POST /ai/suggestions` (Protected: writer or administrator). Success bodies are bare JSON:
@@ -252,8 +260,8 @@ approval in the intent folder, the security-review gate is open.
 
 | Area | What to review | Code path | Automated tests |
 | --- | --- | --- | --- |
-| Reusable encryption facility | AES-256-GCM, unique random 12-byte nonces, AAD bound to version/key id/context, key file regular/non-symlink/mode 0600 or 0400/max 4 KiB/exact 32 bytes, redacted Debug, no plaintext fallback, independent of `domain_backup` | `apps/api/secret_crypto/src/lib.rs` | `cargo test -p secret_crypto` (round trip, tamper nonce/ciphertext/tag/key id/alg/context, unique nonces, malformed/truncated input, key-file modes/types/content/size, redacted Debug) |
-| Key configuration and fail-closed state | Missing/invalid/wrong-permission active or previous key config yields `Unavailable` without crashing startup; previous-key pair validation; transport derivation | `apps/api/domain_ai/src/domain/config.rs` | `cargo test -p domain_ai` config tests |
+| Reusable encryption facility | AES-256-GCM, unique random 12-byte nonces, AAD bound to version/key id/context, key file regular/non-symlink/mode 0600 or 0400/max 4 KiB/exact 32 bytes, redacted Debug, no plaintext fallback. One key for AI credentials and backup packages: key id worked out from the key bytes, key bytes lent to `domain_backup`, old keys only open | `apps/api/secret_crypto/src/lib.rs`, `apps/api/secret_crypto/src/settings.rs`, `apps/api/domain_backup/src/package/crypto.rs` | `cargo test -p secret_crypto` (round trip, tamper nonce/ciphertext/tag/key id/alg/context, unique nonces, malformed/truncated input, key-file modes/types/content/size, redacted Debug) |
+| Key configuration and fail-closed state | Missing/invalid/wrong-permission active, previous or old key config yields `Unavailable` without crashing startup; an old key never becomes the active key; old-key pair validation; two keys with one id refused; transport derivation | `apps/api/secret_crypto/src/settings.rs`, `apps/api/domain_ai/src/domain/config.rs` | `cargo test -p secret_crypto` and `cargo test -p domain_ai` config tests |
 | Credential endpoints and responses | Write-only key, no key/ciphertext in responses or `Debug`, blank key keeps existing, single-transaction save, profile-only save keeps credential columns, no plaintext column | `apps/api/domain_ai/src/handlers/settings.rs`, `infra/db_settings_store.rs`, `infra/secret_cipher.rs` | handler/route tests and PostgreSQL testcontainer tests (`settings_store_keeps_credential_on_profile_save_and_never_stores_plaintext`, `handlers_work_with_db_store_limiter_and_share_quota_across_instances`) |
 | Rotation, backup and lost-key recovery | Atomic all-or-nothing re-encryption, idempotent skip for active rows, unknown/wrong key fails closed without changes, counts only output, recovery by administrator re-entry | `apps/api/domain_ai/src/handlers/rotate_credentials.rs`, `apps/api/gateway/src/ai_cli.rs`, `apps/api/gateway/tests/ai_rotate_credentials.rs` | rotation unit tests + ignored PostgreSQL/binary test (`cargo test -p gateway -- --include-ignored`) |
 | Provider endpoint SSRF | Pure URL/transport validation, literal blocked ranges, resolver-time address filtering, redirects disabled, 5 s/20 s timeouts, 64 KiB/16 KiB streaming caps, sanitized non-2xx errors without retry | `apps/api/domain_ai/src/domain/provider.rs`, `infra/http_provider_client.rs` | provider SSRF unit tests, wiremock client tests (paths/headers/bodies, redirects, caps, timeout, sanitized errors), resolver tests |

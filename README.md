@@ -165,27 +165,42 @@ pnpm --dir ../ducth-dev-website test
 pnpm --dir ../ducth-dev-website build
 ```
 
+## Encryption key settings
+
+One key encrypts new backup packages and the stored AI provider key. It is a file, never an environment value: a regular file (no symlink) of at most 4 KiB with the base64 of 32 bytes and mode 0600 or 0400. Create it with `openssl rand -base64 32`. Its id is worked out from the key (`cms-` and 16 hex characters), so there is no id to choose; the API logs it once at start.
+
+| Key | Default or required value | Notes |
+| --- | --- | --- |
+| `CMS_ENCRYPTION_KEY_FILE` | default `/run/secrets/cms_encryption_key` | The one key. Required for backup and for saving AI provider keys. Keep an offline copy: without it, packages and the stored provider key cannot be decrypted. |
+| `CMS_PREVIOUS_ENCRYPTION_KEY_FILE` | optional | The key before it, only while you replace the key. It opens old data and never encrypts. If it is set but unusable, both features are unavailable. |
+| `BACKUP_ENCRYPTION_KEY_FILE` | default `/run/secrets/backup_encryption_key`, used only when the id is set | **Transition only.** Old backup key. Opens old packages, never encrypts. |
+| `BACKUP_ENCRYPTION_KEY_ID` | optional | **Transition only.** Id of the old backup key, as written in the old packages. A file setting without an id is an error. |
+| `AI_ENCRYPTION_KEY_FILE` | default `/run/secrets/ai_encryption_key`, used only when the id is set | **Transition only.** Old AI key. Opens the stored provider key, never encrypts. |
+| `AI_ENCRYPTION_KEY_ID` | optional; `ai-key-1` in the Compose transition file | **Transition only.** Id of the old AI key. A file setting without an id is an error. |
+| `AI_PREVIOUS_ENCRYPTION_KEY_FILE` | optional, needs its id | **Transition only.** The AI key before the old one, if a rotation was left unfinished. |
+| `AI_PREVIOUS_ENCRYPTION_KEY_ID` | optional, needs its file | **Transition only.** Id of that key. |
+
+An empty value counts as not set. An old key is never used in place of the one key. A missing or unusable key never stops the CMS and nothing is stored unencrypted: `GET /backup/status` reports `disabled` with `KEY_UNAVAILABLE`, `GET /ai/settings` reports `keyStorageAvailable: false`, and the API log names the setting and a code. An unusable old backup key affects only backup, and an unusable old AI key only AI. Deployments with separate backup and AI keys follow the [upgrade steps](deployments/docker-swarm/README.md#upgrade-to-one-encryption-key).
+
 ## Backup and restore configuration
 
-Backup and restore is administrator-only. It backs up and restores the database (app schemas plus the `auth` users, identities and sessions) and Supabase Storage objects of an allowlisted instance, as one encrypted ZIP package (AES-256-GCM, a per-package data key wrapped by a master key). It is off unless `BACKUP_ENABLED=true`; a missing or invalid key never stops the CMS: backup is disabled with `INVALID_CONFIG` and `GET /backup/status` reports the reason. The `/backup/**` routes sit behind the administrator auth layer, a request timeout and a header-size limit. Bearer tokens are the only accepted credential.
+Backup and restore is administrator-only. It backs up and restores the database (app schemas plus the `auth` users, identities and sessions) and Supabase Storage objects of an allowlisted instance, as one encrypted ZIP package (AES-256-GCM, a per-package data key wrapped by the [encryption key](#encryption-key-settings)). It is off unless `BACKUP_ENABLED=true`; a missing or invalid setting never stops the CMS: backup is disabled with `INVALID_CONFIG`, or with `KEY_UNAVAILABLE` when all other settings are valid but the encryption key cannot be used, and `GET /backup/status` reports the reason. The `/backup/**` routes sit behind the administrator auth layer, a request timeout and a header-size limit. Bearer tokens are the only accepted credential.
 
-Transport: when the gateway binds a loopback `HOST` (`127.0.0.1`, `::1`) the strict loopback Host check applies. Any other bind (the Compose stack uses `HOST=0.0.0.0`) is the proxied transport: it needs `BACKUP_ALLOWED_HOSTS` and a request that carries exactly one `X-Forwarded-Proto: https` from the trusted proxy, else `403 TLS_REQUIRED`. The API port is published on `127.0.0.1` only, so that header can come only from Traefik. A package holds password hashes and is encrypted, but treat the master key and the instances file as secrets.
+Transport: when the gateway binds a loopback `HOST` (`127.0.0.1`, `::1`) the strict loopback Host check applies. Any other bind (the Compose stack uses `HOST=0.0.0.0`) is the proxied transport: it needs `BACKUP_ALLOWED_HOSTS` and a request that carries exactly one `X-Forwarded-Proto: https` from the trusted proxy, else `403 TLS_REQUIRED`. The API port is published on `127.0.0.1` only, so that header can come only from Traefik. A package holds password hashes and is encrypted, but treat the encryption key and the instances file as secrets.
 
-Every key is read by `apps/api/domain_backup/src/domain/config.rs`. Keys marked fixed accept only the owner-approved value; any other value disables backup with `INVALID_CONFIG`.
+Every setting below is read by `apps/api/domain_backup/src/domain/config.rs`. Settings marked fixed accept only the owner-approved value; any other value disables backup with `INVALID_CONFIG`.
 
 | Key | Default or required value | Notes |
 | --- | --- | --- |
 | `BACKUP_ENABLED` | default: unset (disabled, `NOT_CONFIGURED`) | Must be exactly `true` to enable. |
 | `BACKUP_INSTANCES_FILE` | default `/run/secrets/backup_instances` | JSON array of instances (`id`, `label`, `environment` `local`/`staging`/`production`, `db_url`, `storage_url`, `service_role_key`, `app_schemas`). A Docker secret; on Unix the file mode must be 0600 or 0400. Non-`local` instances need `sslmode=require` or `verify-full` and an `https` Storage URL. Restore into `production` is disabled in code. |
-| `BACKUP_ENCRYPTION_KEY_FILE` | default `/run/secrets/backup_encryption_key` | Base64 of the 32-byte master key (Docker secret, mode 0600 or 0400). Keep an offline copy: a package cannot be decrypted without it. |
-| `BACKUP_ENCRYPTION_KEY_ID` | required when enabled | Label of the master key, recorded in each package manifest. |
 | `BACKUP_STORAGE_ROOT` | required when enabled | Absolute, link-free, private (mode 0700) directory for packages, uploads and restore temp files (the `backup_staging` volume). |
 | `BACKUP_ALLOWED_ORIGINS` | required when enabled | Comma-separated exact origins, for example `http://localhost:3002`; no wildcard. |
 | `BACKUP_ALLOWED_HOSTS` | required for a non-loopback bind | Comma-separated Host names (optional `:port`) the proxy forwards, for example `cms-api.ducth.dev`. |
-| `BACKUP_REQUEST_TIMEOUT_SECS` | required when enabled; owner-approved value `30` | Ingress timeout (CFG-17). The API answers 408 `REQUEST_TIMEOUT` past it, except for the package upload, which uses `BACKUP_UPLOAD_TIMEOUT_SECS`. |
+| `BACKUP_REQUEST_TIMEOUT_SECS` | required when enabled; owner-approved value `30` | Ingress timeout (CFG-17). The API answers 408 `REQUEST_TIMEOUT` past it, except for `POST /backup/packages` and an uploaded part, which use `BACKUP_UPLOAD_TIMEOUT_SECS`. |
 | `BACKUP_MAX_HEADER_BYTES` | required when enabled; owner-approved value `16384` | Header-size limit (CFG-18), name plus value bytes of all headers. The API answers 431 `HEADER_TOO_LARGE` over it, before authentication. |
 | `BACKUP_MAX_STORAGE_OBJECTS` | default `10000`, range 1..100000 | Maximum Storage objects in one backup; more fails the job. |
-| `BACKUP_UPLOAD_TIMEOUT_SECS` | default `600`, range 10..3600 | Deadline of one package upload. |
+| `BACKUP_UPLOAD_TIMEOUT_SECS` | default `600`, range 10..3600 | Deadline of one uploaded part, or of a whole package sent with `POST /backup/packages`. |
 | `BACKUP_JOB_DEADLINE_SECS` | default `600`, range 60..3600 | Budget of one job step (capture, package, each restore step, rollback). |
 | `BACKUP_ALLOC_MAX_BYTES` | default `268435456`, range 1 MiB..256 MiB | Largest package or upload. |
 | `BACKUP_TOTAL_MAX_BYTES` | default `1073741824`, at least `BACKUP_ALLOC_MAX_BYTES` | Total bytes across allocations. |
@@ -198,24 +213,17 @@ Every key is read by `apps/api/domain_backup/src/domain/config.rs`. Keys marked 
 | `BACKUP_RETENTION_DAYS` | default `30` (fixed) | Audit and job retention. |
 | `BACKUP_ESCALATION_OWNER` | default `project_owner` (fixed) | Escalation owner shown in status. |
 
-The operator CLI `my-cms-api backup decrypt <package.zip> <out-dir>` verifies and decrypts a package offline with the same master key (read from `BACKUP_ENCRYPTION_KEY_FILE`); any other `backup` subcommand prints usage and exits non-zero. See `docs/features/backup-restore.md` for the restore drill.
+The operator CLI `my-cms-api backup decrypt <package.zip> <out-dir>` verifies and decrypts a package offline with the encryption key, the old backup key, or both (see [reading a package offline](deployments/docker-swarm/README.md#reading-a-package-offline)); any other `backup` subcommand prints usage and exits non-zero. See `docs/features/backup-restore.md` for the restore drill.
 
 Backup tables use their own migration table, `seaql_migrations_backup`; the backup migrations run on every `migrate up` and gateway start, whether or not backup is enabled. `my-cms-api migrate down` and `migrate status` cover the posts migrator only; `migrate --list` prints the posts, SEO, AI and backup identities in that order.
 
 ## AI autocomplete configuration
 
-AI autocomplete in the admin editor is configured in **AI settings** (`/admin/ai-settings`) by an administrator: provider (OpenAI API or Anthropic API), endpoint URL, write-only provider API key, server-side **Fetch models**, and a model chosen from the fetched list or typed manually. The provider key is encrypted in PostgreSQL (`ai_provider_settings`) with AES-256-GCM under a deployment-provided mounted master key; it is never returned to the browser, stored in environment variables or written to logs. Draft text is sent only after explicit per-editor consent (off by default), and suggestion requests are limited to 10 per minute per authenticated user through a shared PostgreSQL sliding window.
+AI autocomplete in the admin editor is configured in **AI settings** (`/admin/ai-settings`) by an administrator: provider (OpenAI API or Anthropic API), endpoint URL, write-only provider API key, server-side **Fetch models**, and a model chosen from the fetched list or typed manually. The provider key is encrypted in PostgreSQL (`ai_provider_settings`) with AES-256-GCM under the [encryption key](#encryption-key-settings); it is never returned to the browser, stored in environment variables or written to logs. Draft text is sent only after explicit per-editor consent (off by default), and suggestion requests are limited to 10 per minute per authenticated user through a shared PostgreSQL sliding window.
 
-Every AI key is read by `apps/api/domain_ai/src/domain/config.rs`. A missing or invalid key never stops the CMS: `GET /ai/settings` reports `keyStorageAvailable: false`, and sealing/decrypting returns a clear API error.
+There are no other AI settings in the environment. Without a usable encryption key, `GET /ai/settings` reports `keyStorageAvailable: false`, saving a provider key gives 503 `AI_KEY_UNAVAILABLE`, and a stored key that cannot be opened gives 409 `AI_CREDENTIAL_UNREADABLE`.
 
-| Key | Default or required value | Notes |
-| --- | --- | --- |
-| `AI_ENCRYPTION_KEY_FILE` | default `/run/secrets/ai_encryption_key` | Base64 of the 32-byte master key in a regular file with mode 0600 or 0400 (Docker secret). The Compose stack mounts `/run/secrets/ai_encryption_key`. Keep an offline copy: losing the key makes stored provider keys unrecoverable. |
-| `AI_ENCRYPTION_KEY_ID` | required to seal or rotate; Compose default `ai-key-1` | Label of the active master key (letters, digits, `.`, `_`, `-`; max 64 characters). |
-| `AI_PREVIOUS_ENCRYPTION_KEY_FILE` | optional rotation pair | Previous key file used to decrypt rows while rotating; must be set together with `AI_PREVIOUS_ENCRYPTION_KEY_ID`. |
-| `AI_PREVIOUS_ENCRYPTION_KEY_ID` | optional rotation pair | Label of the previous key; must differ from `AI_ENCRYPTION_KEY_ID`. |
-
-Rotate stored provider keys with the operator CLI `my-cms-api ai rotate-credentials` (uses `DATABASE_URL` and the mounted key ring, re-encrypts each row atomically under the active key, prints counts only and is idempotent). See [AI autocomplete](docs/features/ai-autocomplete.md) for provider setup, key permissions, rotation, backup and lost-key recovery.
+Move a stored provider key from an old key to the encryption key with the operator CLI `my-cms-api ai rotate-credentials` (uses `DATABASE_URL` and the mounted keys, re-encrypts in one transaction, prints counts only and is safe to repeat). See [AI autocomplete](docs/features/ai-autocomplete.md) for provider setup, key permissions, rotation, backup and lost-key recovery.
 
 AI tables use their own migration table, `seaql_migrations_ai`; the AI migrations run on every `migrate up` and gateway start. `my-cms-api migrate down` and `migrate status` still cover the posts migrator only; `migrate --list` prints the posts, SEO, AI and backup identities in that order.
 
