@@ -22,7 +22,7 @@ export type BackupJobStatus = (typeof KNOWN_BACKUP_JOB_STATUSES)[number];
 export type BackupJobStatusOrUnknown = BackupJobStatus | 'unknown';
 
 /** Closed `disabled_reason` vocabulary (IF-11). `null` is expressed by the nullable schema, not a member. */
-export const BACKUP_DISABLED_REASONS = ['NOT_CONFIGURED', 'INVALID_CONFIG'] as const;
+export const BACKUP_DISABLED_REASONS = ['NOT_CONFIGURED', 'INVALID_CONFIG', 'KEY_UNAVAILABLE'] as const;
 export type BackupDisabledReason = (typeof BACKUP_DISABLED_REASONS)[number];
 
 export const BACKUP_STATUS_STATES = ['ready', 'not_ready', 'degraded', 'disabled'] as const;
@@ -264,14 +264,199 @@ export type BackupPackage = z.infer<typeof packageSchema>;
 export type BackupPreflight = z.infer<typeof backupPreflightSchema>;
 export type BackupCounts = z.infer<typeof countsSchema>;
 
-/** POST /backup/packages?target=<id>: the raw zip is the request body (no multipart). */
-export async function uploadBackupPackage(token: string | null, targetId: string, file: File): Promise<BackupPackage> {
-  const response = await authenticatedFetch(getBackupApiUrl(`/packages?target=${encodeURIComponent(targetId)}`), token, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/zip' },
-    body: file,
+const uploadSessionSchema = z.object({
+  id: z.string().min(1),
+  target_instance_id: z.string(),
+  bytes: counter,
+  received_bytes: counter,
+  part_size: z.number().int().positive(),
+  expires_at: z.string(),
+});
+const uploadEnvelopeSchema = z.object({ upload: uploadSessionSchema });
+const packageEnvelopeSchema = z.object({ package: packageSchema });
+
+export type BackupUploadSession = z.infer<typeof uploadSessionSchema>;
+
+/** Reason code when no answer from the server arrived. Only the upload uses it. */
+export const NETWORK_ERROR = 'NETWORK_ERROR';
+/** Reason code when the browser can no longer read the chosen file, for example because it changed on disk. */
+export const FILE_UNREADABLE = 'FILE_UNREADABLE';
+
+/** Waits before the second, third and fourth try. */
+const RETRY_WAITS_MS = [1000, 2000, 4000];
+export const UPLOAD_TRIES = RETRY_WAITS_MS.length + 1;
+
+export interface BackupUploadProgress {
+  phase: 'uploading' | 'retrying' | 'checking';
+  /** Absent while a resumed upload is still asking the server how much it has. */
+  sentBytes?: number;
+  /** The try that is running or about to run, from 1 to `UPLOAD_TRIES`. */
+  attempt: number;
+}
+
+export interface BackupUploadOptions {
+  signal?: AbortSignal;
+  onProgress?: (progress: BackupUploadProgress) => void;
+  /** Gets each session the server opens, and null when the session to resume no longer exists. */
+  onSession?: (session: BackupUploadSession | null) => void;
+  /** Id of the session to continue with the same file. */
+  resume?: string;
+}
+
+function isRetryable(error: BackupApiError): boolean {
+  if (error.reasonCode === NETWORK_ERROR || error.status === 408 || error.status === 429) return true;
+  return error.status >= 500 && !error.reasonCode;
+}
+
+async function wait(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  await new Promise<void>((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, milliseconds);
+    signal?.addEventListener('abort', stop, { once: true });
   });
-  return (await parseResponse(response, z.object({ package: packageSchema }))).package;
+}
+
+/** One upload request. No answer at all becomes `NETWORK_ERROR`; an abort stays an abort. */
+async function uploadRequest<S extends z.ZodType>(
+  path: string,
+  token: string | null,
+  schema: S,
+  options: RequestInit,
+): Promise<z.output<S>> {
+  let response: Response;
+  try {
+    response = await authenticatedFetch(getBackupApiUrl(`/uploads${path}`), token, options);
+  } catch {
+    options.signal?.throwIfAborted();
+    throw new BackupApiError(0, undefined, NETWORK_ERROR);
+  }
+  return parseResponse(response, schema);
+}
+
+/** Only for requests the server accepts twice: get, part and complete. */
+async function withRetries<T>(
+  send: () => Promise<T>,
+  signal: AbortSignal | undefined,
+  onRetry: (attempt: number) => void,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await send();
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (attempt >= UPLOAD_TRIES || !(error instanceof BackupApiError) || !isRetryable(error)) throw error;
+      onRetry(attempt + 1);
+      await wait(RETRY_WAITS_MS[attempt - 1], signal);
+    }
+  }
+}
+
+async function readPart(file: File, start: number, size: number): Promise<{ bytes: ArrayBuffer; sha256: string }> {
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await file.slice(start, start + size).arrayBuffer();
+  } catch {
+    throw new BackupApiError(0, undefined, FILE_UNREADABLE);
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return { bytes, sha256: Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('') };
+}
+
+interface UploadRequest extends BackupUploadOptions {
+  token: string | null;
+  targetId: string;
+  file: File;
+}
+
+async function beginUpload({ token, targetId, file, signal, onSession }: UploadRequest): Promise<BackupUploadSession> {
+  // Not aborted on purpose: an aborted begin could leave a session whose id nobody knows.
+  const { upload } = await uploadRequest('', token, uploadEnvelopeSchema, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target_instance_id: targetId, bytes: file.size }),
+  });
+  onSession?.(upload);
+  signal?.throwIfAborted();
+  return upload;
+}
+
+/** Continues the session, or starts again from 0 when the server no longer has it. */
+async function resumeUpload(request: UploadRequest, sessionId: string): Promise<BackupUploadSession> {
+  const { token, signal, onProgress, onSession } = request;
+  try {
+    const { upload } = await withRetries(
+      () => uploadRequest(`/${encodeURIComponent(sessionId)}`, token, uploadEnvelopeSchema, { cache: 'no-store', signal }),
+      signal,
+      (attempt) => onProgress?.({ phase: 'retrying', attempt }),
+    );
+    return upload;
+  } catch (error) {
+    if (!(error instanceof BackupApiError) || error.status !== 404) throw error;
+    onSession?.(null);
+    return beginUpload(request);
+  }
+}
+
+async function sendMissingParts({ token, file, signal, onProgress }: UploadRequest, session: BackupUploadSession): Promise<void> {
+  let sentBytes = session.received_bytes;
+  onProgress?.({ phase: 'uploading', sentBytes, attempt: 1 });
+  while (sentBytes < file.size) {
+    const partNumber = Math.floor(sentBytes / session.part_size);
+    const start = partNumber * session.part_size;
+    const { bytes, sha256 } = await readPart(file, start, session.part_size);
+    await withRetries(
+      () => uploadRequest(`/${encodeURIComponent(session.id)}/parts/${partNumber}?sha256=${sha256}`, token, uploadEnvelopeSchema, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes,
+        signal,
+      }),
+      signal,
+      (attempt) => onProgress?.({ phase: 'retrying', sentBytes, attempt }),
+    );
+    sentBytes = start + bytes.byteLength;
+    onProgress?.({ phase: 'uploading', sentBytes, attempt: 1 });
+  }
+}
+
+/**
+ * Uploads a package in parts, because proxies in front of the API limit the size of one request: begin, one
+ * PUT per part in order, then complete. The server chooses the part size.
+ */
+export async function uploadBackupPackage(
+  token: string | null,
+  targetId: string,
+  file: File,
+  options: BackupUploadOptions = {},
+): Promise<BackupPackage> {
+  const { signal, onProgress, resume } = options;
+  const request = { ...options, token, targetId, file };
+  const session = resume ? await resumeUpload(request, resume) : await beginUpload(request);
+  await sendMissingParts(request, session);
+
+  const checking = (attempt: number) => onProgress?.({ phase: 'checking', sentBytes: file.size, attempt });
+  checking(1);
+  const completed = await withRetries(
+    () => uploadRequest(`/${encodeURIComponent(session.id)}/complete`, token, packageEnvelopeSchema, { method: 'POST', signal }),
+    signal,
+    checking,
+  );
+  return completed.package;
+}
+
+/** DELETE /backup/uploads/{id}: removes the parts and frees their reserved space at once. */
+export async function cancelBackupUpload(token: string | null, uploadId: string): Promise<void> {
+  const response = await authenticatedFetch(getBackupApiUrl(`/uploads/${encodeURIComponent(uploadId)}`), token, {
+    method: 'DELETE',
+  });
+  if (!response.ok) throw await failure(response);
 }
 
 /** POST /backup/preflight. A rejected verdict is a 200 body, not an error. */
