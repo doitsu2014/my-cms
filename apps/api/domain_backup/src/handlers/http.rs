@@ -1,11 +1,11 @@
 //! Axum adapter for the backup REST routes: read/create (IF-01..IF-04, IF-11; FN-05, FN-09),
-//! download (IF-05), upload, preflight and restore (IF-06..IF-08).
+//! download (IF-05), upload (whole or in parts), preflight and restore (IF-06..IF-08).
 
 use std::sync::Arc;
 
 use axum::body::{to_bytes, Body};
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -254,7 +254,11 @@ async fn authorization(
     mut request: Request<Body>,
     next: Next,
 ) -> Response {
-    let is_post = request.method() == axum::http::Method::POST;
+    // Every method that changes something must come from an allowed origin.
+    let changes_state = matches!(
+        *request.method(),
+        Method::POST | Method::PUT | Method::DELETE
+    );
     let actor = request.extensions().get::<AuthenticatedActor>().cloned();
     let allowed_origins = state
         .config_enabled()
@@ -271,7 +275,7 @@ async fn authorization(
     if let Err(error) = authorize_operation(
         actor.as_ref(),
         request.headers(),
-        is_post,
+        changes_state,
         transport,
         state.configured_port,
         &allowed_hosts,

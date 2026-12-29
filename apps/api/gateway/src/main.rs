@@ -345,19 +345,32 @@ impl IngressLimits {
 /// CFG-17: answer 408 with the backup error body once the inner service (authentication
 /// and the handler) takes longer than the limit. The inner future is dropped, which cancels
 /// its work. Slow header delivery is hyper's concern and happens before the router.
-/// `POST /backup/packages` is exempt: the upload handler enforces its own deadline
-/// (`BACKUP_UPLOAD_TIMEOUT_SECS`), which is longer than this limit by design.
+/// The two routes that carry package bytes are exempt: their handlers enforce their own
+/// deadline (`BACKUP_UPLOAD_TIMEOUT_SECS`), which is longer than this limit by design.
 async fn backup_request_timeout(
     State(limits): State<IngressLimits>,
     request: Request<Body>,
     next: Next,
 ) -> Response {
-    if request.method() == axum::http::Method::POST && request.uri().path() == "/backup/packages" {
+    if carries_package_bytes(request.method(), request.uri().path()) {
         return next.run(request).await;
     }
     match tokio::time::timeout(limits.request_timeout, next.run(request)).await {
         Ok(response) => response,
         Err(_) => domain_backup::domain::response::ingress_request_timeout().into_response(),
+    }
+}
+
+/// `POST /backup/packages` and `PUT /backup/uploads/{id}/parts/{n}`, exactly.
+fn carries_package_bytes(method: &axum::http::Method, path: &str) -> bool {
+    use axum::http::Method;
+    let segments: Vec<&str> = path.split('/').collect();
+    match (method, segments.as_slice()) {
+        (&Method::POST, ["", "backup", "packages"]) => true,
+        (&Method::PUT, ["", "backup", "uploads", id, "parts", n]) => {
+            !id.is_empty() && !n.is_empty()
+        }
+        _ => false,
     }
 }
 
@@ -1473,7 +1486,7 @@ mod tests {
     type CallCounter = Arc<std::sync::atomic::AtomicUsize>;
     type TokenCase<'a> = (&'a str, Vec<(&'a str, String)>, StatusCode);
 
-    /// Registers one counting GET/POST route per `(mount, path)`; the handler can be slow.
+    /// Registers one counting route for any method per `(mount, path)`; the handler can be slow.
     struct ProbeService {
         routes: Vec<(Mount, &'static str)>,
         calls: CallCounter,
@@ -1535,7 +1548,7 @@ mod tests {
                     };
                     RouteRegistration {
                         mount: *mount,
-                        router: Router::new().route(path, get(handler.clone()).post(handler)),
+                        router: Router::new().route(path, axum::routing::any(handler)),
                         prefix: "/wu10-probe",
                     }
                 })
@@ -1550,6 +1563,13 @@ mod tests {
                 (Mount::AdministratorIngress, "/backup/jobs"),
                 (Mount::AdministratorIngress, "/backup/jobs/{job_id}"),
                 (Mount::AdministratorIngress, "/backup/packages"),
+                (Mount::AdministratorIngress, "/backup/uploads"),
+                (Mount::AdministratorIngress, "/backup/uploads/{id}"),
+                (
+                    Mount::AdministratorIngress,
+                    "/backup/uploads/{id}/parts/{n}",
+                ),
+                (Mount::AdministratorIngress, "/backup/uploads/{id}/complete"),
             ],
             delay,
         );
@@ -1598,6 +1618,23 @@ mod tests {
             ("GET", "/backup/jobs"),
             ("POST", "/backup/jobs"),
             ("GET", "/backup/jobs/7b6f3a0e-5c1d-4f5e-9a39-0d6f6a7c1b11"),
+            ("POST", "/backup/uploads"),
+            (
+                "PUT",
+                "/backup/uploads/7b6f3a0e-5c1d-4f5e-9a39-0d6f6a7c1b11/parts/0",
+            ),
+            (
+                "GET",
+                "/backup/uploads/7b6f3a0e-5c1d-4f5e-9a39-0d6f6a7c1b11",
+            ),
+            (
+                "POST",
+                "/backup/uploads/7b6f3a0e-5c1d-4f5e-9a39-0d6f6a7c1b11/complete",
+            ),
+            (
+                "DELETE",
+                "/backup/uploads/7b6f3a0e-5c1d-4f5e-9a39-0d6f6a7c1b11",
+            ),
         ];
         for (method, uri) in targets {
             for (label, headers, expected) in &cases {
@@ -2002,6 +2039,61 @@ mod tests {
             1,
             "the handler was entered and then cut off"
         );
+    }
+
+    /// Only the part route of an upload in parts is exempt; its neighbours keep the limit.
+    #[tokio::test]
+    async fn backup_part_route_alone_is_exempt_from_the_ingress_request_timeout() {
+        let (services, _calls) = backup_probe(Duration::from_millis(400));
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let admin = cms_token(&conn, ADMIN_SUB).await;
+        let app = compose_for_test(&services, &ctx, short_limits(100, 16384));
+        for (method, uri, expected) in [
+            ("PUT", "/backup/uploads/u1/parts/0", StatusCode::OK),
+            (
+                "POST",
+                "/backup/uploads/u1/parts/0",
+                StatusCode::REQUEST_TIMEOUT,
+            ),
+            ("POST", "/backup/uploads", StatusCode::REQUEST_TIMEOUT),
+            ("GET", "/backup/uploads/u1", StatusCode::REQUEST_TIMEOUT),
+            ("PUT", "/backup/uploads/u1", StatusCode::REQUEST_TIMEOUT),
+            ("DELETE", "/backup/uploads/u1", StatusCode::REQUEST_TIMEOUT),
+            (
+                "POST",
+                "/backup/uploads/u1/complete",
+                StatusCode::REQUEST_TIMEOUT,
+            ),
+            ("PUT", "/backup/packages", StatusCode::REQUEST_TIMEOUT),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(request(method, uri, &[bearer(&admin)]))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {uri}");
+        }
+    }
+
+    #[test]
+    fn backup_package_byte_routes_are_matched_exactly() {
+        use axum::http::Method;
+        for path in [
+            "/backup/uploads/u/parts/",
+            "/backup/uploads//parts/0",
+            "/backup/uploads/u/parts/0/",
+            "/backup/uploads/u/parts/0/x",
+            "/x/backup/uploads/u/parts/0",
+            "/backup/uploads/u/complete",
+        ] {
+            assert!(!carries_package_bytes(&Method::PUT, path), "{path}");
+        }
+        assert!(carries_package_bytes(
+            &Method::PUT,
+            "/backup/uploads/u/parts/0"
+        ));
+        assert!(carries_package_bytes(&Method::POST, "/backup/packages"));
     }
 
     /// The upload route keeps its own deadline: the ingress timeout does not cut it off, while

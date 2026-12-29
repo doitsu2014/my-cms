@@ -12,6 +12,7 @@ use reqwest::{Method, StatusCode};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use secret_crypto::{KeyRing, MasterKey};
 use serde_json::{json, Value};
+use sha2::Digest;
 use test_helpers::{setup_test_space, ContainerAsyncPostgresEx, TestSpace};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -455,6 +456,42 @@ impl Gateway {
         body["package"]["id"].as_str().unwrap().to_owned()
     }
 
+    /// The same package through the routes for parts, with every answer collected.
+    async fn upload_in_parts(&mut self, package: &[u8]) -> String {
+        let begin = json!({ "target_instance_id": "local-1", "bytes": package.len() });
+        let (status, body) = self
+            .call(Method::POST, "/backup/uploads", Some(begin.clone()))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let cancelled = body["upload"]["id"].as_str().unwrap();
+        let uri = format!("/backup/uploads/{cancelled}");
+        let (status, body) = self.call(Method::DELETE, &uri, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+        let (_, body) = self
+            .call(Method::POST, "/backup/uploads", Some(begin))
+            .await;
+        let uri = format!("/backup/uploads/{}", body["upload"]["id"].as_str().unwrap());
+        let part_size = body["upload"]["part_size"].as_u64().unwrap() as usize;
+        for (n, part) in package.chunks(part_size).enumerate() {
+            let digest = sha2::Sha256::digest(part);
+            let digest: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+            let request = reqwest::Client::new()
+                .put(format!("{}{uri}/parts/{n}?sha256={digest}", self.base))
+                .header("content-type", "application/octet-stream")
+                .body(part.to_vec());
+            let (status, body) = self.send(request).await;
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        let state = self.get(&uri).await;
+        assert_eq!(state["upload"]["received_bytes"], package.len());
+        let uri = format!("{uri}/complete");
+        let (status, body) = self.call(Method::POST, &uri, None).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        body["package"]["id"].as_str().unwrap().to_owned()
+    }
+
     async fn assert_preflight_passes(&mut self, package_id: &str) {
         let request = json!({ "package_id": package_id, "target_instance_id": "local-1" });
         let (status, body) = self
@@ -481,7 +518,7 @@ impl Gateway {
 }
 
 /// A package as the CMS made it before the change, that fits the same target.
-fn old_package(key_id: &str, manifest: Value) -> Vec<u8> {
+fn old_package(key_id: &str, manifest: Value, dump: &[u8]) -> Vec<u8> {
     let like: Manifest = serde_json::from_value(manifest).unwrap();
     let ring = KeyRing::new(legacy_key(key_id, OLD_BACKUP_KEY), None).unwrap();
     let mut writer = PackageWriter::new(
@@ -491,7 +528,7 @@ fn old_package(key_id: &str, manifest: Value) -> Vec<u8> {
     )
     .unwrap();
     writer
-        .add_component("database", "database.dump.enc", b"old dump")
+        .add_component("database", "database.dump.enc", dump)
         .unwrap();
     let meta = ManifestMeta {
         created_at: like.created_at,
@@ -548,7 +585,8 @@ async fn two_old_keys_beside_the_new_one() {
         assert_eq!(key_id_of(&manifest), new_key_id());
         gateway.assert_preflight_passes(&new_package).await;
 
-        let old = gateway.upload(old_package(backup_id, manifest)).await;
+        let old = old_package(backup_id, manifest, b"old dump");
+        let old = gateway.upload(old).await;
         assert_eq!(key_id_of(&world.package_manifest(&old).await), backup_id);
         gateway.assert_preflight_passes(&old).await;
 
@@ -632,8 +670,12 @@ async fn marked_keys_never_leave_the_process() {
     let (job, package) = gateway.back_up().await;
     gateway.assert_preflight_passes(&package).await;
     let manifest = world.package_manifest(&package).await;
-    let old = gateway.upload(old_package("backup-key-1", manifest)).await;
-    gateway.assert_preflight_passes(&old).await;
+    // More than one part, so that a full 8 MiB part passes the whole gateway.
+    let old = old_package("backup-key-1", manifest, &vec![7; 9 << 20]);
+    let in_parts = gateway.upload_in_parts(&old).await;
+    gateway.assert_preflight_passes(&in_parts).await;
+    let whole = gateway.upload(old).await;
+    gateway.assert_preflight_passes(&whole).await;
     let (status, _) = gateway.save_provider_key(&world.stub).await;
     assert_eq!(status, StatusCode::OK);
     gateway.assert_provider_key_opens().await;

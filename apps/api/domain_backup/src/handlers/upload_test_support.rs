@@ -354,6 +354,16 @@ impl Rig {
         }
     }
 
+    /// Lose all sessions and do what the runtime does at start.
+    pub(crate) async fn restart(&mut self) {
+        self.files.uploads = Arc::default();
+        self.state = self.state.clone().with_files(self.files.clone());
+        self.app = app_from_state(self.state.clone());
+        let now = SystemClock.now();
+        self.reconciler.reconcile(2, now).await.expect("reconcile");
+        self.sweep_and_clean(now).await;
+    }
+
     pub(crate) fn conn(&self) -> &DatabaseConnection {
         &self.db.as_ref().expect("a database rig").conn
     }

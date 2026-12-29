@@ -2,18 +2,24 @@
 //! failure. Everything runs on in-memory stores except where a test says it needs PostgreSQL.
 
 use std::cell::RefCell;
-use std::io::Write;
+use std::io::{Read, Seek, Write};
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use chrono::Utc;
+use domain_interface::AuthenticatedActor;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use super::close_ended_sessions;
 use super::session::PART_SIZE;
-use crate::handlers::test_support::{builder, get, json_of, post_json, send};
+use crate::domain::config::BackupConfig;
+use crate::domain::instance::test_env;
+use crate::handlers::test_support::{
+    admin, app_from_state, builder, get, json_of, post_json, send,
+};
 use crate::handlers::upload_test_support::{stalled_body, whole_upload, Rig, TARGET};
 use crate::package::testkit;
 use crate::ports::allocation_store::AllocationState;
@@ -622,4 +628,195 @@ async fn failure_log_has_reason_id_and_bytes_only() {
         assert!(line.ends_with(&expected), "{line}");
     }
     assert!(!log.contains(CANARY), "{log}");
+}
+
+// ------------------------------------------------------------------ access (AC16)
+
+/// All five routes, each as a request that would work for its owner.
+fn all_routes(id: &str) -> Vec<Request<Body>> {
+    vec![
+        begin_request(TARGET, 3),
+        part_request(id, 0, &sha(b"abc"), b"abc".to_vec()),
+        get(&format!("/backup/uploads/{id}")),
+        complete_request(id),
+        cancel_request(id),
+    ]
+}
+
+async fn assert_all_forbidden(
+    app: &axum::Router,
+    id: &str,
+    reason: &str,
+    change: impl Fn(&mut Request<Body>),
+) {
+    for mut request in all_routes(id) {
+        let name = format!("{} {}", request.method(), request.uri());
+        change(&mut request);
+        let (status, body) = json_of(send(app, request).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{name}: {body}");
+        assert_eq!(body["reason_code"], reason, "{name}");
+    }
+}
+
+fn set(request: &mut Request<Body>, name: &'static str, value: &'static str) {
+    let value = axum::http::HeaderValue::from_static(value);
+    request.headers_mut().insert(name, value);
+}
+
+#[tokio::test]
+async fn uploads_access_needs_an_administrator_and_the_right_host() {
+    let rig = Rig::memory("access").await;
+    let id = rig.begin(3).await;
+    let missing_login = |r: &mut Request<Body>| {
+        r.extensions_mut().remove::<AuthenticatedActor>();
+    };
+    assert_all_forbidden(&rig.app, &id, "ROLE_REQUIRED", missing_login).await;
+    let writer = |r: &mut Request<Body>| {
+        r.extensions_mut().insert(AuthenticatedActor {
+            app_roles: vec!["my-headless-cms-writer".to_owned()],
+            ..admin()
+        });
+    };
+    assert_all_forbidden(&rig.app, &id, "ROLE_REQUIRED", writer).await;
+    let host = |r: &mut Request<Body>| set(r, "host", "evil.example.com");
+    assert_all_forbidden(&rig.app, &id, "HOST_NOT_ALLOWED", host).await;
+    assert_eq!(rig.received(&id).await, 0, "nothing changed");
+}
+
+#[tokio::test]
+async fn uploads_access_behind_a_proxy_needs_the_https_marker() {
+    let rig = Rig::memory("access-proxy").await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut env = test_env::env(dir.path(), rig.root(), &[(TARGET, "local")]);
+    let host = "cms-api.example.com";
+    env.insert("BACKUP_ALLOWED_HOSTS".to_owned(), host.to_owned());
+    let mut state = rig.state.clone();
+    state.config = BackupConfig::load(|name| env.get(name).cloned(), "0.0.0.0");
+    let app = app_from_state(state);
+
+    let plain = |r: &mut Request<Body>| set(r, "host", host);
+    assert_all_forbidden(&app, "any", "TLS_REQUIRED", plain).await;
+    let http = |r: &mut Request<Body>| {
+        set(r, "host", host);
+        set(r, "x-forwarded-proto", "http");
+    };
+    assert_all_forbidden(&app, "any", "TLS_REQUIRED", http).await;
+    let mut request = begin_request(TARGET, 3);
+    set(&mut request, "host", host);
+    set(&mut request, "x-forwarded-proto", "https");
+    assert_eq!(send(&app, request).await.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn uploads_access_refuses_a_foreign_origin_on_every_change() {
+    let rig = Rig::memory("access-origin").await;
+    let id = rig.begin(3).await;
+    for mut request in all_routes(&id) {
+        let name = format!("{} {}", request.method(), request.uri());
+        let changes_state = request.method() != Method::GET;
+        set(&mut request, "origin", "https://evil.example.com");
+        let (status, body) = rig.send(request).await;
+        if changes_state {
+            assert_refused(&(status, body), StatusCode::FORBIDDEN, "ORIGIN_NOT_ALLOWED");
+        } else {
+            assert_eq!(status, StatusCode::OK, "{name}: {body}");
+            assert_eq!(body["upload"]["received_bytes"], 0);
+        }
+    }
+    let mut request = part_request(&id, 0, &sha(b"abc"), b"abc".to_vec());
+    set(&mut request, "origin", "http://localhost:3002");
+    assert_eq!(rig.send(request).await.0, StatusCode::OK);
+}
+
+/// The same answer for another administrator's id, an unknown id and a malformed one.
+#[tokio::test]
+async fn uploads_access_hides_another_administrators_upload() {
+    let rig = Rig::memory("access-other").await;
+    let id = rig.begin(3).await;
+    let other = AuthenticatedActor {
+        user_id: "other-admin".to_owned(),
+        ..admin()
+    };
+    for id in [&id, &Uuid::new_v4().to_string(), "not-an-id"] {
+        for mut request in all_routes(id).into_iter().skip(1) {
+            request.extensions_mut().insert(other.clone());
+            assert_not_found(&rig.send(request).await);
+        }
+    }
+    // Two administrators upload side by side.
+    let mut request = begin_request(TARGET, 3);
+    request.extensions_mut().insert(other);
+    assert_eq!(rig.send(request).await.0, StatusCode::CREATED);
+    assert_eq!(rig.received(&id).await, 0);
+}
+
+// ------------------------------------------------------------------ the whole flow
+
+/// All bytes of a generated package.
+fn package_bytes(size: u64) -> Vec<u8> {
+    let mut file = testkit::package_of_size(size);
+    file.rewind().unwrap();
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+impl Rig {
+    async fn assert_preflight_passes(&self, package: &Value) {
+        let request = json!({ "package_id": package["id"], "target_instance_id": TARGET });
+        let request = post_json("/backup/preflight", &request.to_string());
+        let (status, body) = self.send(request).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["verdict"], "passed", "{body}");
+    }
+}
+
+/// AC14: cut in the middle of a part, resumed from the last whole part.
+#[tokio::test]
+#[ignore = "requires Docker for PostgreSQL testcontainer"]
+async fn resumed_upload_has_the_right_sha256_and_passes_preflight() {
+    let rig = Rig::database("resume").await;
+    let file = package_bytes(2 * PART_SIZE + 4321);
+    let parts: Vec<_> = file.chunks(PART_SIZE as usize).collect();
+    let id = rig.begin(file.len() as u64).await;
+    assert_eq!(rig.put(&id, 0, parts[0]).await.0, StatusCode::OK);
+    let cut = part_request(&id, 1, &sha(parts[1]), stalled_body(b"PK"));
+    let cut = tokio::time::timeout(Duration::from_millis(200), rig.send(cut)).await;
+    assert!(cut.is_err());
+
+    let received = rig.received(&id).await.as_u64().unwrap();
+    assert_eq!(received, PART_SIZE, "the last whole part");
+    for (n, part) in parts
+        .iter()
+        .enumerate()
+        .skip((received / PART_SIZE) as usize)
+    {
+        assert_eq!(rig.put(&id, n, part).await.0, StatusCode::OK);
+    }
+    let (status, body) = rig.complete(&id).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["package"]["sha256"], sha(&file));
+    assert_eq!(body["package"]["bytes"], file.len());
+    assert_eq!(rig.audit.count(AuditEventKind::PackageUploaded), 1);
+    rig.assert_preflight_passes(&body["package"]).await;
+}
+
+/// A restart loses the sessions, and its reconcile frees their space.
+#[tokio::test]
+#[ignore = "requires Docker for PostgreSQL testcontainer"]
+async fn after_restart_upload_starts_again() {
+    let mut rig = Rig::database("restart").await;
+    let file = testkit::sample_package();
+    let old = rig.send_all(&file).await;
+
+    rig.restart().await;
+    assert_not_found(&rig.status(&old).await);
+    assert_not_found(&rig.complete(&old).await);
+    assert!(rig.stored_files().is_empty(), "the old file is gone");
+
+    let new = rig.send_all(&file).await;
+    let (status, body) = rig.complete(&new).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["package"]["sha256"], sha(&file));
+    rig.assert_preflight_passes(&body["package"]).await;
 }
