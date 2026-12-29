@@ -1,0 +1,17 @@
+# Run 2: static configuration. Like the deployed Traefik, it sets no time limits, so the
+# defaults of the version under test apply.
+entryPoints:
+  web:
+    address: "127.0.0.1:${PROXY_PORT}"
+providers:
+  file:
+    filename: "${WORK_DIR}/traefik-routes.yaml"
+    watch: false
+log:
+  level: INFO
+accessLog:
+  filePath: "${WORK_DIR}/proxy-access.log"
+  format: json
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
