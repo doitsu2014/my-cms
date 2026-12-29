@@ -34,6 +34,7 @@ use crate::ports::audit::{AuditError, AuditEvent, AuditEventKind, AuditSink, SYS
 use crate::ports::fixture_storage::StorageKey;
 use crate::ports::job_store::{JobStore, ReasonCode, TransitionResult};
 use crate::ports::package_store::{NewPackage, PackageStore};
+use crate::ports::restore::RestoreAdapter;
 use crate::ports::retention_store::RetentionStore;
 use crate::test_db::{backup_test_db, BackupTestDb};
 
@@ -354,11 +355,28 @@ impl Rig {
         }
     }
 
+    fn rebuild_app(&mut self) {
+        self.state = self.state.clone().with_files(self.files.clone());
+        self.app = app_from_state(self.state.clone());
+    }
+
+    /// Preflight against `restore` instead of a scripted target.
+    pub(crate) fn use_restore(&mut self, restore: Arc<dyn RestoreAdapter>) {
+        self.files.restore = restore;
+        self.rebuild_app();
+    }
+
+    /// A succeeded backup job whose package can be downloaded; for a rig in memory.
+    pub(crate) fn seed_backup_job(&self, package: Uuid) -> Uuid {
+        self.ready
+            .store
+            .seed_succeeded_backup(TARGET, Some(package))
+    }
+
     /// Lose all sessions and do what the runtime does at start.
     pub(crate) async fn restart(&mut self) {
         self.files.uploads = Arc::default();
-        self.state = self.state.clone().with_files(self.files.clone());
-        self.app = app_from_state(self.state.clone());
+        self.rebuild_app();
         let now = SystemClock.now();
         self.reconciler.reconcile(2, now).await.expect("reconcile");
         self.sweep_and_clean(now).await;

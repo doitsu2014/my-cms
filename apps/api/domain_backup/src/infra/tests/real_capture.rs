@@ -57,8 +57,13 @@ pub(super) fn stack() -> Option<Stack> {
 }
 
 pub(super) fn registry(stack: &Stack) -> InstanceRegistry {
+    registry_as(stack, "it")
+}
+
+/// The stack under the instance id `id`.
+pub(super) fn registry_as(stack: &Stack, id: &str) -> InstanceRegistry {
     InstanceRegistry::from_defs(&[InstanceDef {
-        id: "it".into(),
+        id: id.into(),
         label: "Integration".into(),
         environment: Environment::Local,
         secrets: InstanceSecrets {

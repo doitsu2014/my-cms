@@ -90,7 +90,7 @@ impl Rig {
         self.send(get(&format!("/backup/uploads/{id}"))).await
     }
 
-    async fn complete(&self, id: &str) -> Answer {
+    pub(crate) async fn complete(&self, id: &str) -> Answer {
         self.send(complete_request(id)).await
     }
 
@@ -99,7 +99,7 @@ impl Rig {
     }
 
     /// Begin and send every part.
-    async fn send_all(&self, file: &[u8]) -> String {
+    pub(crate) async fn send_all(&self, file: &[u8]) -> String {
         let id = self.begin(file.len() as u64).await;
         for (n, part) in file.chunks(PART_SIZE as usize).enumerate() {
             let (status, body) = self.put(&id, n, part).await;
@@ -762,7 +762,7 @@ fn package_bytes(size: u64) -> Vec<u8> {
 }
 
 impl Rig {
-    async fn assert_preflight_passes(&self, package: &Value) {
+    pub(crate) async fn assert_preflight_passes(&self, package: &Value) {
         let request = json!({ "package_id": package["id"], "target_instance_id": TARGET });
         let request = post_json("/backup/preflight", &request.to_string());
         let (status, body) = self.send(request).await;
