@@ -31,8 +31,9 @@ const OLD_BACKUP_KEY: &[u8; 32] = b"MARKED-OLD-BACKUP-KEY-0123456789";
 const OLD_AI_KEY: &[u8; 32] = b"MARKED-OLD-AI-KEY-0123456789abcd";
 
 /// Settings a developer's shell could carry into the child process.
-const KEY_SETTINGS: [&str; 7] = [
+const KEY_SETTINGS: [&str; 8] = [
     "CMS_ENCRYPTION_KEY_FILE",
+    "CMS_PREVIOUS_ENCRYPTION_KEY_FILE",
     "BACKUP_ENCRYPTION_KEY_FILE",
     "BACKUP_ENCRYPTION_KEY_ID",
     "AI_ENCRYPTION_KEY_FILE",
@@ -327,6 +328,14 @@ async fn stub() -> MockServer {
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({ "data": [{ "id": "gpt-test" }] })),
         )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .and(header("authorization", format!("Bearer {PROVIDER_KEY}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{ "message": { "content": "A suggested sentence." } }],
+        })))
         .mount(&server)
         .await;
     server
@@ -679,6 +688,21 @@ async fn marked_keys_never_leave_the_process() {
     let (status, _) = gateway.save_provider_key(&world.stub).await;
     assert_eq!(status, StatusCode::OK);
     gateway.assert_provider_key_opens().await;
+    let suggestion = json!({
+        "field": "article_body", "contextBefore": "Some text.", "draftConsent": true,
+    });
+    let (status, body) = gateway
+        .call(Method::POST, "/ai/suggestions", Some(suggestion))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Refused: a real restore would replace the tables of the CMS under test.
+    let restore = json!({
+        "package_id": package, "target_instance_id": "local-1", "confirm_target": "other",
+    });
+    let (status, body) = gateway
+        .call(Method::POST, "/backup/restore", Some(restore))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     for uri in [
         "/backup/status",
         "/backup/instances",

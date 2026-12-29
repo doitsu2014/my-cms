@@ -5,7 +5,7 @@ use super::alloc_support::{afx, audit_rows_total, expires, raw_alloc, seed_alloc
 use super::lifecycle_support::{after, life_rig};
 use super::support::{count, exec, seed, t0, Seed};
 use crate::domain::status::BackupJobStatus;
-use crate::handlers::test_support::{assert_error, post_json};
+use crate::handlers::test_support::{assert_error, get, post_json};
 use crate::handlers::upload_test_support::{stalled_body, whole_upload, Rig, TARGET};
 use crate::package::testkit;
 use crate::ports::allocation_store::{AllocationError, AllocationState, AllocationStore};
@@ -141,6 +141,17 @@ async fn failed_audit_leaves_no_usable_package() {
         "NotFound",
         "PACKAGE_NOT_FOUND",
         "preflight",
+    );
+    let (status, jobs) = rig.send(get("/backup/jobs")).await;
+    assert_eq!(status, StatusCode::OK, "{jobs}");
+    assert!(!jobs.to_string().contains(&id.to_string()), "{jobs}");
+    let download = rig.send(get(&format!("/backup/jobs/{id}/download"))).await;
+    assert_error(
+        &download,
+        StatusCode::NOT_FOUND,
+        "NotFound",
+        "JOB_NOT_FOUND",
+        "download",
     );
 }
 

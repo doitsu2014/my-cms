@@ -1218,6 +1218,11 @@ async fn key_unavailable_refuses_jobs_and_uploads_and_writes_no_row() {
             "application/zip",
             crate::package::testkit::sample_package(),
         ),
+        (
+            "/backup/uploads",
+            "application/json",
+            br#"{"target_instance_id":"local-1","bytes":10}"#.to_vec(),
+        ),
     ] {
         let refused = Request::builder()
             .method("POST")

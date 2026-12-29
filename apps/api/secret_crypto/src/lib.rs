@@ -592,15 +592,22 @@ mod tests {
         assert_eq!(ring.opening.keys, [key_a(), key_b()]);
     }
 
+    fn other_key_with_id_a() -> MasterKey {
+        MasterKey::from_base64("key-a", KEY_B_B64).expect("other bytes")
+    }
+
     #[test]
     fn same_id_other_bytes_is_a_conflict() {
-        let other = || MasterKey::from_base64("key-a", KEY_B_B64).expect("other bytes");
         assert_eq!(
-            KeyRing::new(key_a(), Some(other())).expect_err("active and previous"),
+            KeySet::new([key_a(), other_key_with_id_a()]).expect_err("two read-only keys"),
             CryptoError::KeyIdConflict
         );
+    }
+
+    #[test]
+    fn key_ring_rejects_duplicate_key_ids() {
         assert_eq!(
-            KeySet::new([key_a(), other()]).expect_err("two read-only keys"),
+            KeyRing::new(key_a(), Some(other_key_with_id_a())).expect_err("active and previous"),
             CryptoError::KeyIdConflict
         );
     }
