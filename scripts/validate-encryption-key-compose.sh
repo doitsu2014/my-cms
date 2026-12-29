@@ -177,7 +177,9 @@ check 'gives the API the local key file path' "$local_test" "$(api_setting CMS_E
 check 'has no old key setting' "$local_test" "$old_settings" ''
 
 echo '== Documents'
-old_settings_are_marked "$env_example"
+for document in "$env_example" "$repo_root/README.md" "$repo_root/deployments/docker-swarm/README.md"; do
+  old_settings_are_marked "$document"
+done
 
 if ((failures > 0)); then
   printf 'encryption-key-compose: %d check(s) failed\n' "$failures"
