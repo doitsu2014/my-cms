@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::io::{Read, Seek, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
@@ -819,4 +819,52 @@ async fn after_restart_upload_starts_again() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["package"]["sha256"], sha(&file));
     rig.assert_preflight_passes(&body["package"]).await;
+}
+
+/// AC12: a package of exactly 256 MiB, in 32 parts, then preflight inside the request limit.
+/// The time counts only in a release build, because hashing is slow without optimisation.
+#[tokio::test]
+#[ignore = "requires Docker for PostgreSQL testcontainer; writes about 512 MiB of temporary files"]
+async fn package_at_the_limit_uploads_and_preflights_in_time() {
+    const LIMIT: u64 = 268_435_456;
+    let rig = Rig::database("limit").await;
+    let too_large = rig.send(begin_request(TARGET, LIMIT + 1)).await;
+    assert_refused(
+        &too_large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "PAYLOAD_TOO_LARGE",
+    );
+
+    let mut file = testkit::package_of_size(LIMIT);
+    file.rewind().unwrap();
+    let started = Instant::now();
+    let id = rig.begin(LIMIT).await;
+    let mut whole = Sha256::new();
+    let mut part = vec![0; PART_SIZE as usize];
+    for n in 0..32 {
+        file.read_exact(&mut part).unwrap();
+        whole.update(&part);
+        let (status, body) = rig.put(&id, n, &part).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let uploaded = started.elapsed();
+    let started = Instant::now();
+    let (status, body) = rig.complete(&id).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let completed = started.elapsed();
+    assert_eq!(body["package"]["bytes"], LIMIT);
+    assert_eq!(body["package"]["sha256"], hex::encode(whole.finalize()));
+
+    let started = Instant::now();
+    rig.assert_preflight_passes(&body["package"]).await;
+    let preflight = started.elapsed();
+    println!(
+        "{LIMIT} bytes in 32 parts: upload {uploaded:?}, complete {completed:?}, \
+         preflight {preflight:?}, optimised build: {}",
+        !cfg!(debug_assertions)
+    );
+    if !cfg!(debug_assertions) {
+        assert!(preflight < Duration::from_secs(30), "{preflight:?}");
+        assert!(completed < Duration::from_secs(30), "{completed:?}");
+    }
 }
