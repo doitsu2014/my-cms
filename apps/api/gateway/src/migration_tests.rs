@@ -17,12 +17,7 @@ use test_helpers::{setup_test_space_with_pgvector, TestSpaceWithPgVector};
 /// run the posts migrator as a side effect, and the shared helper's readiness
 /// check can fire during PostgreSQL's init restart, so retry briefly.
 pub(crate) async fn connect_untouched(space: &TestSpaceWithPgVector) -> DatabaseConnection {
-    let port = space
-        .postgres
-        .get_host_port_ipv4(5432)
-        .await
-        .expect("postgres port");
-    let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+    let url = space.postgres.database_url().await;
     let mut last_error = String::new();
     for _ in 0..60 {
         match Database::connect(&url).await {

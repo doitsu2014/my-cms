@@ -28,12 +28,33 @@ mod tests {
     const KEY_A: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 
     struct TestDb {
-        _container: testcontainers::ContainerAsync<Postgres>,
+        _container: Option<testcontainers::ContainerAsync<Postgres>>,
         conn: DatabaseConnection,
         url: String,
     }
 
-    async fn setup() -> TestDb {
+    /// Creates a uniquely named database on the server in `MY_CMS_TEST_PG_URL` (for machines
+    /// without Docker); `None` when the variable is not set, so a container is started instead.
+    async fn new_external_database() -> Option<String> {
+        let server = std::env::var("MY_CMS_TEST_PG_URL").ok()?;
+        let server = server.trim_end_matches('/');
+        let name = format!("test_ai_{}", uuid::Uuid::new_v4().simple());
+        let admin = Database::connect(format!("{server}/postgres"))
+            .await
+            .expect("external test PostgreSQL");
+        admin
+            .execute_unprepared(&format!("CREATE DATABASE {name}"))
+            .await
+            .expect("create test database");
+        admin.close().await.expect("close admin connection");
+        Some(format!("{server}/{name}"))
+    }
+
+    /// The database to use and, when Docker provides it, its container.
+    async fn start_postgres() -> (Option<testcontainers::ContainerAsync<Postgres>>, String) {
+        if let Some(url) = new_external_database().await {
+            return (None, url);
+        }
         let postgres = Postgres::default()
             .start()
             .await
@@ -43,6 +64,11 @@ mod tests {
             .await
             .expect("postgres port");
         let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+        (Some(postgres), url)
+    }
+
+    async fn setup() -> TestDb {
+        let (postgres, url) = start_postgres().await;
         let conn = Database::connect(&url).await.expect("postgres connection");
         migrations_cli::run(&conn).await.expect("ai migrations");
         TestDb {
