@@ -30,6 +30,7 @@ use crate::ports::job_store::{
     AcceptResult, Components, IdemRecord, JobRow, JobStore, NewJob, ReasonCode, StoreError,
     TransitionResult,
 };
+use crate::ports::package_store::NewPackage;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
@@ -1051,6 +1052,15 @@ impl AllocationStore for StaleAllocs {
     }
     async fn mark_written(&self, id: Uuid, ver: i64) -> Result<(), AllocationError> {
         self.inner.mark_written(id, ver).await
+    }
+    async fn mark_uploaded(
+        &self,
+        id: Uuid,
+        ver: i64,
+        package: NewPackage,
+        audit: AuditEvent,
+    ) -> Result<(), AllocationError> {
+        self.inner.mark_uploaded(id, ver, package, audit).await
     }
     async fn release(&self, id: Uuid, ver: i64) -> Result<(), AllocationError> {
         self.inner.release(id, ver).await

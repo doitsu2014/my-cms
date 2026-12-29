@@ -208,6 +208,16 @@ impl AllocationStore for IdleAllocs {
         self.note("mark_written");
         Err(AllocationError::Persistence)
     }
+    async fn mark_uploaded(
+        &self,
+        _id: uuid::Uuid,
+        _ver: i64,
+        _package: crate::ports::package_store::NewPackage,
+        _audit: AuditEvent,
+    ) -> Result<(), AllocationError> {
+        self.note("mark_uploaded");
+        Err(AllocationError::Persistence)
+    }
     async fn release(&self, _id: uuid::Uuid, _ver: i64) -> Result<(), AllocationError> {
         self.note("release");
         Err(AllocationError::Persistence)
@@ -263,7 +273,7 @@ impl AllocationStore for IdleAllocs {
 
 /// Retention double: the preview and denial paths must never purge anything.
 #[derive(Debug)]
-struct NoRetention;
+pub(crate) struct NoRetention;
 
 #[async_trait]
 impl RetentionStore for NoRetention {

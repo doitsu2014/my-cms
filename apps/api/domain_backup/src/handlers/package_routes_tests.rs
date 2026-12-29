@@ -39,9 +39,10 @@ struct H {
 
 async fn harness_with(tag: &str, audit: Arc<SpyAudit>, instances: &[(&str, &str)]) -> H {
     let ready = ready_offline_with(tag, audit.clone(), instances).await;
-    let allocs = MemAllocStore::new(ready.log.clone());
-    let storage = Arc::new(FsFixtureStorage::open(&ready.root, allocs.clone()).unwrap());
     let packages = MemPackageStore::new();
+    let allocs =
+        MemAllocStore::new(ready.log.clone()).with_uploads(packages.clone(), audit.clone());
+    let storage = Arc::new(FsFixtureStorage::open(&ready.root, allocs.clone()).unwrap());
     let restore = ScriptedRestore::new(vec![]);
     let files = Files {
         storage: storage.clone(),
@@ -343,16 +344,9 @@ async fn upload_rejects_unsafe_packages_with_a_reason_and_releases_the_allocatio
         h.packages.all().is_empty(),
         "a rejected upload leaves no package row"
     );
-    let released = h
-        .allocs
-        .all()
-        .into_iter()
-        .filter(|a| a.state == AllocationState::ReleasePending)
-        .count();
-    assert_eq!(released, 3);
-    assert!(kinds(&h)
-        .iter()
-        .all(|k| *k == AuditEventKind::PreflightRejected));
+    let states: Vec<_> = h.allocs.all().into_iter().map(|a| a.state).collect();
+    assert_eq!(states, vec![AllocationState::Deleted; 3], "freed at once");
+    assert_eq!(kinds(&h), vec![AuditEventKind::PreflightRejected; 3]);
 }
 
 #[tokio::test]

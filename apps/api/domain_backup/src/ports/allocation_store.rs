@@ -12,8 +12,10 @@ use std::time::Duration;
 use thiserror::Error;
 use uuid::Uuid;
 
+use super::audit::AuditEvent;
 use super::fixture_storage::StorageKey;
 use super::job_store::{ReasonCode, TransitionResult};
+use super::package_store::NewPackage;
 use crate::domain::status::BackupJobStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -161,6 +163,17 @@ pub trait AllocationStore: Send + Sync {
     ) -> Result<(), AllocationError> {
         self.mark_written(id, ver).await
     }
+    /// Finish an upload in one transaction: `registered -> written` on `state_version`, with the
+    /// size and expiry of `package`, the package row and its audit row. Any failure leaves the
+    /// row `registered` and no package. After `StoreUnavailable` the outcome is unknown (the
+    /// commit answer may be lost), so look up `package.id` before trying again.
+    async fn mark_uploaded(
+        &self,
+        id: Uuid,
+        ver: i64,
+        package: NewPackage,
+        audit: AuditEvent,
+    ) -> Result<(), AllocationError>;
     /// Conditional `registered|written -> release_pending`.
     async fn release(&self, id: Uuid, ver: i64) -> Result<(), AllocationError>;
     /// Conditional `release_pending|orphan_discovered(after grace) -> deleting`, with

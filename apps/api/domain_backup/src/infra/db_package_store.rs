@@ -1,7 +1,9 @@
 //! PostgreSQL adapter for `PackageStore` (R5, R7, R8). Plain parameterised SQL.
 
 use async_trait::async_trait;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, QueryResult, Statement, Value};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, QueryResult, Statement, Value,
+};
 use uuid::Uuid;
 
 use super::db_job_store::map_db;
@@ -63,30 +65,38 @@ fn row(r: &QueryResult) -> Result<PackageRow, StoreError> {
     })
 }
 
+/// One package row, on a connection or inside the caller's transaction.
+pub(super) async fn insert_package(
+    conn: &impl ConnectionTrait,
+    p: NewPackage,
+) -> Result<(), DbErr> {
+    conn.execute(pg(
+        "INSERT INTO backup_packages (id, kind, instance_id, actor_sub, job_id, \
+         allocation_id, sha256, bytes, manifest, created_at, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        vec![
+            p.id.into(),
+            p.kind.as_str().into(),
+            p.instance_id.into(),
+            p.actor_sub.into(),
+            p.job_id.into(),
+            p.allocation_id.into(),
+            p.sha256.into(),
+            p.bytes.into(),
+            p.manifest.into(),
+            p.created_at.into(),
+            p.expires_at.into(),
+        ],
+    ))
+    .await
+    .map(|_| ())
+}
+
 #[async_trait]
 impl PackageStore for DbPackageStore {
-    async fn insert(&self, p: NewPackage) -> Result<(), StoreError> {
-        self.conn
-            .execute(pg(
-                "INSERT INTO backup_packages (id, kind, instance_id, actor_sub, job_id, \
-                 allocation_id, sha256, bytes, manifest, created_at, expires_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-                vec![
-                    p.id.into(),
-                    p.kind.as_str().into(),
-                    p.instance_id.into(),
-                    p.actor_sub.into(),
-                    p.job_id.into(),
-                    p.allocation_id.into(),
-                    p.sha256.into(),
-                    p.bytes.into(),
-                    p.manifest.into(),
-                    p.created_at.into(),
-                    p.expires_at.into(),
-                ],
-            ))
+    async fn insert(&self, package: NewPackage) -> Result<(), StoreError> {
+        insert_package(&self.conn, package)
             .await
-            .map(|_| ())
             .map_err(|e| map_db(&e))
     }
 

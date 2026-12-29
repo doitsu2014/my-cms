@@ -14,4 +14,7 @@ pub(crate) mod support;
 pub(crate) mod test_support;
 
 #[cfg(test)]
+pub(crate) mod upload_test_support;
+
+#[cfg(test)]
 mod package_routes_tests;

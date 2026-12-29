@@ -34,6 +34,7 @@ use crate::ports::job_store::{
     StoreError, TransitionResult,
 };
 use crate::ports::namespace_lock::NamespaceLock;
+use crate::ports::package_store::NewPackage;
 use crate::ports::retention_store::{PurgeReport, RetentionStore};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
@@ -272,6 +273,16 @@ impl AllocationStore for GuardAllocs {
     async fn mark_written(&self, id: Uuid, ver: i64) -> Result<(), AllocationError> {
         self.gate("allocs.mark_written")?;
         self.inner.mark_written(id, ver).await
+    }
+    async fn mark_uploaded(
+        &self,
+        id: Uuid,
+        ver: i64,
+        package: NewPackage,
+        audit: AuditEvent,
+    ) -> Result<(), AllocationError> {
+        self.gate("allocs.mark_uploaded")?;
+        self.inner.mark_uploaded(id, ver, package, audit).await
     }
     async fn release(&self, id: Uuid, ver: i64) -> Result<(), AllocationError> {
         self.gate("allocs.release")?;
