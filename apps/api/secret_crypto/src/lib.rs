@@ -9,6 +9,8 @@
 #![deny(unsafe_code)]
 #![warn(missing_debug_implementations)]
 
+pub mod settings;
+
 use std::path::Path;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
