@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "b383539d-1af3-5c66-9539-b7ca402139a6",
     "name": "D Tech - My Cms - Backup and restore",
-    "description": "Round trip of the backup and restore feature against an API on localhost (docs/features/backup-restore.md): create a backup, download it, preflight and restore the package that backup created, then the negative cases. No local file is needed.\n\nSetup\n- Start the local Supabase stack and run the API with HOST=127.0.0.1 and BACKUP_ENABLED=true (loopback transport), with the allowed instances in the `backup_instances` secret. Requests send `Host: localhost:8989` and no `Origin`, as the loopback policy requires. Through a proxy (HOST=0.0.0.0) the policy also needs an allowed Host and `X-Forwarded-Proto: https` from the proxy; this collection does not send that.\n- `admin_token` is the Supabase JWT of an administrator; `non_admin_token` is a JWT of a non-admin user (only for the 403 case). `source_instance_id` and `target_instance_id` default to `local` (ids from GET /backup/instances; use a local or staging target, never production).\n- The restore REPLACES the data of the target instance.\n\nRun (from the repository root, nothing else to prepare):\n  postman collection run docs/postman_collection/my-cms-backup.postman_collection.json --env-var \"admin_token=$ADMIN_TOKEN\" --env-var \"non_admin_token=$USER_TOKEN\"\nAdd `--env-var \"source_instance_id=<id>\" --env-var \"target_instance_id=<id>\"` to use other instances.\n\nUpload (POST /backup/packages) is not in this collection, because a ZIP is sealed with the install's own key and a Postman script cannot save the downloaded bytes to a file. Exercise it through the admin UI or curl (docs/development/backup-restore-drill.md).\n\nRun order: top to bottom (folder 1, then folder 2). The two poll requests re-send themselves until the job is terminal.",
+    "description": "Round trip of the backup and restore feature against an API on localhost (docs/features/backup-restore.md): create a backup, download it, preflight and restore the package that backup created, then the negative cases and the rules of an upload in parts. No local file is needed.\n\nSetup\n- Start the local Supabase stack and run the API with HOST=127.0.0.1 and BACKUP_ENABLED=true (loopback transport), with the allowed instances in the `backup_instances` secret. Requests send `Host: localhost:8989` and no `Origin`, as the loopback policy requires. Through a proxy (HOST=0.0.0.0) the policy also needs an allowed Host and `X-Forwarded-Proto: https` from the proxy; this collection does not send that.\n- `admin_token` is the Supabase JWT of an administrator; `non_admin_token` is a JWT of a non-admin user (only for the 403 case). `source_instance_id` and `target_instance_id` default to `local` (ids from GET /backup/instances; use a local or staging target, never production).\n- The restore REPLACES the data of the target instance.\n\nRun (from the repository root, nothing else to prepare):\n  postman collection run docs/postman_collection/my-cms-backup.postman_collection.json --env-var \"admin_token=$ADMIN_TOKEN\" --env-var \"non_admin_token=$USER_TOKEN\"\nAdd `--env-var \"source_instance_id=<id>\" --env-var \"target_instance_id=<id>\"` to use other instances.\n\nFolder 3 checks the rules of an upload in parts (POST /backup/uploads) with a few bytes of text, then cancels it. It ends an upload that this administrator has running. The upload of a real package is not in this collection, because a ZIP is sealed with the install's own key and a Postman script cannot save the downloaded bytes to a file. Exercise it through the admin UI, or in one request with curl and POST /backup/packages (docs/development/backup-restore-drill.md).\n\nRun order: top to bottom (folder 1, then folder 2, then folder 3). The two poll requests re-send themselves until the job is terminal.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -31,7 +31,7 @@
                 "status"
               ]
             },
-            "description": "Reports whether backup is enabled. A disabled backup shows disabled_reason (NOT_CONFIGURED, INVALID_CONFIG)."
+            "description": "Reports whether backup is enabled. A disabled backup shows disabled_reason (NOT_CONFIGURED, INVALID_CONFIG, KEY_UNAVAILABLE)."
           },
           "response": [],
           "event": [
@@ -359,7 +359,7 @@
                 "download"
               ]
             },
-            "description": "Streams the encrypted ZIP of the backup created above and checks the headers and the ZIP signature. The collection does not save it: the next steps preflight and restore the package the backup created (`package_id`), so no file on disk is needed. Upload (POST /backup/packages) is not part of this collection; exercise it through the admin UI or curl, see docs/development/backup-restore-drill.md."
+            "description": "Streams the encrypted ZIP of the backup created above and checks the headers and the ZIP signature. The collection does not save it: the next steps preflight and restore the package the backup created (`package_id`), so no file on disk is needed. The upload of a real package is not part of this collection; exercise it through the admin UI or curl, see docs/development/backup-restore-drill.md."
           },
           "response": [],
           "event": [
@@ -1008,6 +1008,397 @@
           ]
         }
       ]
+    },
+    {
+      "name": "3 Upload in parts (no package, cancelled at the end)",
+      "item": [
+        {
+          "name": "POST /backup/uploads - empty file (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/uploads",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "uploads"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"target_instance_id\": \"{{target_instance_id}}\",\n    \"bytes\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "An upload of 0 bytes is refused before anything is reserved."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 400 UPLOAD_EMPTY', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().reason_code).to.eql('UPLOAD_EMPTY'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /backup/uploads",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/uploads",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "uploads"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"target_instance_id\": \"{{target_instance_id}}\",\n    \"bytes\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Reserves exactly `bytes` for at most 2 hours. One upload per administrator: a new one ends the old one."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "const upload = pm.response.json().upload;",
+                  "pm.test('nothing received yet', () => { pm.expect(upload.bytes).to.eql(5); pm.expect(upload.received_bytes).to.eql(0); pm.expect(upload.part_size).to.be.above(0); });",
+                  "pm.collectionVariables.set('upload_id', upload.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /backup/uploads/{id}/complete - bytes missing (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/uploads/{{upload_id}}/complete",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "uploads",
+                "{{upload_id}}",
+                "complete"
+              ]
+            },
+            "description": "All bytes must be there before the package is checked."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 409 UPLOAD_INCOMPLETE', () => { pm.response.to.have.status(409); pm.expect(pm.response.json().reason_code).to.eql('UPLOAD_INCOMPLETE'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PUT /backup/uploads/{id}/parts/0 - wrong checksum (422)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/octet-stream",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/uploads/{{upload_id}}/parts/0?sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "uploads",
+                "{{upload_id}}",
+                "parts",
+                "0"
+              ],
+              "query": [
+                {
+                  "key": "sha256",
+                  "value": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "hellO",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            },
+            "description": "A refused part changes nothing."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 422 PART_CHECKSUM_MISMATCH', () => { pm.response.to.have.status(422); pm.expect(pm.response.json().reason_code).to.eql('PART_CHECKSUM_MISMATCH'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PUT /backup/uploads/{id}/parts/0",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/octet-stream",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/uploads/{{upload_id}}/parts/0?sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "uploads",
+                "{{upload_id}}",
+                "parts",
+                "0"
+              ],
+              "query": [
+                {
+                  "key": "sha256",
+                  "value": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "hello",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            },
+            "description": "Raw bytes. `sha256` is the SHA-256 of the part, in hex. Parts count from 0 and are sent in order."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 200, part stored', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().upload.received_bytes).to.eql(5); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/uploads/{id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/uploads/{{upload_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "uploads",
+                "{{upload_id}}"
+              ]
+            },
+            "description": "Used to resume: continue at `received_bytes`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 200, received bytes', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().upload.received_bytes).to.eql(5); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /backup/uploads/{id}",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/uploads/{{upload_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "uploads",
+                "{{upload_id}}"
+              ]
+            },
+            "description": "Cancels the upload. The file and its reserved space are freed at once."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /backup/uploads/{id} - after cancel (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Host",
+                "value": "{{host_header}}",
+                "type": "text",
+                "description": "Loopback transport: Host must be exactly localhost:8989. Send no Origin header."
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/backup/uploads/{{upload_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "backup",
+                "uploads",
+                "{{upload_id}}"
+              ]
+            },
+            "description": "The same answer as for an unknown or expired upload, or one of another administrator."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "packages": {},
+                "exec": [
+                  "pm.test('status 404 UPLOAD_NOT_FOUND', () => { pm.response.to.have.status(404); pm.expect(pm.response.json().reason_code).to.eql('UPLOAD_NOT_FOUND'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ],
   "auth": {
@@ -1063,6 +1454,11 @@
     },
     {
       "key": "restore_job_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "upload_id",
       "value": "",
       "type": "string"
     }

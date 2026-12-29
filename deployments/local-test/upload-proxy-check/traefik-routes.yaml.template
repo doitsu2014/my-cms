@@ -1,0 +1,24 @@
+# Run 2: routes. As in the deployment, no buffering middleware is on the API routes.
+http:
+  routers:
+    api:
+      rule: "PathPrefix(`/backup/`) || PathPrefix(`/oauth/`) || PathPrefix(`/posts/`)"
+      priority: 100
+      entryPoints: [web]
+      service: api
+    web:
+      rule: "PathPrefix(`/`)"
+      priority: 1
+      entryPoints: [web]
+      service: web
+  services:
+    api:
+      loadBalancer:
+        # The API listens on loopback and accepts only its own name.
+        passHostHeader: false
+        servers:
+          - url: "http://127.0.0.1:${API_PORT}"
+    web:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:${WEB_PORT}"

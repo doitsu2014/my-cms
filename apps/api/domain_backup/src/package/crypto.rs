@@ -9,6 +9,7 @@ use ring::{
     aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN},
     rand::{SecureRandom, SystemRandom},
 };
+use secret_crypto::{KeySet, MasterKey};
 use uuid::Uuid;
 
 const KEY_LEN: usize = 32;
@@ -26,46 +27,6 @@ pub enum CryptoError {
     Malformed,
     #[error("random source failure")]
     Random,
-}
-
-/// The long-lived key that wraps each package's data key. Never serialized, never logged.
-// ponytail: key bytes are not zeroized on drop (no unsafe, no zeroize dep); add `zeroize` if
-// the threat model includes memory disclosure of the running process.
-#[derive(Clone)]
-pub struct MasterKey {
-    key_id: String,
-    bytes: [u8; KEY_LEN],
-}
-
-impl std::fmt::Debug for MasterKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MasterKey")
-            .field("key_id", &self.key_id)
-            .field("bytes", &"<redacted>")
-            .finish()
-    }
-}
-
-impl MasterKey {
-    /// `b64` is standard base64 of exactly 32 bytes. `key_id` must be non-empty and must not
-    /// contain `|` (it is part of the wrap AAD, which uses `|` as the separator).
-    pub fn from_base64(key_id: &str, b64: &str) -> Result<Self, CryptoError> {
-        if key_id.is_empty() || key_id.contains('|') {
-            return Err(CryptoError::InvalidKey);
-        }
-        let raw = STANDARD
-            .decode(b64.as_bytes())
-            .map_err(|_| CryptoError::InvalidKey)?;
-        let bytes: [u8; KEY_LEN] = raw.try_into().map_err(|_| CryptoError::InvalidKey)?;
-        Ok(Self {
-            key_id: key_id.to_owned(),
-            bytes,
-        })
-    }
-
-    pub fn key_id(&self) -> &str {
-        &self.key_id
-    }
 }
 
 /// The fresh per-package key that encrypts entries and tags the manifest.
@@ -140,23 +101,30 @@ pub fn wrap_key(
     package_id: Uuid,
     key: &DataKey,
 ) -> Result<String, CryptoError> {
-    let sealed = aead_seal(&master.bytes, &wrap_aad(package_id, &master.key_id), &key.0)?;
+    let sealed = aead_seal(
+        master.expose_bytes(),
+        &wrap_aad(package_id, master.key_id()),
+        &key.0,
+    )?;
     Ok(STANDARD.encode(sealed))
 }
 
+/// Unwraps with the key that the manifest names, active or read-only.
 pub fn unwrap_key(
-    master: &MasterKey,
+    keys: &KeySet,
     package_id: Uuid,
     key_id: &str,
     wrapped_b64: &str,
 ) -> Result<DataKey, CryptoError> {
-    if key_id != master.key_id {
-        return Err(CryptoError::UnknownKeyId);
-    }
+    let master = keys.get(key_id).ok_or(CryptoError::UnknownKeyId)?;
     let sealed = STANDARD
         .decode(wrapped_b64.as_bytes())
         .map_err(|_| CryptoError::Malformed)?;
-    let raw = aead_open(&master.bytes, &wrap_aad(package_id, key_id), &sealed)?;
+    let raw = aead_open(
+        master.expose_bytes(),
+        &wrap_aad(package_id, key_id),
+        &sealed,
+    )?;
     let bytes: [u8; KEY_LEN] = raw.try_into().map_err(|_| CryptoError::Malformed)?;
     Ok(DataKey(bytes))
 }
@@ -212,6 +180,10 @@ mod tests {
 
     fn master() -> MasterKey {
         MasterKey::from_base64("k1", B64_KEY).unwrap()
+    }
+
+    fn only(key: MasterKey) -> KeySet {
+        KeySet::new([key]).unwrap()
     }
 
     fn pid() -> Uuid {
@@ -296,26 +268,27 @@ mod tests {
         let m = master();
         let k = DataKey::generate().unwrap();
         let wrapped = wrap_key(&m, pid(), &k).unwrap();
-        let back = unwrap_key(&m, pid(), "k1", &wrapped).unwrap();
+        let keys = only(m);
+        let back = unwrap_key(&keys, pid(), "k1", &wrapped).unwrap();
         assert_eq!(back.0, k.0);
 
         assert_eq!(
-            unwrap_key(&m, pid(), "k2", &wrapped).unwrap_err(),
+            unwrap_key(&keys, pid(), "k2", &wrapped).unwrap_err(),
             CryptoError::UnknownKeyId
         );
         // wrong master key under the same key id
-        let other = MasterKey::from_base64("k1", &STANDARD.encode([7u8; 32])).unwrap();
+        let other = only(MasterKey::from_base64("k1", &STANDARD.encode([7u8; 32])).unwrap());
         assert_eq!(
             unwrap_key(&other, pid(), "k1", &wrapped).unwrap_err(),
             CryptoError::AuthFailed
         );
         // wrong package id
         assert_eq!(
-            unwrap_key(&m, Uuid::from_u128(5), "k1", &wrapped).unwrap_err(),
+            unwrap_key(&keys, Uuid::from_u128(5), "k1", &wrapped).unwrap_err(),
             CryptoError::AuthFailed
         );
         assert_eq!(
-            unwrap_key(&m, pid(), "k1", "!!!not base64").unwrap_err(),
+            unwrap_key(&keys, pid(), "k1", "!!!not base64").unwrap_err(),
             CryptoError::Malformed
         );
     }
@@ -335,22 +308,6 @@ mod tests {
             verify_manifest_tag(&k, manifest, &tag[..5]),
             Err(CryptoError::Malformed)
         );
-    }
-
-    #[test]
-    fn master_key_validation() {
-        for (id, b64) in [
-            ("", B64_KEY),
-            ("a|b", B64_KEY),
-            ("k", "AAEC"),
-            ("k", "not base64!!"),
-            ("k", ""),
-        ] {
-            assert_eq!(
-                MasterKey::from_base64(id, b64).unwrap_err(),
-                CryptoError::InvalidKey
-            );
-        }
     }
 
     #[test]

@@ -18,7 +18,7 @@ use crate::domain::instance::{
 use crate::infra::fs_fixture_storage::FsFixtureStorage;
 use crate::infra::supabase::pg_capture::PgStorageCaptureAdapter;
 use crate::infra::supabase::{parse_jsonl, OBJECTS_ENTRY};
-use crate::package::crypto::MasterKey;
+use crate::package::testkit::ring_of;
 use crate::package::{open_package, Limits};
 use crate::ports::allocation_store::AllocationState;
 use crate::ports::capture::{CaptureAdapter, CaptureContext, CaptureError};
@@ -57,8 +57,13 @@ pub(super) fn stack() -> Option<Stack> {
 }
 
 pub(super) fn registry(stack: &Stack) -> InstanceRegistry {
+    registry_as(stack, "it")
+}
+
+/// The stack under the instance id `id`.
+pub(super) fn registry_as(stack: &Stack, id: &str) -> InstanceRegistry {
     InstanceRegistry::from_defs(&[InstanceDef {
-        id: "it".into(),
+        id: id.into(),
         label: "Integration".into(),
         environment: Environment::Local,
         secrets: InstanceSecrets {
@@ -133,10 +138,10 @@ async fn capture_writes_a_verifying_encrypted_package_and_flags_a_changed_object
         )
         .unwrap(),
     );
-    let master = MasterKey::from_base64("it-key", MASTER_B64).unwrap();
+    let keys = ring_of("it-key", MASTER_B64);
     let adapter = PgStorageCaptureAdapter::new(
         registry(&s),
-        master.clone(),
+        keys.clone(),
         storage.clone(),
         reqwest::Client::new(),
         Arc::new(SystemClock),
@@ -193,7 +198,7 @@ async fn capture_writes_a_verifying_encrypted_package_and_flags_a_changed_object
     }
     let mut opened = open_package(
         storage.open_file(&key).await.unwrap(),
-        &master,
+        keys.opening_keys(),
         &Limits::for_budget(64 << 20, 1000),
     )
     .unwrap();
@@ -257,8 +262,13 @@ async fn capture_writes_a_verifying_encrypted_package_and_flags_a_changed_object
     let zip = tmp.root().join("package.zip");
     std::fs::write(&zip, &raw).unwrap();
     let out = tmp.root().join("decrypted");
-    crate::package::decrypt_to_dir(&zip, &out, &master, &Limits::for_budget(64 << 20, 1000))
-        .expect("decrypt");
+    crate::package::decrypt_to_dir(
+        &zip,
+        &out,
+        keys.opening_keys(),
+        &Limits::for_budget(64 << 20, 1000),
+    )
+    .expect("decrypt");
     let jsonl = std::fs::read(out.join("storage/objects.jsonl")).unwrap();
     assert_eq!(parse_jsonl(&jsonl).unwrap().len(), 2);
 }
@@ -395,7 +405,7 @@ async fn capture_flags_an_object_deleted_after_the_snapshot_and_still_succeeds()
     );
     let adapter = PgStorageCaptureAdapter::new(
         through_proxy,
-        MasterKey::from_base64("it-key", MASTER_B64).unwrap(),
+        ring_of("it-key", MASTER_B64),
         storage.clone(),
         reqwest::Client::new(),
         Arc::new(SystemClock),
@@ -463,7 +473,7 @@ async fn capture_reports_a_storage_outage_and_leaves_no_partial_file() {
     }]);
     let adapter = PgStorageCaptureAdapter::new(
         down,
-        MasterKey::from_base64("it-key", MASTER_B64).unwrap(),
+        ring_of("it-key", MASTER_B64),
         storage.clone(),
         reqwest::Client::new(),
         Arc::new(SystemClock),
@@ -511,7 +521,7 @@ async fn capture_fails_without_leaving_a_partial_file_when_the_database_is_unrea
     }]);
     let adapter = PgStorageCaptureAdapter::new(
         bad,
-        MasterKey::from_base64("it-key", MASTER_B64).unwrap(),
+        ring_of("it-key", MASTER_B64),
         storage.clone(),
         reqwest::Client::new(),
         Arc::new(SystemClock),

@@ -100,7 +100,15 @@ mod tests {
 
     #[test]
     fn ts27b_disabled_state_and_closed_disabled_reasons_are_projected() {
-        let cases = [DisabledReason::NotConfigured, DisabledReason::InvalidConfig];
+        let key_error = secret_crypto::settings::KeySettingsError {
+            setting: "CMS_ENCRYPTION_KEY_FILE",
+            code: "KEY_FILE_UNREADABLE",
+        };
+        let cases = [
+            DisabledReason::NotConfigured,
+            DisabledReason::InvalidConfig,
+            DisabledReason::KeyUnavailable(key_error),
+        ];
         for reason in cases {
             let response = project_status(&BackupConfigState::Disabled { reason }, None, None);
             assert_eq!(response.state, "disabled");

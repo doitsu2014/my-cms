@@ -1,19 +1,20 @@
 //! Axum adapter for the backup REST routes: read/create (IF-01..IF-04, IF-11; FN-05, FN-09),
-//! download (IF-05), upload, preflight and restore (IF-06..IF-08).
+//! download (IF-05), upload (whole or in parts), preflight and restore (IF-06..IF-08).
 
 use std::sync::Arc;
 
 use axum::body::{to_bytes, Body};
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use base64::Engine;
 use chrono::{DateTime, Utc};
 use domain_interface::{AuthenticatedActor, DomainContext};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use secret_crypto::KeyRing;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -29,11 +30,11 @@ use crate::domain::response::{project_create_error, project_error, SafeErrorBody
 use crate::handlers::create_job::{AcceptContext, Accepted, CreateJobError, CreateJobHandler};
 use crate::handlers::job_response::JobResponse;
 use crate::handlers::status::{project_status, CleanupStatus, StatusResponse};
+use crate::handlers::uploads::{self, session::UploadSessions};
 use crate::handlers::{download, packages, preflight, restore};
 use crate::infra::db_audit_sink::DbAuditSink;
 use crate::infra::db_job_store::DbJobStore;
 use crate::lifecycle::runtime::{Runtime, RuntimeState};
-use crate::package::crypto::MasterKey;
 use crate::ports::allocation_store::AllocationStore;
 use crate::ports::audit::AuditSink;
 use crate::ports::fixture_storage::FixtureStorage;
@@ -45,14 +46,22 @@ pub const DEFAULT_PAGE_SIZE: u32 = 20;
 pub const MAX_PAGE_SIZE: u32 = 100;
 
 /// What the package routes need beyond the job store: staged files, the package index, the
-/// restore adapter (read-only preflight) and the master key (to verify a package).
+/// restore adapter (read-only preflight) and the encryption keys (to verify a package).
 #[derive(Clone)]
 pub(crate) struct Files {
     pub storage: Arc<dyn FixtureStorage>,
     pub allocs: Arc<dyn AllocationStore>,
     pub packages: Arc<dyn PackageStore>,
     pub restore: Arc<dyn RestoreAdapter>,
-    pub master: MasterKey,
+    pub keys: KeyRing,
+    /// Shared with the scheduler, which closes sessions nobody asks for.
+    pub uploads: Arc<UploadSessions>,
+}
+
+impl std::fmt::Debug for Files {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Files").finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone)]
@@ -223,6 +232,13 @@ pub fn routes(state: BackupApiState) -> Router<DomainContext> {
         .route("/backup/jobs/{job_id}", get(get_job))
         .route("/backup/jobs/{job_id}/download", get(download::download))
         .route("/backup/packages", post(packages::upload))
+        .route("/backup/uploads", post(uploads::begin))
+        .route(
+            "/backup/uploads/{id}",
+            get(uploads::get_upload).delete(uploads::cancel),
+        )
+        .route("/backup/uploads/{id}/parts/{n}", put(uploads::part))
+        .route("/backup/uploads/{id}/complete", post(uploads::complete))
         .route("/backup/preflight", post(preflight::preflight))
         .route("/backup/restore", post(restore::restore))
         .route("/backup/status", get(status))
@@ -238,7 +254,11 @@ async fn authorization(
     mut request: Request<Body>,
     next: Next,
 ) -> Response {
-    let is_post = request.method() == axum::http::Method::POST;
+    // Every method that changes something must come from an allowed origin.
+    let changes_state = matches!(
+        *request.method(),
+        Method::POST | Method::PUT | Method::DELETE
+    );
     let actor = request.extensions().get::<AuthenticatedActor>().cloned();
     let allowed_origins = state
         .config_enabled()
@@ -255,7 +275,7 @@ async fn authorization(
     if let Err(error) = authorize_operation(
         actor.as_ref(),
         request.headers(),
-        is_post,
+        changes_state,
         transport,
         state.configured_port,
         &allowed_hosts,

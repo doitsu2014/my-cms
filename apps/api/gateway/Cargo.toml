@@ -52,3 +52,6 @@ uuid = "1"
 chrono = "0.4"
 # Role-lookup stub for the CmsTokenLayer gateway tests (unit 6).
 wiremock = "0.6"
+# encryption_key tests: requests to the real gateway process; same versions as the domain crates.
+reqwest = { version = "0.13.5", features = ["json"] }
+base64 = "0.23.1"

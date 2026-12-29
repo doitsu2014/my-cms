@@ -1,0 +1,37 @@
+# Run 1: a proxy that allows 100 MB per request, like the one in front of the live site.
+daemon off;
+worker_processes 1;
+pid ${WORK_DIR}/nginx.pid;
+error_log ${WORK_DIR}/nginx-error.log warn;
+
+events {
+    worker_connections 256;
+}
+
+http {
+    client_body_temp_path ${WORK_DIR}/nginx-body;
+    proxy_temp_path ${WORK_DIR}/nginx-proxy;
+    fastcgi_temp_path ${WORK_DIR}/nginx-fastcgi;
+    uwsgi_temp_path ${WORK_DIR}/nginx-uwsgi;
+    scgi_temp_path ${WORK_DIR}/nginx-scgi;
+
+    # No query string: a sign-in code would be in it.
+    log_format requests '$status $request_method $uri $request_length $request_time';
+    access_log ${WORK_DIR}/proxy-access.log requests;
+
+    server {
+        listen 127.0.0.1:${PROXY_PORT};
+        client_max_body_size 100m;
+
+        location ~ ^/(backup|oauth|posts)/ {
+            proxy_pass http://127.0.0.1:${API_PORT};
+            proxy_http_version 1.1;
+            # The API listens on loopback and accepts only its own name.
+            proxy_set_header Host 127.0.0.1:${API_PORT};
+        }
+
+        location / {
+            proxy_pass http://127.0.0.1:${WEB_PORT};
+        }
+    }
+}

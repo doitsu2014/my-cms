@@ -40,7 +40,7 @@ use axum::{
 };
 use domain_ai::service::DomainAiService;
 use domain_auth::service::DomainAuthService;
-use domain_backup::domain::config::{BackupConfig, BackupConfigState};
+use domain_backup::domain::config::{BackupConfig, BackupConfigState, DisabledReason};
 use domain_backup::service::DomainBackupService;
 use domain_interface::{DomainContext, DomainService, Mount};
 use domain_mcp::service::DomainMcpService;
@@ -51,8 +51,9 @@ use domain_seo::service::DomainSeoService;
 use domain_user::api::state::UserApiState;
 use domain_user::handlers::supabase_admin_client::SupabaseAdminClient;
 use domain_user::service::DomainUserService;
+use secret_crypto::settings::KeySettingsError;
 use tower_cookies::CookieManagerLayer;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 /// Manifest of domain services registered into the gateway.
 ///
@@ -162,6 +163,10 @@ async fn main() -> ExitCode {
 
     let bind_host = effective_bind_host(env_lookup);
     let backup = DomainBackupService::new(build_backup_config(&bind_host, env_lookup));
+    log_encryption_key_state(
+        backup.config(),
+        &domain_ai::AiConfig::load(env_lookup, &bind_host),
+    );
     let ingress_limits = IngressLimits::from_backup_state(backup.config());
     let services = manifest(media_config, user_state, backup.clone());
     info!(
@@ -252,6 +257,65 @@ async fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Which encryption key a feature uses at start. Holds no key material and no path.
+#[derive(Debug, PartialEq, Eq)]
+enum EncryptionKeyState {
+    Active {
+        key_id: String,
+    },
+    Unavailable {
+        feature: &'static str,
+        error: KeySettingsError,
+    },
+}
+
+/// The active key id once, and every feature whose keys cannot be used. Backup counts only
+/// when it is enabled and its other settings are valid.
+fn encryption_key_states(
+    backup: &BackupConfigState,
+    ai: &domain_ai::AiConfig,
+) -> Vec<EncryptionKeyState> {
+    let backup_ring = match backup {
+        BackupConfigState::Enabled(config) => Some(config.encryption_keys()),
+        BackupConfigState::Disabled { .. } => None,
+    };
+    let active = backup_ring
+        .or(ai.key_ring())
+        .map(|ring| EncryptionKeyState::Active {
+            key_id: ring.active_key_id().to_owned(),
+        });
+    let backup_error = match backup {
+        BackupConfigState::Disabled {
+            reason: DisabledReason::KeyUnavailable(error),
+        } => Some(("backup", *error)),
+        _ => None,
+    };
+    let ai_error = ai.key_error().map(|error| ("ai", error));
+    active
+        .into_iter()
+        .chain(
+            backup_error
+                .into_iter()
+                .chain(ai_error)
+                .map(|(feature, error)| EncryptionKeyState::Unavailable { feature, error }),
+        )
+        .collect()
+}
+
+fn log_encryption_key_state(backup: &BackupConfigState, ai: &domain_ai::AiConfig) {
+    for state in encryption_key_states(backup, ai) {
+        match state {
+            EncryptionKeyState::Active { key_id } => info!(key_id, "active encryption key"),
+            EncryptionKeyState::Unavailable { feature, error } => warn!(
+                feature,
+                setting = error.setting,
+                code = error.code,
+                "encryption key unavailable"
+            ),
+        }
+    }
+}
+
 /// Owner-approved ingress limits for the backup router (CFG-17, CFG-18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct IngressLimits {
@@ -281,19 +345,32 @@ impl IngressLimits {
 /// CFG-17: answer 408 with the backup error body once the inner service (authentication
 /// and the handler) takes longer than the limit. The inner future is dropped, which cancels
 /// its work. Slow header delivery is hyper's concern and happens before the router.
-/// `POST /backup/packages` is exempt: the upload handler enforces its own deadline
-/// (`BACKUP_UPLOAD_TIMEOUT_SECS`), which is longer than this limit by design.
+/// The two routes that carry package bytes are exempt: their handlers enforce their own
+/// deadline (`BACKUP_UPLOAD_TIMEOUT_SECS`), which is longer than this limit by design.
 async fn backup_request_timeout(
     State(limits): State<IngressLimits>,
     request: Request<Body>,
     next: Next,
 ) -> Response {
-    if request.method() == axum::http::Method::POST && request.uri().path() == "/backup/packages" {
+    if carries_package_bytes(request.method(), request.uri().path()) {
         return next.run(request).await;
     }
     match tokio::time::timeout(limits.request_timeout, next.run(request)).await {
         Ok(response) => response,
         Err(_) => domain_backup::domain::response::ingress_request_timeout().into_response(),
+    }
+}
+
+/// `POST /backup/packages` and `PUT /backup/uploads/{id}/parts/{n}`, exactly.
+fn carries_package_bytes(method: &axum::http::Method, path: &str) -> bool {
+    use axum::http::Method;
+    let segments: Vec<&str> = path.split('/').collect();
+    match (method, segments.as_slice()) {
+        (&Method::POST, ["", "backup", "packages"]) => true,
+        (&Method::PUT, ["", "backup", "uploads", id, "parts", n]) => {
+            !id.is_empty() && !n.is_empty()
+        }
+        _ => false,
     }
 }
 
@@ -1175,7 +1252,7 @@ mod tests {
             r#"[{"id":"local-1","label":"Local instance","environment":"local","db_url":"postgres://postgres:pw@127.0.0.1:5432/postgres","storage_url":"http://127.0.0.1:5000","service_role_key":"k","app_schemas":["public"]}]"#,
         );
         let key = write_private(
-            "backup_encryption_key",
+            "cms_encryption_key",
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
         );
         let root = root.to_string_lossy().into_owned();
@@ -1183,8 +1260,7 @@ mod tests {
             Some(match name {
                 "BACKUP_ENABLED" => "true".to_string(),
                 "BACKUP_INSTANCES_FILE" => instances.clone(),
-                "BACKUP_ENCRYPTION_KEY_FILE" => key.clone(),
-                "BACKUP_ENCRYPTION_KEY_ID" => "test-key-1".to_string(),
+                "CMS_ENCRYPTION_KEY_FILE" => key.clone(),
                 "BACKUP_STORAGE_ROOT" => root.clone(),
                 "BACKUP_ALLOWED_ORIGINS" => "http://localhost:3002".to_string(),
                 "BACKUP_REQUEST_TIMEOUT_SECS" => "30".to_string(),
@@ -1410,7 +1486,7 @@ mod tests {
     type CallCounter = Arc<std::sync::atomic::AtomicUsize>;
     type TokenCase<'a> = (&'a str, Vec<(&'a str, String)>, StatusCode);
 
-    /// Registers one counting GET/POST route per `(mount, path)`; the handler can be slow.
+    /// Registers one counting route for any method per `(mount, path)`; the handler can be slow.
     struct ProbeService {
         routes: Vec<(Mount, &'static str)>,
         calls: CallCounter,
@@ -1472,7 +1548,7 @@ mod tests {
                     };
                     RouteRegistration {
                         mount: *mount,
-                        router: Router::new().route(path, get(handler.clone()).post(handler)),
+                        router: Router::new().route(path, axum::routing::any(handler)),
                         prefix: "/wu10-probe",
                     }
                 })
@@ -1487,6 +1563,13 @@ mod tests {
                 (Mount::AdministratorIngress, "/backup/jobs"),
                 (Mount::AdministratorIngress, "/backup/jobs/{job_id}"),
                 (Mount::AdministratorIngress, "/backup/packages"),
+                (Mount::AdministratorIngress, "/backup/uploads"),
+                (Mount::AdministratorIngress, "/backup/uploads/{id}"),
+                (
+                    Mount::AdministratorIngress,
+                    "/backup/uploads/{id}/parts/{n}",
+                ),
+                (Mount::AdministratorIngress, "/backup/uploads/{id}/complete"),
             ],
             delay,
         );
@@ -1535,6 +1618,23 @@ mod tests {
             ("GET", "/backup/jobs"),
             ("POST", "/backup/jobs"),
             ("GET", "/backup/jobs/7b6f3a0e-5c1d-4f5e-9a39-0d6f6a7c1b11"),
+            ("POST", "/backup/uploads"),
+            (
+                "PUT",
+                "/backup/uploads/7b6f3a0e-5c1d-4f5e-9a39-0d6f6a7c1b11/parts/0",
+            ),
+            (
+                "GET",
+                "/backup/uploads/7b6f3a0e-5c1d-4f5e-9a39-0d6f6a7c1b11",
+            ),
+            (
+                "POST",
+                "/backup/uploads/7b6f3a0e-5c1d-4f5e-9a39-0d6f6a7c1b11/complete",
+            ),
+            (
+                "DELETE",
+                "/backup/uploads/7b6f3a0e-5c1d-4f5e-9a39-0d6f6a7c1b11",
+            ),
         ];
         for (method, uri) in targets {
             for (label, headers, expected) in &cases {
@@ -1661,6 +1761,65 @@ mod tests {
     }
 
     // ---- TS-08b ---------------------------------------------------------
+
+    #[test]
+    fn active_key_is_reported_once_and_broken_keys_per_feature() {
+        let root = link_free_root("key-state");
+        let env = backup_env(&root);
+        let states = |extra: &[(&str, &str)]| {
+            let lookup = |name: &str| {
+                extra
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+                    .or_else(|| env(name))
+            };
+            encryption_key_states(
+                &build_backup_config("127.0.0.1", lookup),
+                &domain_ai::AiConfig::load(lookup, "127.0.0.1"),
+            )
+        };
+        let active = || EncryptionKeyState::Active {
+            key_id: "cms-5403074f696d681c".to_owned(),
+        };
+        let unavailable = |feature, setting| EncryptionKeyState::Unavailable {
+            feature,
+            error: KeySettingsError {
+                setting,
+                code: "KEY_FILE_UNREADABLE",
+            },
+        };
+        const NEW: &str = "CMS_ENCRYPTION_KEY_FILE";
+        const MISSING: &str = "/no/such/file";
+
+        assert_eq!(states(&[]), [active()], "both features use the one key");
+        assert_eq!(
+            states(&[(NEW, MISSING)]),
+            [unavailable("backup", NEW), unavailable("ai", NEW)]
+        );
+        assert_eq!(
+            states(&[(NEW, MISSING), ("BACKUP_ENABLED", "false")]),
+            [unavailable("ai", NEW)],
+            "backup is reported only when it is enabled"
+        );
+        assert_eq!(
+            states(&[
+                ("AI_ENCRYPTION_KEY_ID", "ai-key-1"),
+                ("AI_ENCRYPTION_KEY_FILE", MISSING)
+            ]),
+            [active(), unavailable("ai", "AI_ENCRYPTION_KEY_FILE")]
+        );
+        assert_eq!(
+            states(&[
+                ("BACKUP_ENCRYPTION_KEY_ID", "k1"),
+                ("BACKUP_ENCRYPTION_KEY_FILE", MISSING)
+            ]),
+            [
+                active(),
+                unavailable("backup", "BACKUP_ENCRYPTION_KEY_FILE")
+            ]
+        );
+    }
 
     /// R1: a non-loopback bind no longer disables backup; it selects the proxied transport,
     /// which needs `BACKUP_ALLOWED_HOSTS` (TLS comes from the proxy's header per request).
@@ -1880,6 +2039,61 @@ mod tests {
             1,
             "the handler was entered and then cut off"
         );
+    }
+
+    /// Only the part route of an upload in parts is exempt; its neighbours keep the limit.
+    #[tokio::test]
+    async fn backup_part_route_alone_is_exempt_from_the_ingress_request_timeout() {
+        let (services, _calls) = backup_probe(Duration::from_millis(400));
+        let (_space, conn) = cms_db().await;
+        let ctx = stub_domain_context_with_conn(conn.clone());
+        let admin = cms_token(&conn, ADMIN_SUB).await;
+        let app = compose_for_test(&services, &ctx, short_limits(100, 16384));
+        for (method, uri, expected) in [
+            ("PUT", "/backup/uploads/u1/parts/0", StatusCode::OK),
+            (
+                "POST",
+                "/backup/uploads/u1/parts/0",
+                StatusCode::REQUEST_TIMEOUT,
+            ),
+            ("POST", "/backup/uploads", StatusCode::REQUEST_TIMEOUT),
+            ("GET", "/backup/uploads/u1", StatusCode::REQUEST_TIMEOUT),
+            ("PUT", "/backup/uploads/u1", StatusCode::REQUEST_TIMEOUT),
+            ("DELETE", "/backup/uploads/u1", StatusCode::REQUEST_TIMEOUT),
+            (
+                "POST",
+                "/backup/uploads/u1/complete",
+                StatusCode::REQUEST_TIMEOUT,
+            ),
+            ("PUT", "/backup/packages", StatusCode::REQUEST_TIMEOUT),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(request(method, uri, &[bearer(&admin)]))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {uri}");
+        }
+    }
+
+    #[test]
+    fn backup_package_byte_routes_are_matched_exactly() {
+        use axum::http::Method;
+        for path in [
+            "/backup/uploads/u/parts/",
+            "/backup/uploads//parts/0",
+            "/backup/uploads/u/parts/0/",
+            "/backup/uploads/u/parts/0/x",
+            "/x/backup/uploads/u/parts/0",
+            "/backup/uploads/u/complete",
+        ] {
+            assert!(!carries_package_bytes(&Method::PUT, path), "{path}");
+        }
+        assert!(carries_package_bytes(
+            &Method::PUT,
+            "/backup/uploads/u/parts/0"
+        ));
+        assert!(carries_package_bytes(&Method::POST, "/backup/packages"));
     }
 
     /// The upload route keeps its own deadline: the ingress timeout does not cut it off, while

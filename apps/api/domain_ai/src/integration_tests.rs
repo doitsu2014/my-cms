@@ -28,12 +28,33 @@ mod tests {
     const KEY_A: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 
     struct TestDb {
-        _container: testcontainers::ContainerAsync<Postgres>,
+        _container: Option<testcontainers::ContainerAsync<Postgres>>,
         conn: DatabaseConnection,
         url: String,
     }
 
-    async fn setup() -> TestDb {
+    /// Creates a uniquely named database on the server in `MY_CMS_TEST_PG_URL` (for machines
+    /// without Docker); `None` when the variable is not set, so a container is started instead.
+    async fn new_external_database() -> Option<String> {
+        let server = std::env::var("MY_CMS_TEST_PG_URL").ok()?;
+        let server = server.trim_end_matches('/');
+        let name = format!("test_ai_{}", uuid::Uuid::new_v4().simple());
+        let admin = Database::connect(format!("{server}/postgres"))
+            .await
+            .expect("external test PostgreSQL");
+        admin
+            .execute_unprepared(&format!("CREATE DATABASE {name}"))
+            .await
+            .expect("create test database");
+        admin.close().await.expect("close admin connection");
+        Some(format!("{server}/{name}"))
+    }
+
+    /// The database to use and, when Docker provides it, its container.
+    async fn start_postgres() -> (Option<testcontainers::ContainerAsync<Postgres>>, String) {
+        if let Some(url) = new_external_database().await {
+            return (None, url);
+        }
         let postgres = Postgres::default()
             .start()
             .await
@@ -43,6 +64,11 @@ mod tests {
             .await
             .expect("postgres port");
         let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+        (Some(postgres), url)
+    }
+
+    async fn setup() -> TestDb {
+        let (postgres, url) = start_postgres().await;
         let conn = Database::connect(&url).await.expect("postgres connection");
         migrations_cli::run(&conn).await.expect("ai migrations");
         TestDb {
@@ -505,6 +531,213 @@ mod tests {
                 .load(std::sync::atomic::Ordering::SeqCst),
             11
         );
+    }
+
+    /// Keys of one CMS start, as files in a temporary directory.
+    #[cfg(unix)]
+    struct KeyFiles {
+        dir: tempfile::TempDir,
+        env: std::collections::HashMap<&'static str, String>,
+    }
+
+    #[cfg(unix)]
+    impl KeyFiles {
+        fn new() -> Self {
+            Self {
+                dir: tempfile::tempdir().expect("tempdir"),
+                env: std::collections::HashMap::new(),
+            }
+        }
+
+        fn file(mut self, setting: &'static str, content: &str, mode: u32) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let path = self.dir.path().join(setting);
+            std::fs::write(&path, content).expect("write key");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+            self.env
+                .insert(setting, path.to_string_lossy().into_owned());
+            self
+        }
+
+        fn with(mut self, setting: &'static str, value: &str) -> Self {
+            self.env.insert(setting, value.to_owned());
+            self
+        }
+
+        fn old_ai_key(self, content: &str) -> Self {
+            self.with("AI_ENCRYPTION_KEY_ID", OLD_KEY_ID).file(
+                "AI_ENCRYPTION_KEY_FILE",
+                content,
+                0o600,
+            )
+        }
+
+        /// The state the CMS would run with: the cipher exists only when a key is usable.
+        fn state(&self, conn: &DatabaseConnection) -> AiApiState {
+            let config = crate::AiConfig::load(|name| self.env.get(name).cloned(), "127.0.0.1");
+            let conn = Arc::new(conn.clone());
+            AiApiState {
+                conn: conn.clone(),
+                provider: Some(Arc::new(test_support::FakeProvider::new(
+                    Ok(vec!["gpt-5".into()]),
+                    Ok("Text.".into()),
+                ))),
+                limiter: Arc::new(PgRateLimiter::new(conn.clone())),
+                store: Arc::new(DbSettingsStore::new(conn)),
+                cipher: config.key_ring().map(|ring| {
+                    Arc::new(SecretCryptoCipher::new(ring.clone())) as Arc<dyn CredentialCipher>
+                }),
+                config: Arc::new(config),
+            }
+        }
+    }
+
+    const NEW_KEY_FILE: &str = "CMS_ENCRYPTION_KEY_FILE";
+    const OLD_KEY_ID: &str = "ai-key-1";
+    const OLD_KEY: &str = "Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=";
+    const OTHER_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+
+    /// A row as the previous version stored it, under the old AI key.
+    async fn save_old_row(conn: &DatabaseConnection) {
+        let key = secret_crypto::MasterKey::from_base64(OLD_KEY_ID, OLD_KEY).expect("key");
+        let ring = secret_crypto::KeyRing::new(key, None).expect("ring");
+        let sealed = SecretCryptoCipher::new(ring).seal(b"sk-old").expect("seal");
+        let settings = ProviderSettings {
+            provider: Provider::OpenAi,
+            endpoint_url: "https://api.openai.com/v1".to_owned(),
+            model: "gpt-5".to_owned(),
+        };
+        DbSettingsStore::new(Arc::new(conn.clone()))
+            .save(&actor("admin-1"), &settings, Some(&sealed))
+            .await
+            .expect("save old row");
+    }
+
+    async fn stored_row(conn: &DatabaseConnection) -> String {
+        conn.query_one(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT row_to_json(t)::text AS row_json FROM ai_provider_settings t".to_owned(),
+        ))
+        .await
+        .expect("query")
+        .expect("row")
+        .try_get("", "row_json")
+        .expect("json")
+    }
+
+    async fn save_key(state: &AiApiState) -> Result<String, AiError> {
+        let body =
+            br#"{"provider":"openai","endpointUrl":"https://api.openai.com/v1","apiKey":"sk-new"}"#;
+        handlers::settings::update_settings(state, &actor("admin-1"), body)
+            .await
+            .map(|view| view.credential_key_id.expect("key id"))
+    }
+
+    async fn assert_unavailable(state: &AiApiState, conn: &DatabaseConnection, case: &str) {
+        let before = stored_row(conn).await;
+        let view = handlers::settings::get_settings(state).await.expect("view");
+        assert!(!view.key_storage_available, "{case}");
+        let error = save_key(state).await.expect_err(case);
+        assert_eq!(error, AiError::KeyUnavailable, "{case}");
+        let response = crate::domain::response::ErrorResponse::from_ai_error(&error);
+        assert_eq!(
+            (response.status, response.body.error_code.as_str()),
+            (503, "AI_KEY_UNAVAILABLE")
+        );
+        assert_eq!(stored_row(conn).await, before, "{case}: row unchanged");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL (Docker or MY_CMS_TEST_PG_URL)"]
+    async fn each_bad_key_file_makes_storage_unavailable() {
+        let db = setup().await;
+        let link = KeyFiles::new().file("target", KEY_A, 0o600);
+        let link_path = link.dir.path().join("link");
+        std::os::unix::fs::symlink(link.dir.path().join("target"), &link_path).expect("symlink");
+        let link = link.with(NEW_KEY_FILE, &link_path.to_string_lossy());
+        let thirty_one = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHg==";
+        for (case, keys) in [
+            (
+                "missing",
+                KeyFiles::new().with(NEW_KEY_FILE, "/no/such/file"),
+            ),
+            ("empty", KeyFiles::new().file(NEW_KEY_FILE, "", 0o600)),
+            (
+                "text",
+                KeyFiles::new().file(NEW_KEY_FILE, "not base64!", 0o600),
+            ),
+            (
+                "31 bytes",
+                KeyFiles::new().file(NEW_KEY_FILE, thirty_one, 0o600),
+            ),
+            ("symlink", link),
+            (
+                "mode 0644",
+                KeyFiles::new().file(NEW_KEY_FILE, KEY_A, 0o644),
+            ),
+        ] {
+            assert_unavailable(&keys.state(&db.conn), &db.conn, case).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL (Docker or MY_CMS_TEST_PG_URL)"]
+    async fn only_old_ai_key_keeps_the_row_and_is_unavailable() {
+        let db = setup().await;
+        save_old_row(&db.conn).await;
+        let keys = KeyFiles::new().old_ai_key(OLD_KEY);
+        assert_unavailable(&keys.state(&db.conn), &db.conn, "old key only").await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL (Docker or MY_CMS_TEST_PG_URL)"]
+    async fn old_row_opens_and_new_row_has_the_new_id() {
+        let db = setup().await;
+        save_old_row(&db.conn).await;
+        let keys = KeyFiles::new()
+            .file(NEW_KEY_FILE, KEY_A, 0o600)
+            .old_ai_key(OLD_KEY);
+        let state = keys.state(&db.conn);
+        handlers::models::fetch_models(&state)
+            .await
+            .expect("the old row opens");
+        assert_eq!(
+            save_key(&state).await.expect("save"),
+            "cms-5403074f696d681c"
+        );
+
+        let new_only = KeyFiles::new().file(NEW_KEY_FILE, KEY_A, 0o600);
+        handlers::models::fetch_models(&new_only.state(&db.conn))
+            .await
+            .expect("the new row needs only the new key");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL (Docker or MY_CMS_TEST_PG_URL)"]
+    async fn same_id_other_bytes_keeps_the_row() {
+        let db = setup().await;
+        save_old_row(&db.conn).await;
+        let before = stored_row(&db.conn).await;
+        for (case, old_key) in [("wrong bytes", Some(OTHER_KEY)), ("id not loaded", None)] {
+            let mut keys = KeyFiles::new().file(NEW_KEY_FILE, KEY_A, 0o600);
+            if let Some(key) = old_key {
+                keys = keys.old_ai_key(key);
+            }
+            let error = handlers::models::fetch_models(&keys.state(&db.conn))
+                .await
+                .expect_err(case);
+            assert_eq!(error, AiError::CredentialUnreadable, "{case}");
+            let response = crate::domain::response::ErrorResponse::from_ai_error(&error);
+            assert_eq!(
+                (response.status, response.body.error_code.as_str()),
+                (409, "AI_CREDENTIAL_UNREADABLE")
+            );
+        }
+        assert_eq!(stored_row(&db.conn).await, before);
     }
 
     #[test]

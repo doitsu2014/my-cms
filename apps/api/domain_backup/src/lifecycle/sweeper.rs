@@ -24,7 +24,7 @@ pub struct SweepReport {
     pub deadlines: usize,
     /// `queued` jobs older than the queued-age bound failed `DISPATCH_FAILED`.
     pub queued_expired: usize,
-    /// `written` allocations released at expiry.
+    /// Allocations released at expiry: `written` ones and unfinished uploads.
     pub expired: usize,
     /// `written` allocations released after their owner became terminal before expiry.
     pub terminal_released: usize,
@@ -210,13 +210,19 @@ impl Sweeper {
             .map_err(from_allocation)?;
         for row in rows {
             let a = &row.allocation;
-            // Expiry alone never releases active work.
-            if a.state != AllocationState::Written
-                || row.owner_status == Some(BackupJobStatus::Running)
-                || row.is_live_unowned_package(now)
-                || (a.expires_at > now
-                    && !matches!(row.owner_status, None | Some(BackupJobStatus::Failed)))
-            {
+            let releasable = match a.state {
+                // Expiry alone never releases active work.
+                AllocationState::Written => {
+                    row.owner_status != Some(BackupJobStatus::Running)
+                        && !row.is_live_unowned_package(now)
+                        && (a.expires_at <= now
+                            || matches!(row.owner_status, None | Some(BackupJobStatus::Failed)))
+                }
+                // An upload that nobody finished; a job releases its own reservation.
+                AllocationState::Registered => a.job_id.is_none() && a.expires_at <= now,
+                _ => false,
+            };
+            if !releasable {
                 continue;
             }
             let moved = self

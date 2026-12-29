@@ -1,6 +1,7 @@
 //! AC17 and AC18 against a real Supabase stack (PostgreSQL 15 + Storage API): a package captured
 //! by the capture adapter is restored by the restore adapter and the target matches it again; a
-//! failing database step leaves the target as it was.
+//! failing database step leaves the target as it was. A captured package that was downloaded and
+//! uploaded in parts passes the preflight of the same stack.
 //!
 //! Opt-in (`-- --ignored`), same environment as `real_capture.rs`. A restore replaces the whole
 //! app-schema and auth content of the stack: use a throwaway stack.
@@ -11,17 +12,22 @@ use sea_orm::{ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, St
 use uuid::Uuid;
 
 use super::fs_support::{ledger_row, FakeLedger, TempDir};
-use super::real_capture::{put_object, registry, stack, Stack, MASTER_B64, STACK_LOCK};
+use super::real_capture::{
+    put_object, registry, registry_as, stack, Stack, MASTER_B64, STACK_LOCK,
+};
 use crate::domain::clock::SystemClock;
+use crate::handlers::test_support::{get, send};
+use crate::handlers::upload_test_support::{Rig as UploadRig, TARGET};
 use crate::infra::fs_fixture_storage::FsFixtureStorage;
 use crate::infra::supabase::pg_capture::PgStorageCaptureAdapter;
 use crate::infra::supabase::pg_restore::SupabaseRestoreAdapter;
 use crate::infra::supabase::storage_url;
-use crate::package::crypto::MasterKey;
+use crate::package::testkit::ring_of;
 use crate::package::Limits;
-use crate::ports::allocation_store::AllocationState;
+use crate::ports::allocation_store::{AllocationState, AllocationStore};
 use crate::ports::capture::{CaptureAdapter, CaptureContext, PackageInfo};
 use crate::ports::fixture_storage::{FixtureStorage, StorageKey};
+use crate::ports::package_store::{NewPackage, PackageKind};
 use crate::ports::restore::{RestoreAdapter, RestoreWork};
 
 const CANARY: &str = "CANARY-RESTORE-5d1e";
@@ -48,11 +54,11 @@ async fn rig(s: Stack) -> Rig {
     );
     let storage: Arc<dyn FixtureStorage> =
         Arc::new(FsFixtureStorage::open(&files.root(), ledger).unwrap());
-    let master = MasterKey::from_base64("it-key", MASTER_B64).unwrap();
+    let keys = ring_of("it-key", MASTER_B64);
     let http = reqwest::Client::new();
     let capture = PgStorageCaptureAdapter::new(
         registry(&s),
-        master.clone(),
+        keys.clone(),
         storage.clone(),
         http.clone(),
         Arc::new(SystemClock),
@@ -61,7 +67,7 @@ async fn rig(s: Stack) -> Rig {
     let work_root = work.root().join("w");
     let restore = SupabaseRestoreAdapter::new(
         registry(&s),
-        master,
+        keys,
         storage,
         http.clone(),
         work_root.clone(),
@@ -373,4 +379,103 @@ async fn restore_invalidates_oauth_codes_and_tokens() {
     assert!(a_after.is_none(), "a token revoked after the backup stays refused");
     assert!(b_after.is_none(), "a token never revoked is refused after the restore");
     assert!(code_after.is_none(), "an unused code from before the backup is refused");
+}
+
+/// Capture the stack into the staging directory of `rig`, as the backup worker does, and return
+/// the id of its succeeded job with the stored SHA-256.
+async fn captured_job(rig: &UploadRig, s: &Stack) -> (Uuid, String) {
+    let created_at = chrono::Utc::now();
+    let expires_at = created_at + chrono::Duration::hours(24);
+    let allocation = rig
+        .allocs
+        .register(None, 64 << 20, 1, expires_at)
+        .await
+        .unwrap();
+    let capture = PgStorageCaptureAdapter::new(
+        registry_as(s, TARGET),
+        rig.files.keys.clone(),
+        rig.files.storage.clone(),
+        reqwest::Client::new(),
+        Arc::new(SystemClock),
+        1000,
+    );
+    let outcome = capture
+        .capture(&CaptureContext {
+            job_id: Uuid::new_v4(),
+            instance_id: TARGET.into(),
+            correlation_id: "corr".into(),
+            storage_key: allocation.storage_key.clone(),
+        })
+        .await
+        .expect("capture");
+    let package = outcome.package.expect("package");
+    rig.allocs
+        .mark_written(allocation.id, allocation.state_version)
+        .await
+        .unwrap();
+    let id = Uuid::new_v4();
+    let row = NewPackage {
+        id,
+        kind: PackageKind::Created,
+        instance_id: TARGET.into(),
+        actor_sub: "it-actor".into(),
+        job_id: None,
+        allocation_id: allocation.id,
+        sha256: package.sha256.clone(),
+        bytes: package.bytes as i64,
+        manifest: package.manifest,
+        created_at,
+        expires_at,
+    };
+    rig.packages.insert(row).await.unwrap();
+    (rig.seed_backup_job(id), package.sha256)
+}
+
+/// AC11: captured, downloaded and uploaded in parts, it is the same file and passes preflight.
+#[tokio::test]
+#[ignore = "needs a local Supabase stack, see module docs"]
+async fn ac11_a_downloaded_package_uploads_in_parts_and_passes_preflight() {
+    use axum::body::to_bytes;
+    use axum::http::StatusCode;
+    use sha2::{Digest, Sha256};
+
+    let Some(s) = stack() else { return };
+    let _stack = STACK_LOCK.lock().await;
+    let mut rig = UploadRig::memory("real-upload").await;
+    let work = TempDir::new("real-upload-work");
+    rig.use_restore(Arc::new(SupabaseRestoreAdapter::new(
+        registry_as(&s, TARGET),
+        rig.files.keys.clone(),
+        rig.files.storage.clone(),
+        reqwest::Client::new(),
+        work.root().join("w"),
+        Limits::for_budget(64 << 20, 1000),
+    )));
+
+    // Random rows do not compress, so the package needs more than one part.
+    let table = format!("it_up_{}", Uuid::new_v4().simple());
+    let db = Database::connect(&s.db_url).await.unwrap();
+    db.execute_unprepared(&format!(
+        "CREATE TABLE public.{table} AS SELECT n AS id, gen_random_uuid() AS a, \
+         gen_random_uuid() AS b FROM generate_series(1, 300000) AS n"
+    ))
+    .await
+    .unwrap();
+
+    let (job, stored) = captured_job(&rig, &s).await;
+    let download = send(&rig.app, get(&format!("/backup/jobs/{job}/download"))).await;
+    let downloaded_status = download.status();
+    let file = to_bytes(download.into_body(), 64 << 20).await.unwrap();
+    let id = rig.send_all(&file).await;
+    let (status, body) = rig.complete(&id).await;
+    rig.assert_preflight_passes(&body["package"]).await;
+    db.execute_unprepared(&format!("DROP TABLE public.{table}"))
+        .await
+        .unwrap();
+
+    assert_eq!(downloaded_status, StatusCode::OK);
+    assert!(file.len() > 8 << 20, "more than one part: {}", file.len());
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(hex::encode(Sha256::digest(&file)), stored, "downloaded");
+    assert_eq!(body["package"]["sha256"], stored, "uploaded");
 }

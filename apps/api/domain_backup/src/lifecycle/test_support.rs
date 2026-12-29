@@ -16,9 +16,10 @@ use crate::domain::clock::Clock;
 use crate::domain::state_machine::is_allowed;
 use crate::domain::status::{BackupJobStatus, JobKind};
 use crate::ports::allocation_store::{
-    Allocation, AllocationError, AllocationState, AllocationStore, AllocationTotals, BudgetKind,
-    CleanupFailureOutcome,
+    Allocation, AllocationError, AllocationRecoveryRow, AllocationState, AllocationStore,
+    AllocationTotals, BudgetKind, CleanupFailureOutcome,
 };
+use crate::ports::audit::{AuditEvent, AuditSink};
 use crate::ports::capture::{CaptureAdapter, CaptureContext, CaptureError, CaptureOutcome};
 use crate::ports::fixture_storage::{
     DeleteOutcome, FixtureStorage, InventoryPage, StorageError, StorageKey,
@@ -27,6 +28,7 @@ use crate::ports::job_store::{
     AcceptResult, ComponentName, ComponentOutcome, ComponentState, Components, IdemRecord, JobRow,
     JobStep, JobStore, NewJob, ReasonCode, StoreError, TransitionResult,
 };
+use crate::ports::package_store::{NewPackage, PackageStore};
 use crate::ports::policy::{ClaimPolicy, PolicyDecision, PolicyError};
 
 pub(crate) const INSTANCE: &str = "local-1";
@@ -465,6 +467,8 @@ fn wire(s: BackupJobStatus) -> &'static str {
 
 // ---------------------------------------------------------------- allocation double
 
+type UploadSinks = (Arc<MemPackageStore>, Arc<dyn AuditSink>);
+
 /// In-memory `AllocationStore` with budget checks and version compare-and-set.
 pub(crate) struct MemAllocStore {
     log: Log,
@@ -474,6 +478,7 @@ pub(crate) struct MemAllocStore {
     register_error: Mutex<Option<AllocationError>>,
     mark_written_error: Mutex<Option<AllocationError>>,
     register_delay: Mutex<Option<(Arc<FakeClock>, Duration)>>,
+    uploads: Mutex<Option<UploadSinks>>,
 }
 
 impl std::fmt::Debug for MemAllocStore {
@@ -501,7 +506,35 @@ impl MemAllocStore {
             register_error: Mutex::default(),
             mark_written_error: Mutex::default(),
             register_delay: Mutex::default(),
+            uploads: Mutex::default(),
         })
+    }
+
+    /// Where `mark_uploaded` writes the package and its audit row.
+    pub fn with_uploads(
+        self: Arc<Self>,
+        packages: Arc<MemPackageStore>,
+        audit: Arc<dyn AuditSink>,
+    ) -> Arc<Self> {
+        *self.uploads.lock().unwrap() = Some((packages, audit));
+        self
+    }
+
+    /// Compare-and-set on `(state, version)`; returns the changed row.
+    fn move_row(
+        &self,
+        id: Uuid,
+        ver: i64,
+        from: AllocationState,
+        to: AllocationState,
+    ) -> Option<Allocation> {
+        let mut rows = self.rows.lock().unwrap();
+        let row = rows
+            .get_mut(&id)
+            .filter(|row| row.state == from && row.state_version == ver)?;
+        row.state = to;
+        row.state_version += 1;
+        Some(row.clone())
     }
 
     pub fn fail_register(&self, e: AllocationError) {
@@ -587,6 +620,7 @@ impl AllocationStore for MemAllocStore {
             .lock()
             .unwrap()
             .values()
+            .filter(|a| a.state != AllocationState::Deleted)
             .map(|a| a.bytes_reserved)
             .sum();
         if live.saturating_add(bytes) > self.total_max {
@@ -629,6 +663,44 @@ impl AllocationStore for MemAllocStore {
         Ok(())
     }
 
+    async fn mark_uploaded(
+        &self,
+        id: Uuid,
+        ver: i64,
+        package: NewPackage,
+        audit: AuditEvent,
+    ) -> Result<(), AllocationError> {
+        push(&self.log, "mark_uploaded");
+        let uploads = self.uploads.lock().unwrap().clone();
+        let (packages, sink) = uploads.ok_or(AllocationError::Persistence)?;
+        let current = self.get(id).await?;
+        if !current
+            .is_some_and(|a| a.state == AllocationState::Registered && a.state_version == ver)
+        {
+            return Err(AllocationError::Lost);
+        }
+        if sink.record(None, audit).await.is_err() {
+            return Err(AllocationError::AuditUnavailable);
+        }
+        let (bytes, expires_at) = (package.bytes, package.expires_at);
+        packages
+            .insert(package)
+            .await
+            .map_err(|_| AllocationError::Persistence)?;
+        self.move_row(
+            id,
+            ver,
+            AllocationState::Registered,
+            AllocationState::Written,
+        )
+        .ok_or(AllocationError::Lost)?;
+        let mut rows = self.rows.lock().unwrap();
+        let row = rows.get_mut(&id).ok_or(AllocationError::Lost)?;
+        row.bytes_reserved = row.bytes_reserved.min(bytes.max(1) as u64);
+        row.expires_at = expires_at;
+        Ok(())
+    }
+
     async fn release(&self, id: Uuid, ver: i64) -> Result<(), AllocationError> {
         push(&self.log, "release");
         let mut rows = self.rows.lock().unwrap();
@@ -647,13 +719,20 @@ impl AllocationStore for MemAllocStore {
 
     async fn claim_for_delete(
         &self,
-        _id: Uuid,
-        _ver: i64,
+        id: Uuid,
+        ver: i64,
     ) -> Result<Option<Allocation>, AllocationError> {
-        Err(AllocationError::Persistence)
+        Ok(self.move_row(
+            id,
+            ver,
+            AllocationState::ReleasePending,
+            AllocationState::Deleting,
+        ))
     }
-    async fn mark_deleted(&self, _id: Uuid, _ver: i64) -> Result<(), AllocationError> {
-        Err(AllocationError::Persistence)
+    async fn mark_deleted(&self, id: Uuid, ver: i64) -> Result<(), AllocationError> {
+        self.move_row(id, ver, AllocationState::Deleting, AllocationState::Deleted)
+            .map(|_| ())
+            .ok_or(AllocationError::Lost)
     }
     async fn record_cleanup_failure(
         &self,
@@ -677,13 +756,45 @@ impl AllocationStore for MemAllocStore {
         &self,
         _now: DateTime<Utc>,
     ) -> Result<Vec<Allocation>, AllocationError> {
-        Err(AllocationError::Persistence)
+        let mut due = self.all();
+        due.retain(|a| a.state == AllocationState::ReleasePending);
+        Ok(due)
     }
     async fn totals(&self) -> Result<AllocationTotals, AllocationError> {
         Err(AllocationError::Persistence)
     }
     async fn get(&self, id: Uuid) -> Result<Option<Allocation>, AllocationError> {
         Ok(self.rows.lock().unwrap().get(&id).cloned())
+    }
+
+    /// Rows without an owner job, as uploads are.
+    async fn list_for_reconciliation(&self) -> Result<Vec<AllocationRecoveryRow>, AllocationError> {
+        let packages = self.uploads.lock().unwrap().as_ref().map(|u| u.0.all());
+        Ok(self
+            .all()
+            .into_iter()
+            .map(|allocation| AllocationRecoveryRow {
+                has_package: packages
+                    .iter()
+                    .flatten()
+                    .any(|p| p.allocation_id == allocation.id),
+                allocation,
+                owner_status: None,
+                owner_epoch: None,
+            })
+            .collect())
+    }
+    async fn reconcile_state(
+        &self,
+        id: Uuid,
+        expected: (AllocationState, i64, i64),
+        to: AllocationState,
+        _now: DateTime<Utc>,
+    ) -> Result<TransitionResult, AllocationError> {
+        Ok(match self.move_row(id, expected.1, expected.0, to) {
+            Some(_) => TransitionResult::Applied,
+            None => TransitionResult::Lost,
+        })
     }
 }
 

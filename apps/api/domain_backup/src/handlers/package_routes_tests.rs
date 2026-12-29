@@ -16,8 +16,7 @@ use super::http::Files;
 use super::test_support::*;
 use crate::infra::fs_fixture_storage::FsFixtureStorage;
 use crate::lifecycle::test_support::{MemAllocStore, MemPackageStore, ScriptedRestore};
-use crate::package::crypto::MasterKey;
-use crate::package::{inspect, testkit, PackageWriter};
+use crate::package::{inspect, testkit};
 use crate::ports::allocation_store::{AllocationState, AllocationStore};
 use crate::ports::audit::AuditEventKind;
 use crate::ports::fixture_storage::FixtureStorage;
@@ -40,16 +39,18 @@ struct H {
 
 async fn harness_with(tag: &str, audit: Arc<SpyAudit>, instances: &[(&str, &str)]) -> H {
     let ready = ready_offline_with(tag, audit.clone(), instances).await;
-    let allocs = MemAllocStore::new(ready.log.clone());
-    let storage = Arc::new(FsFixtureStorage::open(&ready.root, allocs.clone()).unwrap());
     let packages = MemPackageStore::new();
+    let allocs =
+        MemAllocStore::new(ready.log.clone()).with_uploads(packages.clone(), audit.clone());
+    let storage = Arc::new(FsFixtureStorage::open(&ready.root, allocs.clone()).unwrap());
     let restore = ScriptedRestore::new(vec![]);
     let files = Files {
         storage: storage.clone(),
         allocs: allocs.clone(),
         packages: packages.clone(),
         restore: restore.clone(),
-        master: testkit::master(),
+        keys: testkit::ring(),
+        uploads: Arc::default(),
     };
     let app = app_from_state(ready.state.clone().with_files(files));
     H {
@@ -344,16 +345,9 @@ async fn upload_rejects_unsafe_packages_with_a_reason_and_releases_the_allocatio
         h.packages.all().is_empty(),
         "a rejected upload leaves no package row"
     );
-    let released = h
-        .allocs
-        .all()
-        .into_iter()
-        .filter(|a| a.state == AllocationState::ReleasePending)
-        .count();
-    assert_eq!(released, 3);
-    assert!(kinds(&h)
-        .iter()
-        .all(|k| *k == AuditEventKind::PreflightRejected));
+    let states: Vec<_> = h.allocs.all().into_iter().map(|a| a.state).collect();
+    assert_eq!(states, vec![AllocationState::Deleted; 3], "freed at once");
+    assert_eq!(kinds(&h), vec![AuditEventKind::PreflightRejected; 3]);
 }
 
 #[tokio::test]
@@ -531,13 +525,7 @@ async fn preflight_rejects_a_tampered_file_without_reading_the_target() {
 #[tokio::test]
 async fn preflight_rejects_a_package_sealed_under_an_unknown_key_id() {
     let h = harness("pf-key").await;
-    let other = MasterKey::from_base64("other-key", testkit::MASTER_B64).unwrap();
-    let mut writer =
-        PackageWriter::new(Cursor::new(Vec::new()), testkit::PACKAGE_ID, &other).unwrap();
-    for (name, entry, data) in testkit::components() {
-        writer.add_component(name, entry, &data).unwrap();
-    }
-    let bytes = writer.finish(testkit::meta()).unwrap().into_inner();
+    let bytes = testkit::sample_package_with(&testkit::ring_of("other-key", testkit::MASTER_B64));
     let package = seed(&h, &bytes, PackageKind::Uploaded, hours(24)).await;
     let json =
         json_of(send(&h.app, preflight_request(&package.id.to_string(), TARGET)).await).await;

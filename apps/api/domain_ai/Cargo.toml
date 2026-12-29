@@ -30,6 +30,7 @@ url = "2.5.9"
 [dev-dependencies]
 async-graphql = { version = "7.2.1", default-features = false, features = ["dynamic-schema"] }
 tempfile = "3"
+uuid = { version = "1.29.3", features = ["v4"] }
 testcontainers = "0.27.3"
 testcontainers-modules = { version = "0.15.0", features = ["postgres"] }
 tokio = { version = "1.54.2", features = ["full", "test-util"] }

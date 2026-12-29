@@ -3,31 +3,41 @@
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use base64::Engine;
+use secret_crypto::settings::{load_key_ring, KeySettingsError, LegacyKeySettings};
+use secret_crypto::KeyRing;
 use serde::Deserialize;
 
 use super::instance::{Environment, InstanceDef, InstanceSecrets, Secret};
 
 const ESCALATION_OWNER: &str = "project_owner";
 const DEFAULT_INSTANCES_FILE: &str = "/run/secrets/backup_instances";
-const DEFAULT_KEY_FILE: &str = "/run/secrets/backup_encryption_key";
+/// Transition only: the backup key from before `CMS_ENCRYPTION_KEY_FILE`. Opens old packages.
+pub const LEGACY_KEY_SETTINGS: &[LegacyKeySettings] = &[LegacyKeySettings {
+    id: "BACKUP_ENCRYPTION_KEY_ID",
+    file: "BACKUP_ENCRYPTION_KEY_FILE",
+    default_file: Some("/run/secrets/backup_encryption_key"),
+}];
 const MIB: u64 = 1024 * 1024;
 /// DB ceiling `backup_allocations_bytes_check` (`bytes_reserved <= 268435456`).
 pub const ALLOC_CEILING_BYTES: u64 = 256 * MIB;
 
-/// Closed set of reasons backup is disabled. Carries no value (secret-free).
+/// Closed set of reasons backup is disabled. Secret-free: a key problem carries only the setting
+/// name and a fixed code, for the start log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisabledReason {
     NotConfigured,
     InvalidConfig,
+    /// Everything else is valid, but an encryption key cannot be used.
+    KeyUnavailable(KeySettingsError),
 }
 
 impl DisabledReason {
-    /// Wire spelling: NOT_CONFIGURED | INVALID_CONFIG.
+    /// Wire spelling: NOT_CONFIGURED | INVALID_CONFIG | KEY_UNAVAILABLE.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::NotConfigured => "NOT_CONFIGURED",
             Self::InvalidConfig => "INVALID_CONFIG",
+            Self::KeyUnavailable(_) => "KEY_UNAVAILABLE",
         }
     }
 }
@@ -84,8 +94,7 @@ impl Default for BackupBounds {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupConfig {
     instances: Vec<InstanceDef>,
-    encryption_key_id: String,
-    encryption_key: Secret,
+    encryption_keys: KeyRing,
     storage_root: PathBuf,
     bounds: BackupBounds,
     allowed_origins: Vec<String>,
@@ -151,12 +160,9 @@ impl BackupConfig {
     pub fn instances(&self) -> &[InstanceDef] {
         &self.instances
     }
-    pub fn encryption_key_id(&self) -> &str {
-        &self.encryption_key_id
-    }
-    /// Base64 of the 32-byte master key. For `package::crypto::MasterKey` only.
-    pub fn encryption_key(&self) -> &Secret {
-        &self.encryption_key
+    /// The active key encrypts new packages; the others only open old ones.
+    pub fn encryption_keys(&self) -> &KeyRing {
+        &self.encryption_keys
     }
     pub fn storage_root(&self) -> &Path {
         &self.storage_root
@@ -401,29 +407,11 @@ fn load_instances(path: &Path) -> Option<Vec<InstanceDef>> {
         .then_some(instances)
 }
 
-/// The master key file: base64 of exactly 32 bytes. The decoded bytes are not kept here.
-fn load_key(path: &Path) -> Option<Secret> {
-    let content = std::fs::read_to_string(path).ok()?;
-    let trimmed = content.trim();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(trimmed)
-        .ok()?;
-    (bytes.len() == 32).then(|| Secret::new(trimmed))
-}
-
-fn is_valid_key_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
 impl BackupConfig {
     /// Load from an injected key lookup (no process-env mutation in tests). `bind_host` is
     /// the address the listener binds; it alone decides the transport.
     ///
-    /// Reason precedence (F-01): NOT_CONFIGURED, then INVALID_CONFIG.
+    /// Reason precedence (F-01): NOT_CONFIGURED, INVALID_CONFIG, then KEY_UNAVAILABLE.
     pub fn load<F>(lookup: F, bind_host: &str) -> BackupConfigState
     where
         F: Fn(&str) -> Option<String>,
@@ -439,13 +427,15 @@ impl BackupConfig {
             Transport::Proxied
         };
         match Self::parse(&lookup, transport) {
-            Some(config) => BackupConfigState::Enabled(config),
+            Some(Ok(config)) => BackupConfigState::Enabled(config),
+            Some(Err(key_error)) => disabled(DisabledReason::KeyUnavailable(key_error)),
             None => disabled(DisabledReason::InvalidConfig),
         }
     }
 
-    /// Validate every key of an enabled configuration; `None` means INVALID_CONFIG.
-    fn parse<F>(lookup: &F, transport: Transport) -> Option<BackupConfig>
+    /// Validate every setting of an enabled configuration; `None` means INVALID_CONFIG. The
+    /// encryption keys come last, so a key error means that everything else is valid.
+    fn parse<F>(lookup: &F, transport: Transport) -> Option<Result<BackupConfig, KeySettingsError>>
     where
         F: Fn(&str) -> Option<String>,
     {
@@ -511,27 +501,29 @@ impl BackupConfig {
 
         let instances_file =
             lookup("BACKUP_INSTANCES_FILE").unwrap_or_else(|| DEFAULT_INSTANCES_FILE.to_string());
-        let key_file =
-            lookup("BACKUP_ENCRYPTION_KEY_FILE").unwrap_or_else(|| DEFAULT_KEY_FILE.to_string());
-        let encryption_key_id = required_text(lookup("BACKUP_ENCRYPTION_KEY_ID"))?;
-        if !is_valid_key_id(&encryption_key_id) {
-            return None;
-        }
+        let instances = load_instances(Path::new(&instances_file))?;
+        let allowed_origins = parse_origins(lookup("BACKUP_ALLOWED_ORIGINS"))?;
+        let request_timeout_secs = required_positive(lookup("BACKUP_REQUEST_TIMEOUT_SECS"))?;
+        let max_header_bytes = required_positive(lookup("BACKUP_MAX_HEADER_BYTES"))?;
+        let max_storage_objects =
+            ranged(lookup("BACKUP_MAX_STORAGE_OBJECTS"), 10_000, 1..=100_000)?;
+        let upload_timeout_secs = ranged(lookup("BACKUP_UPLOAD_TIMEOUT_SECS"), 600, 10..=3600)?;
 
-        Some(BackupConfig {
-            instances: load_instances(Path::new(&instances_file))?,
-            encryption_key_id,
-            encryption_key: load_key(Path::new(&key_file))?,
-            storage_root,
-            bounds,
-            allowed_origins: parse_origins(lookup("BACKUP_ALLOWED_ORIGINS"))?,
-            allowed_hosts,
-            transport,
-            request_timeout_secs: required_positive(lookup("BACKUP_REQUEST_TIMEOUT_SECS"))?,
-            max_header_bytes: required_positive(lookup("BACKUP_MAX_HEADER_BYTES"))?,
-            max_storage_objects: ranged(lookup("BACKUP_MAX_STORAGE_OBJECTS"), 10_000, 1..=100_000)?,
-            upload_timeout_secs: ranged(lookup("BACKUP_UPLOAD_TIMEOUT_SECS"), 600, 10..=3600)?,
-        })
+        Some(
+            load_key_ring(lookup, LEGACY_KEY_SETTINGS).map(|encryption_keys| BackupConfig {
+                instances,
+                encryption_keys,
+                storage_root,
+                bounds,
+                allowed_origins,
+                allowed_hosts,
+                transport,
+                request_timeout_secs,
+                max_header_bytes,
+                max_storage_objects,
+                upload_timeout_secs,
+            }),
+        )
     }
 
     /// Thin wrapper over `load` using the process environment (`HOST` is the bind host).
@@ -856,8 +848,7 @@ mod tests {
         for key in [
             "BACKUP_STORAGE_ROOT",
             "BACKUP_INSTANCES_FILE",
-            "BACKUP_ENCRYPTION_KEY_FILE",
-            "BACKUP_ENCRYPTION_KEY_ID",
+            "CMS_ENCRYPTION_KEY_FILE",
             "BACKUP_ALLOWED_ORIGINS",
             "BACKUP_REQUEST_TIMEOUT_SECS",
             "BACKUP_MAX_HEADER_BYTES",
@@ -901,6 +892,14 @@ mod tests {
     fn disabled_reason_closed_set_spelling() {
         assert_eq!(DisabledReason::NotConfigured.as_str(), "NOT_CONFIGURED");
         assert_eq!(DisabledReason::InvalidConfig.as_str(), "INVALID_CONFIG");
+        let key_error = KeySettingsError {
+            setting: "CMS_ENCRYPTION_KEY_FILE",
+            code: "INVALID_KEY",
+        };
+        assert_eq!(
+            DisabledReason::KeyUnavailable(key_error).as_str(),
+            "KEY_UNAVAILABLE"
+        );
     }
 
     /// TS-02: CFG-02..CFG-04 required when enabled; storage root must be absolute.
@@ -1156,9 +1155,113 @@ mod tests {
         }
     }
 
-    /// R2: the instances file and the key file fail closed.
+    fn assert_key_unavailable(env: &Env, setting: &'static str, code: &'static str) {
+        assert_eq!(
+            load(env),
+            BackupConfigState::Disabled {
+                reason: DisabledReason::KeyUnavailable(KeySettingsError { setting, code })
+            }
+        );
+    }
+
+    /// Writes a file with this mode beside the test configuration and returns its path.
+    #[cfg(unix)]
+    fn key_file(env: &Env, name: &str, content: &str, mode: u32) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = Path::new(&env["CMS_ENCRYPTION_KEY_FILE"]).with_file_name(name);
+        std::fs::write(&path, content).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    const OLD_KEY_B64: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+
     #[test]
-    fn instances_and_key_files_fail_closed() {
+    fn one_key_setting_enables_backup() {
+        let cfg = assert_enabled(&valid_env(), "only CMS_ENCRYPTION_KEY_FILE");
+        assert_eq!(
+            cfg.encryption_keys().active_key_id(),
+            "cms-5403074f696d681c"
+        );
+    }
+
+    #[test]
+    fn key_unavailable_only_when_other_settings_are_valid() {
+        let mut env = with("CMS_ENCRYPTION_KEY_FILE", "/no/such/file");
+        assert_key_unavailable(&env, "CMS_ENCRYPTION_KEY_FILE", "KEY_FILE_UNREADABLE");
+        env.insert("BACKUP_MAX_HEADER_BYTES".into(), "0".into());
+        assert_invalid(&env, "another setting is wrong too");
+        env.insert("BACKUP_ENABLED".into(), "false".into());
+        assert_eq!(load(&env), not_configured());
+    }
+
+    /// AC3: missing, empty, not base64, 31 bytes, symlink, mode 0644.
+    #[cfg(unix)]
+    #[test]
+    fn each_bad_key_file_disables_backup() {
+        let env = valid_env();
+        let link = key_file(&env, "target", OLD_KEY_B64, 0o600) + "-link";
+        std::os::unix::fs::symlink(link.trim_end_matches("-link"), &link).unwrap();
+        let thirty_one = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHg==";
+        for (file, code) in [
+            ("/no/such/file".to_owned(), "KEY_FILE_UNREADABLE"),
+            (key_file(&env, "empty", "", 0o600), "INVALID_KEY"),
+            (key_file(&env, "text", "not base64!!", 0o600), "INVALID_KEY"),
+            (key_file(&env, "short", thirty_one, 0o600), "INVALID_KEY"),
+            (link, "KEY_FILE_NOT_REGULAR"),
+            (
+                key_file(&env, "loose", OLD_KEY_B64, 0o644),
+                "KEY_FILE_INSECURE_MODE",
+            ),
+        ] {
+            let mut env = env.clone();
+            env.insert("CMS_ENCRYPTION_KEY_FILE".into(), file);
+            assert_key_unavailable(&env, "CMS_ENCRYPTION_KEY_FILE", code);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn old_backup_key_is_loaded_read_only() {
+        let mut env = valid_env();
+        let old = key_file(&env, "old", OLD_KEY_B64, 0o600);
+        env.insert("BACKUP_ENCRYPTION_KEY_ID".into(), "old-backup-key".into());
+        env.insert("BACKUP_ENCRYPTION_KEY_FILE".into(), old);
+        let cfg = assert_enabled(&env, "old and new key");
+        assert!(cfg.encryption_keys().contains_key_id("old-backup-key"));
+        assert_eq!(
+            cfg.encryption_keys().active_key_id(),
+            "cms-5403074f696d681c"
+        );
+
+        env.insert("CMS_ENCRYPTION_KEY_FILE".into(), "/no/such/file".into());
+        assert_key_unavailable(&env, "CMS_ENCRYPTION_KEY_FILE", "KEY_FILE_UNREADABLE");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_old_backup_key_disables_backup() {
+        let mut env = valid_env();
+        let loose = key_file(&env, "old", OLD_KEY_B64, 0o644);
+        env.insert("BACKUP_ENCRYPTION_KEY_ID".into(), "old-backup-key".into());
+        env.insert("BACKUP_ENCRYPTION_KEY_FILE".into(), loose);
+        assert_key_unavailable(&env, "BACKUP_ENCRYPTION_KEY_FILE", "KEY_FILE_INSECURE_MODE");
+        env.insert("BACKUP_ENCRYPTION_KEY_ID".into(), " padded ".into());
+        assert_key_unavailable(&env, "BACKUP_ENCRYPTION_KEY_ID", "KEY_ID_INVALID");
+    }
+
+    /// The AI transition settings do not concern backup.
+    #[test]
+    fn broken_old_ai_key_does_not_affect_backup() {
+        let mut env = valid_env();
+        env.insert("AI_ENCRYPTION_KEY_ID".into(), "ai-key-1".into());
+        env.insert("AI_ENCRYPTION_KEY_FILE".into(), "/no/such/file".into());
+        assert_enabled(&env, "broken AI key");
+    }
+
+    /// R2: the instances file fails closed.
+    #[test]
+    fn instances_file_fails_closed() {
         let dir =
             crate::test_temp_dir().join(format!("backup-config-files-{}", uuid::Uuid::new_v4()));
         let base = crate::domain::instance::test_env::env(
@@ -1235,15 +1338,6 @@ mod tests {
             );
             assert_invalid(&base, bad);
         }
-        // Key file: base64 of exactly 32 bytes.
-        write(&entry(""), 0o600);
-        let key_file = base["BACKUP_ENCRYPTION_KEY_FILE"].clone();
-        for bad in ["", "not base64!!", "AAECAwQ="] {
-            std::fs::write(&key_file, bad).unwrap();
-            assert_invalid(&base, &format!("key {bad:?}"));
-        }
-        std::fs::remove_file(&key_file).unwrap();
-        assert_invalid(&base, "missing key file");
     }
 
     /// R2: secrets never show in `Debug` of the config.
@@ -1532,19 +1626,12 @@ mod tests {
     /// AC-003 S3, T-11 (behaviour 6): padded required text is INVALID_CONFIG, via injected lookup.
     #[test]
     fn padded_required_text_is_invalid_config() {
-        for key in ["BACKUP_ENCRYPTION_KEY_ID", "BACKUP_STORAGE_ROOT"] {
-            for (pre, post) in [(" ", ""), ("", " "), (" ", " "), ("\t", "\n")] {
-                let core = if key == "BACKUP_STORAGE_ROOT" {
-                    test_root()
-                } else {
-                    "key-1".to_string()
-                };
-                let value = format!("{pre}{core}{post}");
-                assert_invalid(&with(key, &value), &format!("{key}={value:?}"));
-            }
+        for (pre, post) in [(" ", ""), ("", " "), (" ", " "), ("\t", "\n")] {
+            let value = format!("{pre}{}{post}", test_root());
+            assert_invalid(&with("BACKUP_STORAGE_ROOT", &value), &format!("{value:?}"));
         }
         assert_enabled(
-            &with("BACKUP_ENCRYPTION_KEY_ID", "key-1"),
+            &with("BACKUP_STORAGE_ROOT", &test_root()),
             "unpadded control",
         );
     }
@@ -1584,7 +1671,7 @@ mod tests {
             use std::os::unix::ffi::OsStringExt;
             OsString::from_vec(vec![0x61, 0xFF, 0x62])
         };
-        let run = |mode: &str, instance_id: &OsString| {
+        let run = |mode: &str, retention_days: &OsString| {
             let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
             cmd.arg("--exact")
                 .arg(format!(
@@ -1598,7 +1685,7 @@ mod tests {
             for (k, v) in valid_env() {
                 cmd.env(k, v);
             }
-            cmd.env("BACKUP_ENCRYPTION_KEY_ID", instance_id);
+            cmd.env("BACKUP_RETENTION_DAYS", retention_days);
             let out = cmd.output().unwrap();
             let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
             assert!(
@@ -1607,7 +1694,7 @@ mod tests {
                 String::from_utf8_lossy(&out.stderr)
             );
         };
-        run("valid", &OsString::from("key-1"));
+        run("valid", &OsString::from("30"));
         run("invalid", &bad);
     }
 

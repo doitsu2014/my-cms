@@ -49,7 +49,7 @@ startup. The current manifest registers:
 | `domain_backup` | Backup and restore of an allowlisted Supabase instance (Database, Auth users, Storage) as one encrypted ZIP: jobs, worker, staging lifecycle, upload, preflight, restore with rollback | CMS PostgreSQL, a private staging volume, and each instance's PostgreSQL and Storage API |
 | `domain_seo` | Administrator-managed validated SEO head assets and public delivery (`/seo/head-assets`, `/seo/head-assets/ducth-dev`) | CMS PostgreSQL (own migration table `seaql_migrations_seo`) |
 | `domain_mcp` | Streamable HTTP MCP server for AI clients (`/mcp`, OAuth bearer and `mcp_` credentials, post/category/tag/translation tools, fail-closed mutation gate) | CMS PostgreSQL and `domain_posts::commands` |
-| `domain_ai` | AI autocomplete provider settings, encrypted provider credential (`ai_provider_settings`), shared PostgreSQL rate limiter (`ai_rate_limit_events`) and server-side OpenAI/Anthropic model discovery and one-sentence suggestions: `/ai/settings` and `/ai/models` on the Administrator mount, `/ai/suggestions` on Protected; own migration table `seaql_migrations_ai`; secret `ai_encryption_key` | CMS PostgreSQL and the configured provider endpoint (SSRF-controlled) |
+| `domain_ai` | AI autocomplete provider settings, encrypted provider credential (`ai_provider_settings`), shared PostgreSQL rate limiter (`ai_rate_limit_events`) and server-side OpenAI/Anthropic model discovery and one-sentence suggestions: `/ai/settings` and `/ai/models` on the Administrator mount, `/ai/suggestions` on Protected; own migration table `seaql_migrations_ai`; secret `cms_encryption_key` (through `secret_crypto`) | CMS PostgreSQL and the configured provider endpoint (SSRF-controlled) |
 
 The gateway owns process-level work:
 
@@ -95,12 +95,15 @@ or a ban takes effect within 30 s.
 `domain_ai` registers two bare routers: the Administrator mount with prefix `/ai` for
 `GET/PUT /ai/settings` and `GET /ai/models`, and the Protected mount with prefix `/ai/suggestions`
 for suggestion requests (writer or administrator). It owns `ai_provider_settings` and
-`ai_rate_limit_events` in its own `seaql_migrations_ai` table and reads the
-`ai_encryption_key` deployment secret for credential encryption; a missing key never stops
-startup (`keyStorageAvailable: false`). `secret_crypto` is a reusable shared library facility
+`ai_rate_limit_events` in its own `seaql_migrations_ai` table and uses the deployment secret
+`cms_encryption_key` for credential encryption; a missing key never stops startup
+(`keyStorageAvailable: false`). `secret_crypto` is a reusable shared library facility
 (AES-256-GCM with random nonces, key id/algorithm version/AAD and private key-file validation)
-used by `domain_ai`; it is not a domain, is not in the gateway manifest, and is independent of
-`domain_backup`. The operator CLI `my-cms-api ai rotate-credentials` re-encrypts stored provider
+used by `domain_ai` and `domain_backup`; it is not a domain, is not in the gateway manifest, and
+depends on neither of them. Its `settings` module is the only reader of the key settings: it gives
+each domain a ring of one active key, which encrypts, and old keys, which only open old data. The
+two domains have separate rings, so an unusable old key of one does not affect the other. The key
+id is worked out from the key bytes. The operator CLI `my-cms-api ai rotate-credentials` re-encrypts stored provider
 keys under the active key. `domain_posts` still calls no AI provider; model discovery and
 suggestions belong to `domain_ai`.
 
@@ -126,7 +129,8 @@ is the only source of the `first_party` flag. See
 `domain_backup` registers its routes under `Mount::AdministratorIngress` with the
 prefix `/backup`. The gateway merges these registrations into a separate router
 instead of the plain administrator router and wraps it, outermost to
-innermost, with the request timeout (`BACKUP_REQUEST_TIMEOUT_SECS`, answers 408),
+innermost, with the request timeout (`BACKUP_REQUEST_TIMEOUT_SECS`, answers 408;
+`POST /backup/packages` and an uploaded part use `BACKUP_UPLOAD_TIMEOUT_SECS`),
 the header-size limit (`BACKUP_MAX_HEADER_BYTES`, answers 431 before
 authentication), the administrator auth layer, and then the routes
 (`compose_routers_with_limits` in `apps/api/gateway/src/main.rs`). Only the
@@ -134,7 +138,8 @@ backup routes get these ingress layers; every other mount keeps its layering.
 The domain itself adds no authentication layer.
 
 Backup is off unless `BACKUP_ENABLED=true`. Access is checked in this order:
-administrator role, a `Host` allowlist, TLS, then `Origin`. A loopback `HOST`
+administrator role, a `Host` allowlist, TLS, then `Origin` (for `POST`, `PUT` and
+`DELETE`). A loopback `HOST`
 uses the strict loopback `Host` list; any other bind is the proxied transport
 and needs `BACKUP_ALLOWED_HOSTS` and a single `X-Forwarded-Proto: https` from
 the trusted proxy (`TLS_REQUIRED` otherwise). Backup migrations use their own
@@ -163,7 +168,11 @@ routers and ingress layers.
   on failure; the job ends `recovery-required` if rollback also fails.
 - **Package** (`package/`): one ZIP of Stored entries, a plaintext manifest and
   tag, components sealed with AES-256-GCM under a per-package data key wrapped
-  by the master key (Docker secret). ZIP safety checks run before any key use.
+  by the encryption key (Docker secret `cms_encryption_key`). A package is opened
+  with the key named in its manifest. ZIP safety checks run before any key use.
+- **Upload** (`handlers/uploads/`): the admin UI sends a package in parts of 8 MiB.
+  A session, one per administrator and at most 2 hours, is kept in memory, so an
+  API restart ends it. `POST /backup/packages` still takes a package in one request.
 - **Staging**: the `backup_staging` volume at `BACKUP_STORAGE_ROOT` (mode 0700,
   single replica) holds packages, uploads and restore temp files, tracked by the
   allocation ledger; created packages and recovery points expire after 30 days,
@@ -187,7 +196,7 @@ flowchart TB
     RES --> STG
     CAP --> INST[("instance PostgreSQL + Storage API")]
     RES --> INST
-    SEC["Docker secrets: backup_instances, backup_encryption_key"] --> H
+    SEC["Docker secrets: backup_instances, cms_encryption_key"] --> H
     SEC --> W
 ```
 

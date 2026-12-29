@@ -1,9 +1,12 @@
 //! IF-06 `POST /backup/packages?target=<id>` (R7): upload a backup ZIP for a later restore.
 //!
-//! The raw ZIP is the request body. It is streamed into a new allocation (24 h expiry) with a
-//! byte cap and an overall deadline, then structurally inspected (`zip_safety`: Stored entries
-//! only, safe names, limits) before any key is used. Nothing from the ZIP is executed. A
-//! rejected upload releases its allocation and leaves no package row.
+//! The raw ZIP is the request body. It is streamed into a new allocation with a byte cap and an
+//! overall deadline, then structurally inspected (`zip_safety`: Stored entries only, safe names,
+//! limits) before any key is used. Nothing from the ZIP is executed. A failed upload frees its
+//! allocation at once and leaves no package row; one whose connection was cut is freed when the
+//! allocation expires. `finish` holds the last part, shared with uploads in parts.
+
+pub(crate) mod finish;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +17,6 @@ use axum::extract::{Extension, Query};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use chrono::Duration as ChronoDuration;
 use domain_interface::AuthenticatedActor;
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -23,21 +25,17 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
+use self::finish::{
+    discard_upload, finish_upload, FinishError, ReceivedUpload, UNFINISHED_UPLOAD_TTL,
+};
 use crate::domain::clock::{Clock, SystemClock};
 use crate::domain::error::CoarseErrorCode;
 use crate::domain::metrics::{MetricErrorCode, MetricOutcome};
-use crate::handlers::http::{store_error, BackupApiState, Files};
-use crate::handlers::support::{
-    audit_attempt, audit_required, fail, package_json, unavailable, Audit,
-};
-use crate::package::{inspect, Limits};
-use crate::ports::allocation_store::{Allocation, AllocationError, BudgetKind};
-use crate::ports::audit::{AuditEventKind, AuditOutcome};
+use crate::handlers::http::BackupApiState;
+use crate::handlers::support::{fail, log_failed_upload, package_json, unavailable};
+use crate::handlers::uploads::UploadError;
+use crate::ports::allocation_store::{AllocationError, BudgetKind};
 use crate::ports::fixture_storage::NewFile;
-use crate::ports::package_store::{NewPackage, PackageKind};
-
-/// How long an uploaded package stays usable (R13).
-const UPLOAD_TTL: Duration = Duration::from_secs(24 * 3600);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,20 +57,20 @@ enum Receive {
     Io,
 }
 
-/// Stream the body into `file`, hashing as it goes. Returns the byte count and SHA-256.
+/// Stream the body into `file`, counting and hashing as it goes. Returns the SHA-256.
 async fn receive(
     body: Body,
     file: std::fs::File,
     max_bytes: u64,
-) -> Result<(u64, String), Receive> {
+    total: &mut u64,
+) -> Result<String, Receive> {
     let mut out = tokio::fs::File::from_std(file);
     let mut stream = body.into_data_stream();
     let mut hasher = Sha256::new();
-    let mut total = 0_u64;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| Receive::Unreadable)?;
-        total += chunk.len() as u64;
-        if total > max_bytes {
+        *total += chunk.len() as u64;
+        if *total > max_bytes {
             return Err(Receive::TooLarge);
         }
         hasher.update(&chunk);
@@ -80,11 +78,7 @@ async fn receive(
     }
     out.flush().await.map_err(|_| Receive::Io)?;
     out.sync_all().await.map_err(|_| Receive::Io)?;
-    Ok((total, hex::encode(hasher.finalize())))
-}
-
-async fn release(files: &Files, allocation: &Allocation, version: i64) {
-    let _ = files.allocs.release(allocation.id, version).await;
+    Ok(hex::encode(hasher.finalize()))
 }
 
 pub(crate) async fn upload(
@@ -146,158 +140,64 @@ pub(crate) async fn upload(
         );
     }
 
-    let now = SystemClock.now();
-    let expires = now + ChronoDuration::from_std(UPLOAD_TTL).unwrap_or(ChronoDuration::hours(24));
+    let expires = SystemClock.now() + UNFINISHED_UPLOAD_TTL;
     let epoch = state.runtime.as_ref().and_then(|r| r.epoch()).unwrap_or(0);
     let allocation = match files.allocs.register(None, alloc_max, epoch, expires).await {
         Ok(allocation) => allocation,
         Err(AllocationError::BudgetExceeded(BudgetKind::PerAllocation | BudgetKind::Total)) => {
+            log_failed_upload("ALLOCATION_LIMIT", &cid, 0);
             return unavailable("ALLOCATION_LIMIT", &cid);
         }
         Err(_) => return unavailable("STORE_UNAVAILABLE", &cid),
     };
-    let mut version = allocation.state_version;
     let NewFile { file, max_bytes } = match files.storage.create_file(&allocation.storage_key).await
     {
         Ok(new) => new,
         Err(_) => {
-            release(files, &allocation, version).await;
+            discard_upload(files, &allocation).await;
             return unavailable("STORE_UNAVAILABLE", &cid);
         }
     };
     let deadline = Duration::from_secs(config.upload_timeout_secs());
-    let received = tokio::time::timeout(deadline, receive(body, file, max_bytes)).await;
-    let (bytes, sha256) = match received {
+    let mut bytes = 0;
+    let receiving = receive(body, file, max_bytes, &mut bytes);
+    let sha256 = match tokio::time::timeout(deadline, receiving).await {
         Ok(Ok(done)) => done,
         failed => {
-            release(files, &allocation, version).await;
-            return match failed {
-                Err(_) => refuse(
-                    CoarseErrorCode::RequestTimeout,
-                    "REQUEST_TIMEOUT",
-                    "The upload took too long.",
-                    MetricErrorCode::ValidationError,
-                ),
-                Ok(Err(Receive::TooLarge)) => refuse(
-                    CoarseErrorCode::PayloadTooLarge,
-                    "PAYLOAD_TOO_LARGE",
-                    "Request body is too large.",
-                    MetricErrorCode::PayloadTooLarge,
-                ),
-                Ok(Err(Receive::Unreadable)) => refuse(
-                    CoarseErrorCode::ValidationError,
-                    "MALFORMED_REQUEST",
-                    "Request is invalid.",
-                    MetricErrorCode::ValidationError,
-                ),
-                _ => unavailable("STORE_UNAVAILABLE", &cid),
+            discard_upload(files, &allocation).await;
+            let error = match failed {
+                Err(_) => UploadError::Timeout,
+                Ok(Err(Receive::TooLarge)) => UploadError::TooLarge,
+                Ok(Err(Receive::Unreadable)) => UploadError::Malformed,
+                _ => UploadError::Unavailable,
             };
+            return error.into_response(&state, &cid, bytes);
         }
     };
-    if files
-        .allocs
-        .mark_written_sized(allocation.id, version, bytes)
-        .await
-        .is_err()
-    {
-        release(files, &allocation, version).await;
-        return unavailable("STORE_UNAVAILABLE", &cid);
-    }
-    version += 1;
-
-    // Structure only: no key is used and nothing is decrypted at upload.
-    let limits = Limits::for_budget(alloc_max, config.max_storage_objects());
-    let inspected = match files.storage.open_file(&allocation.storage_key).await {
-        Ok(file) => tokio::task::spawn_blocking(move || inspect(file, &limits))
-            .await
-            .ok(),
-        Err(_) => None,
-    };
-    let inspected = match inspected {
-        Some(Ok(inspected)) => inspected,
-        Some(Err(reject)) => {
-            release(files, &allocation, version).await;
-            state.record_metric(MetricOutcome::Refused, MetricErrorCode::ValidationError);
-            audit_attempt(
-                &state,
-                &actor,
-                &cid,
-                Audit {
-                    kind: AuditEventKind::PreflightRejected,
-                    outcome: AuditOutcome::Denied,
-                    operation: "upload",
-                    instance_id: &query.target,
-                    source_instance_id: None,
-                    job_id: None,
-                    package_id: None,
-                    reason: Some(reject.reason_code()),
-                },
-            )
-            .await;
-            return fail(
-                CoarseErrorCode::Unprocessable,
-                reject.reason_code(),
-                "The package was rejected.",
-                &cid,
-            );
-        }
-        None => {
-            release(files, &allocation, version).await;
-            return unavailable("STORE_UNAVAILABLE", &cid);
-        }
-    };
-
-    let package_id = Uuid::new_v4();
-    let manifest = match serde_json::to_value(&inspected.manifest) {
-        Ok(value) => value,
-        Err(_) => {
-            release(files, &allocation, version).await;
-            return unavailable("STORE_UNAVAILABLE", &cid);
-        }
-    };
-    let new = NewPackage {
-        id: package_id,
-        kind: PackageKind::Uploaded,
-        instance_id: query.target.clone(),
-        actor_sub: actor.user_id.clone(),
-        job_id: None,
-        allocation_id: allocation.id,
+    let upload = ReceivedUpload {
+        package_id: Uuid::new_v4(),
+        target: query.target,
+        allocation,
         sha256,
-        bytes: i64::try_from(bytes).unwrap_or(i64::MAX),
-        manifest,
-        created_at: now,
-        expires_at: allocation.expires_at,
+        bytes,
     };
-    if let Err(error) = files.packages.insert(new).await {
-        release(files, &allocation, version).await;
-        return store_error(error, &cid);
-    }
-    if let Err(response) = audit_required(
-        &state,
-        &actor,
-        &cid,
-        Audit {
-            kind: AuditEventKind::PackageUploaded,
-            outcome: AuditOutcome::Success,
-            operation: "upload",
-            instance_id: &query.target,
-            source_instance_id: Some(&inspected.manifest.source.instance_id),
-            job_id: None,
-            package_id: Some(package_id),
-            reason: None,
-        },
-    )
-    .await
-    {
-        return response;
-    }
-    state.record_metric(MetricOutcome::Accepted, MetricErrorCode::None);
-    match files.packages.get(package_id).await {
-        Ok(Some(row)) => (
-            StatusCode::CREATED,
-            Json(json!({ "package": package_json(&row) })),
-        )
-            .into_response(),
-        _ => unavailable("STORE_UNAVAILABLE", &cid),
+    match finish_upload(&state, files, config, &actor, &cid, &upload).await {
+        Ok(row) => {
+            state.record_metric(MetricOutcome::Accepted, MetricErrorCode::None);
+            (
+                StatusCode::CREATED,
+                Json(json!({ "package": package_json(&row) })),
+            )
+                .into_response()
+        }
+        Err(error) => {
+            discard_upload(files, &upload.allocation).await;
+            // This route has no session: a released reservation is an outage to its caller.
+            let error = match error {
+                FinishError::Lost => UploadError::Unavailable,
+                error => UploadError::Finish(error),
+            };
+            error.into_response(&state, &cid, bytes)
+        }
     }
 }

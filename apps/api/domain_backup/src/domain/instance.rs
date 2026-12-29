@@ -181,7 +181,7 @@ pub(crate) mod test_env {
             .collect();
         let instances_file = dir.join("backup_instances");
         write_private(&instances_file, &format!("[{}]", entries.join(",")));
-        let key_file = dir.join("backup_encryption_key");
+        let key_file = dir.join("cms_encryption_key");
         write_private(&key_file, KEY_B64);
         [
             ("BACKUP_ENABLED", "true".to_string()),
@@ -190,10 +190,9 @@ pub(crate) mod test_env {
                 instances_file.to_string_lossy().into_owned(),
             ),
             (
-                "BACKUP_ENCRYPTION_KEY_FILE",
+                "CMS_ENCRYPTION_KEY_FILE",
                 key_file.to_string_lossy().into_owned(),
             ),
-            ("BACKUP_ENCRYPTION_KEY_ID", "test-key-1".to_string()),
             ("BACKUP_STORAGE_ROOT", root.to_string_lossy().into_owned()),
             (
                 "BACKUP_ALLOWED_ORIGINS",

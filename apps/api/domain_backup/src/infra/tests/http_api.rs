@@ -1171,3 +1171,74 @@ async fn f37_started_service_runs_a_created_job_to_a_terminal_state() {
     assert_eq!(job["job"]["download_eligible"], false);
     assert_eq!(service.worker_step().await, 0, "nothing left to run");
 }
+
+/// AC3: without a usable key the service starts, reports `KEY_UNAVAILABLE`, refuses to create or
+/// accept a package, and writes nothing.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (Docker or MY_CMS_TEST_PG_URL)"]
+async fn key_unavailable_refuses_jobs_and_uploads_and_writes_no_row() {
+    use crate::service::DomainBackupService;
+    use domain_interface::DomainService;
+
+    let db = backup_test_db().await;
+    let temp = crate::infra::tests::fs_support::TempDir::new("key-unavailable");
+    let dir = crate::test_temp_dir().join(format!("backup-http-{}", Uuid::new_v4()));
+    let mut env =
+        crate::domain::instance::test_env::env(&dir, &temp.root(), &[("local-1", "local")]);
+    env.insert("CMS_ENCRYPTION_KEY_FILE".into(), "/no/such/file".into());
+    let service =
+        DomainBackupService::new(BackupConfig::load(|key| env.get(key).cloned(), "127.0.0.1"));
+    let ctx = test_domain_context(db.conn.clone());
+    service.startup_health(&ctx).await.unwrap();
+    let app = service
+        .register_routes(&ctx)
+        .remove(0)
+        .router
+        .with_state(ctx.clone());
+
+    let (status, json) = body(
+        app.clone()
+            .oneshot(request("GET", "/backup/status"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["state"], "disabled");
+    assert_eq!(json["disabled_reason"], "KEY_UNAVAILABLE");
+
+    for (uri, content_type, payload) in [
+        (
+            "/backup/jobs",
+            "application/json",
+            br#"{"instance_id":"local-1"}"#.to_vec(),
+        ),
+        (
+            "/backup/packages?target=local-1",
+            "application/zip",
+            crate::package::testkit::sample_package(),
+        ),
+        (
+            "/backup/uploads",
+            "application/json",
+            br#"{"target_instance_id":"local-1","bytes":10}"#.to_vec(),
+        ),
+    ] {
+        let refused = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::HOST, "localhost:8989")
+            .header(header::CONTENT_TYPE, content_type)
+            .header("Idempotency-Key", "key-unavailable-0001")
+            .extension(admin())
+            .body(Body::from(payload))
+            .unwrap();
+        let (status, json) = body(app.clone().oneshot(refused).await.unwrap()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}: {json}");
+        assert_eq!(json["reason_code"], "BACKUP_DISABLED", "{uri}");
+    }
+    for table in ["backup_jobs", "backup_packages", "backup_allocations"] {
+        let sql = format!("SELECT COUNT(*)::bigint AS n FROM {table}");
+        assert_eq!(count(&db.conn, &sql, vec![]).await, 0, "{table}");
+    }
+}

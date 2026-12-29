@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Backup: a package is uploaded in parts of 8 MiB (`/backup/uploads`), so a package up to the server limit passes a proxy that limits a request to 100 MB. An upload shows its progress and can be cancelled or resumed, and an interrupted one frees its storage without an API restart. `POST /backup/packages` stays. The cause of the failing uploads on the live site is still unverified. See `docs/features/backup-restore.md`.
+- Backup: `GET /backup/status` can report the new reason `KEY_UNAVAILABLE`.
 - Admin: articles and translations are written as Markdown, with Vim keys (can be switched off), a toolbar, Mermaid diagrams, and images pasted or dropped into the text. An old HTML article opens as a Markdown draft with a list of what the conversion loses. It stays HTML until the author edits it and confirms, and the API then keeps the old HTML as a backup. See `docs/features/editor-prose-contract.md`.
 - API: posts and post translations have a `contentFormat`, `html` (all existing rows) or `markdown`. REST, GraphQL and MCP return it.
 - `editor-prose` renders Markdown for the public site and the admin preview, reduced to a fixed list of allowed HTML.
@@ -22,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (deployment):** one key file, `CMS_ENCRYPTION_KEY_FILE` (Compose secret `cms_encryption_key`), now encrypts backup packages and the stored AI provider key. Deploy the new Compose files together with the API image: with the old settings alone, the CMS starts but backup is off and AI provider keys cannot be saved. The old `BACKUP_ENCRYPTION_KEY_*`, `AI_ENCRYPTION_KEY_*` and `AI_PREVIOUS_ENCRYPTION_KEY_*` settings are transition only: they open old data and never encrypt. Every key file, also the old backup key, must now be a regular file with mode 0600 or 0400. Follow the upgrade steps in `deployments/docker-swarm/README.md`, and record the upload evidence before the new API image is deployed.
 - **Breaking (MCP):** `create_post` and `save_post_translation` require `contentFormat: "markdown"`, and `edit_post` requires it with `content`. HTML is no longer accepted. A client with an older tool list is refused with `New or changed content must be Markdown. Send contentFormat "markdown".` and must refresh its tools. `get_post` returns `contentFormat` for the post and each translation, also in its `outputSchema`.
 - **Breaking (REST):** `POST /posts` and `PUT /posts` refuse new or changed content without `contentFormat: "markdown"`. Unchanged text is accepted as before. `PUT /posts` also refuses a translation `id` of another post, and a translation without `id` now updates the stored one of the same language.
 - **Breaking (GraphQL):** `/posts/graphql/mutable` has no create, update or delete mutations for posts and post translations any more. Use REST or MCP.

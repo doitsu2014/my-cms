@@ -40,8 +40,7 @@ fn gateway(env: &[(&'static str, String)]) -> Command {
 
 async fn database_url() -> (TestSpace, String) {
     let space = setup_test_space().await;
-    let port = space.postgres.get_host_port_ipv4(5432).await.unwrap();
-    let database_url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+    let database_url = space.postgres.database_url().await;
     let _ = space.postgres.get_database_connection().await;
     (space, database_url)
 }

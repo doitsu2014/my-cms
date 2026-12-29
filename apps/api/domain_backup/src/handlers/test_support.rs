@@ -182,7 +182,7 @@ pub(crate) fn assert_error(
 }
 
 /// Allocation ledger with no rows. Every call is logged, so a test can prove the preview and
-/// denial paths never reach the ledger (`MemAllocStore` fails its cleanup scan).
+/// denial paths never reach the ledger.
 #[derive(Debug)]
 struct IdleAllocs(Log);
 
@@ -206,6 +206,16 @@ impl AllocationStore for IdleAllocs {
     }
     async fn mark_written(&self, _id: uuid::Uuid, _ver: i64) -> Result<(), AllocationError> {
         self.note("mark_written");
+        Err(AllocationError::Persistence)
+    }
+    async fn mark_uploaded(
+        &self,
+        _id: uuid::Uuid,
+        _ver: i64,
+        _package: crate::ports::package_store::NewPackage,
+        _audit: AuditEvent,
+    ) -> Result<(), AllocationError> {
+        self.note("mark_uploaded");
         Err(AllocationError::Persistence)
     }
     async fn release(&self, _id: uuid::Uuid, _ver: i64) -> Result<(), AllocationError> {
@@ -263,7 +273,7 @@ impl AllocationStore for IdleAllocs {
 
 /// Retention double: the preview and denial paths must never purge anything.
 #[derive(Debug)]
-struct NoRetention;
+pub(crate) struct NoRetention;
 
 #[async_trait]
 impl RetentionStore for NoRetention {

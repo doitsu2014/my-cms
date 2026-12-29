@@ -9,9 +9,13 @@ pub mod preflight;
 pub mod restore;
 pub mod status;
 pub(crate) mod support;
+pub(crate) mod uploads;
 
 #[cfg(test)]
 pub(crate) mod test_support;
+
+#[cfg(test)]
+pub(crate) mod upload_test_support;
 
 #[cfg(test)]
 mod package_routes_tests;

@@ -23,5 +23,6 @@ mod retention;
 mod runtime;
 mod support;
 mod sweeper;
+mod uploaded;
 mod verification_sweep;
 mod worker;

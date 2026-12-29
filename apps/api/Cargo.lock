@@ -1404,6 +1404,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "uuid",
  "wiremock",
 ]
 
@@ -1460,6 +1461,7 @@ dependencies = [
  "ring",
  "sea-orm",
  "sea-orm-migration",
+ "secret_crypto",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -2116,6 +2118,7 @@ dependencies = [
  "async-trait",
  "axum",
  "axum-tracing-opentelemetry",
+ "base64 0.23.1",
  "chrono",
  "domain_ai",
  "domain_auth",
@@ -2130,6 +2133,7 @@ dependencies = [
  "hyper",
  "init-tracing-opentelemetry",
  "jsonwebtoken",
+ "reqwest",
  "sea-orm",
  "secret_crypto",
  "serde",

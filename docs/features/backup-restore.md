@@ -191,13 +191,45 @@ Không bật restore cho production trước khi các điều kiện sau đượ
 
 **Backup thật.** `POST /backup/jobs` với `{instance_id}` tạo job `backup` (không còn synthetic). Worker đọc Database + Auth từ một snapshot `SERIALIZABLE, READ ONLY, DEFERRABLE` (`pg_export_snapshot`), chạy `pg_dump` 15 với `--snapshot` cho các schema ứng dụng và cho `auth.users`, `auth.identities`. Danh sách object Storage lấy từ chính snapshot đó; nội dung từng object được tải qua Storage API và kiểm tra kích thước, SHA-256. Object đổi hoặc biến mất trong lúc capture bị đánh dấu (`flagged_objects`) và chỉ tạo cảnh báo; Storage API v1.60.2 trả HTTP 400 kèm body `statusCode "404"` (hoặc HTTP 404) cho object đã bị xóa, và object đó được ghi với lý do `deleted_during_capture`, còn mọi lỗi 400/5xx khác làm job `failed`. Trước khi dump, hệ thống gọi thử Storage API; nếu Storage không truy cập được thì job `failed` với `STORAGE_UNAVAILABLE`, kể cả khi instance chưa có object nào. Thiếu thành phần bắt buộc thì job `failed`. Hệ thống không tạm dừng ghi; manifest ghi mức nhất quán `db-auth-snapshot; storage-listed-at-snapshot; not point-in-time`. Không backup MFA factor, session và refresh token: sau restore mọi người dùng phải đăng nhập lại và đăng ký lại MFA.
 
-**Package.** Một file ZIP, mọi entry ở dạng Stored: `manifest.json` và `manifest.tag` (plaintext), `RESTORE.md`, `database.dump.enc`, `auth.dump.enc`, `storage/buckets.json.enc`, `storage/objects.jsonl.enc`, `storage/blobs/<index>.enc`. Mỗi thành phần được mã hóa AES-256-GCM bằng data key 256-bit sinh riêng cho package; data key được bọc bằng master key (Docker secret `backup_encryption_key`). Manifest chỉ chứa key id và khóa đã bọc. ZIP không chứa khóa, secret hay thông tin kết nối. Sau khi ghi, file được đọc lại để tính SHA-256 và xác minh từng entry. Không có xoay khóa trong v1: package có key id lạ bị từ chối ở preflight (`UNKNOWN_KEY_ID`).
+**Package.** Một file ZIP, mọi entry ở dạng Stored: `manifest.json` và `manifest.tag` (plaintext), `RESTORE.md`, `database.dump.enc`, `auth.dump.enc`, `storage/buckets.json.enc`, `storage/objects.jsonl.enc`, `storage/blobs/<index>.enc`. Mỗi thành phần được mã hóa AES-256-GCM bằng data key 256-bit sinh riêng cho package; data key được bọc bằng khóa mã hóa chung của CMS (Docker secret `cms_encryption_key`, cũng dùng để mã hóa AI provider key). Manifest chỉ chứa key id và khóa đã bọc. ZIP không chứa khóa, secret hay thông tin kết nối. Sau khi ghi, file được đọc lại để tính SHA-256 và xác minh từng entry. Package được mở bằng khóa có key id ghi trong manifest: khóa chung, hoặc khóa cũ được khai báo chỉ để đọc. Package cũ không được mã hóa lại. Key id chưa được nạp bị từ chối ở preflight (`UNKNOWN_KEY_ID`); cùng key id nhưng nội dung khóa khác thì bị từ chối với `CHECKSUM_MISMATCH`.
 
 **Bước của job.** Job ghi `step` hiện tại hoặc bước lỗi: `capture`, `package`, `recovery_point`, `db_apply`, `storage_apply`, `verify`, `rollback`. Mỗi bước có ngân sách thời gian riêng `BACKUP_JOB_DEADLINE_SECS`.
 
 **Download.** `GET /backup/jobs/{id}/download` stream ZIP chỉ khi job backup `succeeded`, package chưa hết hạn và SHA-256 của file còn khớp giá trị đã lưu. Mọi trường hợp khác bị từ chối và không trả byte (`DOWNLOAD_DENIED`, `PACKAGE_EXPIRED`, `CHECKSUM_MISMATCH`); job hoặc package không tồn tại hay không thuộc instance được phép trả cùng một 404. Download thành công ghi audit `download.granted`.
 
-**Upload.** `POST /backup/packages?target=<id>` nhận `Content-Type: application/zip` vào staging riêng, có giới hạn byte (`BACKUP_ALLOC_MAX_BYTES`), thời gian (`BACKUP_UPLOAD_TIMEOUT_SECS`) và số entry. Kiểm tra cấu trúc ZIP chạy trước mọi thao tác khác: từ chối entry không phải Stored, đường dẫn tuyệt đối, `..`, backslash, NUL, symlink, tên trùng hoặc xung đột hoa/thường, entry không khai báo trong manifest, cờ mã hóa ZIP, thiếu manifest. Thành công trả `201 {package_id}`, lỗi trả 422 kèm mã lý do và file bị giải phóng. Upload không chạm dữ liệu instance đích.
+**Upload.** UI admin gửi package theo từng phần 8 MiB, lần lượt từng phần một, nên mỗi request nhỏ hơn giới hạn 100 MB của proxy. Nguyên nhân lỗi upload trên site thật vẫn là **chưa xác minh** (unverified); cách ghi bằng chứng trước khi triển khai API mới nằm trong [README của docker-swarm](../../deployments/docker-swarm/README.md#record-why-uploads-fail-before-the-new-api).
+
+| Request | Kết quả |
+| --- | --- |
+| `POST /backup/uploads` với `{target_instance_id, bytes}` | 201 `{upload: {id, target_instance_id, bytes, received_bytes, part_size, expires_at}}`; giữ chỗ đúng `bytes` |
+| `PUT /backup/uploads/{id}/parts/{n}?sha256=<hex>`, body `application/octet-stream` | 200 `{upload}`; phần được đánh số từ 0 |
+| `GET /backup/uploads/{id}` | 200 `{upload}`, dùng để tiếp tục |
+| `POST /backup/uploads/{id}/complete` | 201 `{package}`; gọi lại sau khi thành công trả 200 với cùng package |
+| `DELETE /backup/uploads/{id}` | 204; file và chỗ đã giữ được giải phóng ngay |
+
+Các mã từ chối:
+
+| Trường hợp | Trả lời |
+| --- | --- |
+| `bytes` thiếu, âm hoặc không phải số; số phần hoặc `sha256` sai dạng; body của một phần bị cắt | 400 `MALFORMED_REQUEST` |
+| `target_instance_id` không nằm trong allowlist | 400 `INSTANCE_NOT_ALLOWED` |
+| `bytes` bằng 0 | 400 `UPLOAD_EMPTY` |
+| `bytes` vượt `BACKUP_ALLOC_MAX_BYTES` | 413 `PAYLOAD_TOO_LARGE` |
+| Hết ngân sách staging | 503 `ALLOCATION_LIMIT` |
+| Bắt đầu upload mới hoặc hủy, trong lúc upload hiện tại của administrator này đang được kiểm tra | 409 `UPLOAD_BUSY`; không có gì thay đổi |
+| Phần dài hoặc ngắn hơn yêu cầu | 422 `PART_LENGTH_MISMATCH` |
+| Phần không đúng thứ tự hoặc vượt quá cuối file | 409 `PART_OUT_OF_ORDER` |
+| Gửi lại một phần đã lưu: cùng digest / khác digest | 200 / 409 `PART_CONFLICT` |
+| Digest không khớp nội dung | 422 `PART_CHECKSUM_MISMATCH` |
+| Gửi một phần chậm hơn `BACKUP_UPLOAD_TIMEOUT_SECS` | 408 `REQUEST_TIMEOUT` |
+| `complete` khi chưa đủ byte | 409 `UPLOAD_INCOMPLETE` |
+| Không ghi được audit khi `complete` | 503 `AUDIT_UNAVAILABLE`; không có package, các phần được giữ và có thể gọi lại |
+| Không đọc được database hoặc không ghi được file | 503 `STORE_UNAVAILABLE`; phiên được giữ và có thể gọi lại |
+| Upload không tồn tại, hết hạn, đã giải phóng hoặc của administrator khác | 404 `UPLOAD_NOT_FOUND` |
+
+Một phần bị lỗi không làm thay đổi gì, nên có thể gửi lại. Mỗi administrator có một phiên upload: phiên mới kết thúc phiên cũ, trừ khi phiên cũ đang được kiểm tra. Phiên sống tối đa 2 giờ và chỉ nằm trong bộ nhớ: sau khi API khởi động lại, upload phải bắt đầu lại từ đầu. Gọi lại `complete` trong lúc đang kiểm tra sẽ chờ cùng kết quả đó; ZIP bị từ chối trả lại cùng mã 422. Trạng thái, package và audit được ghi trong một transaction, nên không có package nào thiếu dòng audit.
+
+`POST /backup/packages?target=<id>` vẫn còn cho `curl`: nhận cả file trong một request `Content-Type: application/zip`, nên bị giới hạn body của proxy chặn nếu file lớn. Cả hai cách đều ghi vào staging riêng, có giới hạn byte (`BACKUP_ALLOC_MAX_BYTES`), thời gian (`BACKUP_UPLOAD_TIMEOUT_SECS` cho một phần hoặc cho cả file) và số entry. Kiểm tra cấu trúc ZIP chạy trước mọi thao tác khác: từ chối entry không phải Stored, đường dẫn tuyệt đối, `..`, backslash, NUL, symlink, tên trùng hoặc xung đột hoa/thường, entry không khai báo trong manifest, cờ mã hóa ZIP, thiếu manifest. Thành công trả `201 {package}`, lỗi trả 422 kèm mã lý do và file bị giải phóng. Upload không chạm dữ liệu instance đích.
 
 **Preflight.** `POST /backup/preflight` `{package_id, target_instance_id}` chạy đồng bộ và chỉ đọc: kiểm tra tag của manifest, giải mã và kiểm tra checksum từng thành phần (kết quả giải mã bị bỏ), phiên bản định dạng, và tương thích với đích (PG major, đầu migration của ứng dụng, `auth.schema_migrations`, `storage.migrations` phải khớp; không ánh xạ ID, URL hay bucket). Verdict `passed` hiển thị nguồn, đích, môi trường, phạm vi thành phần, tác động thay thế (số lượng hiện tại so với trong package) và cảnh báo; kết quả được lưu cùng package.
 
@@ -283,7 +315,7 @@ Trạng thái mô tả ở mục 9; các điểm dưới đây chưa được x�
 
 ### 14.1 Thành phần
 
-- **API** (`apps/api/domain_backup`, mount `Mount::AdministratorIngress` dưới `/backup`): `GET /backup/status`, `GET /backup/instances`, `POST` và `GET /backup/jobs`, `GET /backup/jobs/{id}`, `GET /backup/jobs/{id}/download`, `POST /backup/packages?target=<id>`, `POST /backup/preflight`, `POST /backup/restore`. Mọi route chỉ dành cho administrator; kiểm tra role, `Host`, TLS (`X-Forwarded-Proto: https` khi bind không phải loopback) rồi `Origin`.
+- **API** (`apps/api/domain_backup`, mount `Mount::AdministratorIngress` dưới `/backup`): `GET /backup/status`, `GET /backup/instances`, `POST` và `GET /backup/jobs`, `GET /backup/jobs/{id}`, `GET /backup/jobs/{id}/download`, `POST /backup/packages?target=<id>`, `POST /backup/uploads`, `PUT /backup/uploads/{id}/parts/{n}`, `GET` và `DELETE /backup/uploads/{id}`, `POST /backup/uploads/{id}/complete`, `POST /backup/preflight`, `POST /backup/restore`. Mọi route chỉ dành cho administrator; kiểm tra role, `Host`, TLS (`X-Forwarded-Proto: https` khi bind không phải loopback) rồi `Origin` (cho `POST`, `PUT` và `DELETE`).
 - **Capture** (`infra/supabase/pg_capture.rs`) và **restore** (`infra/supabase/pg_restore.rs`) dùng `pg_dump`, `pg_restore`, `psql` major 15 và Storage API của instance; mật khẩu truyền qua biến môi trường `PG*` của tiến trình con, không qua argv.
 - **Package** (`package/`): mã hóa AES-256-GCM, manifest, kiểm tra an toàn ZIP.
 - **Staging**: thư mục `BACKUP_STORAGE_ROOT` (mode 0700), allocation ledger, reconciler, cleaner, sweeper và khóa namespace trong `domain_backup`.
@@ -292,15 +324,16 @@ Trạng thái mô tả ở mục 9; các điểm dưới đây chưa được x�
 
 ### 14.2 Cấu hình và triển khai
 
-- **Bật**: `BACKUP_ENABLED=true`. Bảng đầy đủ các khóa `BACKUP_*`, giá trị mặc định, khoảng cho phép và lý do `disabled_reason` nằm trong mục "Backup and restore configuration" của `README.md` (nguồn: `apps/api/domain_backup/src/domain/config.rs`). Cấu hình sai thì backup tắt với `INVALID_CONFIG`, không ảnh hưởng phần còn lại của CMS.
-- **Secrets** (Docker secret dạng file, mode 0600 hoặc 0400 trên host): `backup_instances` (mảng JSON gồm `id`, `label`, `environment`, `db_url`, `storage_url`, `service_role_key`, `app_schemas`; môi trường không phải `local` cần `sslmode=require` hoặc `verify-full` và Storage URL `https`) tại `/run/secrets/backup_instances`; `backup_encryption_key` (base64 của 32 byte) tại `/run/secrets/backup_encryption_key`. `BACKUP_ENCRYPTION_KEY_ID` là nhãn của master key, ghi vào manifest. Tạo khóa: `openssl rand -base64 32`.
+- **Bật**: `BACKUP_ENABLED=true`. Bảng đầy đủ các khóa `BACKUP_*`, giá trị mặc định, khoảng cho phép và lý do `disabled_reason` nằm trong mục "Backup and restore configuration" của `README.md` (nguồn: `apps/api/domain_backup/src/domain/config.rs`). Cấu hình sai thì backup tắt với `INVALID_CONFIG`, không ảnh hưởng phần còn lại của CMS. Khi mọi cấu hình khác hợp lệ nhưng khóa mã hóa thiếu hoặc không dùng được thì lý do là `KEY_UNAVAILABLE`; log của API ghi tên cấu hình và mã lỗi, không ghi nội dung hay đường dẫn.
+- **Secrets** (Docker secret dạng file, mode 0600 hoặc 0400 trên host): `backup_instances` (mảng JSON gồm `id`, `label`, `environment`, `db_url`, `storage_url`, `service_role_key`, `app_schemas`; môi trường không phải `local` cần `sslmode=require` hoặc `verify-full` và Storage URL `https`) tại `/run/secrets/backup_instances`; `cms_encryption_key` (base64 của 32 byte) tại `/run/secrets/cms_encryption_key`, đường dẫn đặt bằng `CMS_ENCRYPTION_KEY_FILE`. Key id được tính từ chính khóa (`cms-` và 16 ký tự hex), không cần đặt, và được ghi vào manifest. Tạo khóa: `openssl rand -base64 32`.
+- **Khóa backup cũ (transition only, chỉ dùng khi chuyển đổi)**: `BACKUP_ENCRYPTION_KEY_ID` và `BACKUP_ENCRYPTION_KEY_FILE` chỉ để mở package cũ, không bao giờ mã hóa và không thay thế khóa chung. File khóa cũ cũng phải có mode 0600 hoặc 0400. Các bước nâng cấp: [README của docker-swarm](../../deployments/docker-swarm/README.md#upgrade-to-one-encryption-key).
 - **Volume**: named volume `backup_staging` gắn tại `BACKUP_STORAGE_ROOT` (`/var/lib/my-cms/backup-staging`), mode đúng 0700; image tạo sẵn thư mục này.
 - **Một replica**: service `my-cms-api` chạy đúng một replica vì staging nằm trên node và khóa namespace là file lock.
 - **Image**: `apps/api/Dockerfile` và `deployments/docker-swarm/apps/Dockerfile.fast` cài `postgresql-client-15` từ PGDG; major phải khớp Postgres của Supabase (15).
 - **Mạng**: `HOST=0.0.0.0` là transport "proxied": cần `BACKUP_ALLOWED_HOSTS` và `X-Forwarded-Proto: https` từ Traefik; cổng API chỉ publish trên `127.0.0.1`. Router Traefik `api-backup` không dùng `api-buff` để giới hạn body 50 MB không chặn upload.
 - **Cục bộ không qua proxy**: bind `HOST=127.0.0.1`, request gửi `Host: localhost:8989` và không có `Origin`.
-- **CLI offline**: `my-cms-api backup decrypt <zip> <out-dir>` đọc master key từ `BACKUP_ENCRYPTION_KEY_FILE` (mặc định `/run/secrets/backup_encryption_key`) và key id từ `BACKUP_ENCRYPTION_KEY_ID`, kiểm tra an toàn ZIP và mọi checksum rồi ghi `manifest.json` cùng các thành phần đã giải mã vào `<out-dir>` (phải chưa tồn tại, mode 0700). Không kết nối database hay mạng; lệnh con khác in hướng dẫn và thoát khác 0. Quy trình drill: `docs/development/backup-restore-drill.md`.
-- **Master key**: giữ một bản sao offline; mất khóa thì mọi package không thể giải mã. Không có xoay khóa trong v1.
+- **CLI offline**: `my-cms-api backup decrypt <zip> <out-dir>` dùng khóa chung (`CMS_ENCRYPTION_KEY_FILE`, mặc định `/run/secrets/cms_encryption_key`), khóa backup cũ (transition only), hoặc cả hai. Để đọc package cũ chỉ với khóa cũ: để trống `CMS_ENCRYPTION_KEY_FILE` (trong container: `-e CMS_ENCRYPTION_KEY_FILE=`) và không có file nào tại đường dẫn mặc định. Mọi khóa được kiểm tra trước khi tạo `<out-dir>`; các mã lỗi của khóa nằm trong [README của docker-swarm](../../deployments/docker-swarm/README.md#encryption-key). Lệnh kiểm tra an toàn ZIP và mọi checksum rồi ghi `manifest.json` cùng các thành phần đã giải mã vào `<out-dir>` (phải chưa tồn tại, mode 0700). Không kết nối database hay mạng; lệnh con khác in hướng dẫn và thoát khác 0. Quy trình drill: `docs/development/backup-restore-drill.md`.
+- **Khóa mã hóa**: giữ một bản sao offline, tách khỏi backup; mất khóa thì mọi package tạo bằng khóa đó không thể giải mã. Package đã tải xuống không hết hạn: giữ khóa cũ cùng key id của nó chừng nào còn cần package cũ. Khi thay khóa chung, khai báo khóa trước đó bằng `CMS_PREVIOUS_ENCRYPTION_KEY_FILE` (chỉ để đọc).
 
 ### 14.3 Câu hỏi và hạng mục còn mở (không được coi là đã quyết)
 

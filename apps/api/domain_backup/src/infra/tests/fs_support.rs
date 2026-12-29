@@ -6,8 +6,10 @@ use crate::ports::allocation_store::{
     Allocation, AllocationError, AllocationState, AllocationStore, AllocationTotals,
     CleanupFailureOutcome,
 };
+use crate::ports::audit::AuditEvent;
 use crate::ports::fixture_storage::StorageKey;
 use crate::ports::job_store::ReasonCode;
+use crate::ports::package_store::NewPackage;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use std::collections::HashMap;
@@ -186,6 +188,15 @@ impl AllocationStore for FakeLedger {
     async fn mark_written(&self, _id: Uuid, _ver: i64) -> Result<(), AllocationError> {
         Err(AllocationError::Persistence)
     }
+    async fn mark_uploaded(
+        &self,
+        _id: Uuid,
+        _ver: i64,
+        _package: NewPackage,
+        _audit: AuditEvent,
+    ) -> Result<(), AllocationError> {
+        Err(AllocationError::Persistence)
+    }
     async fn release(&self, _id: Uuid, _ver: i64) -> Result<(), AllocationError> {
         Err(AllocationError::Persistence)
     }
@@ -247,6 +258,15 @@ impl AllocationStore for DownLedger {
         Err(AllocationError::StoreUnavailable)
     }
     async fn mark_written(&self, _id: Uuid, _ver: i64) -> Result<(), AllocationError> {
+        Err(AllocationError::StoreUnavailable)
+    }
+    async fn mark_uploaded(
+        &self,
+        _id: Uuid,
+        _ver: i64,
+        _package: NewPackage,
+        _audit: AuditEvent,
+    ) -> Result<(), AllocationError> {
         Err(AllocationError::StoreUnavailable)
     }
     async fn release(&self, _id: Uuid, _ver: i64) -> Result<(), AllocationError> {

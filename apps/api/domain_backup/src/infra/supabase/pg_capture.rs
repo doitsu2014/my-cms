@@ -9,6 +9,7 @@ use std::io::Read;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use secret_crypto::KeyRing;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -19,7 +20,6 @@ use super::{
 };
 use crate::domain::clock::Clock;
 use crate::domain::instance::{InstanceRegistry, InstanceSecrets};
-use crate::package::crypto::MasterKey;
 use crate::package::manifest::{Counts, FlaggedObject, ManifestMeta, SourceInfo};
 use crate::package::{open_package, Limits, PackageWriter};
 use crate::ports::capture::{
@@ -37,7 +37,7 @@ const DELETED_DURING_CAPTURE: &str = "deleted_during_capture";
 
 pub struct PgStorageCaptureAdapter {
     registry: InstanceRegistry,
-    master: MasterKey,
+    keys: KeyRing,
     storage: Arc<dyn FixtureStorage>,
     http: reqwest::Client,
     clock: Arc<dyn Clock>,
@@ -54,7 +54,7 @@ impl std::fmt::Debug for PgStorageCaptureAdapter {
 impl PgStorageCaptureAdapter {
     pub fn new(
         registry: InstanceRegistry,
-        master: MasterKey,
+        keys: KeyRing,
         storage: Arc<dyn FixtureStorage>,
         http: reqwest::Client,
         clock: Arc<dyn Clock>,
@@ -62,7 +62,7 @@ impl PgStorageCaptureAdapter {
     ) -> Self {
         Self {
             registry,
-            master,
+            keys,
             storage,
             http,
             clock,
@@ -82,7 +82,7 @@ impl PgStorageCaptureAdapter {
         let budget = file.max_bytes.saturating_sub(TAIL_RESERVE);
         let mut used = 0_u64;
         let mut writer =
-            PackageWriter::new(file.file, Uuid::new_v4(), &self.master).map_err(|_| "writer")?;
+            PackageWriter::new(file.file, Uuid::new_v4(), &self.keys).map_err(|_| "writer")?;
 
         let db = catalog::connect(secrets.db_url.expose(), catalog::BEGIN_SNAPSHOT).await?;
         let snapshot = catalog::scalar(&db, "SELECT pg_export_snapshot()").await?;
@@ -218,7 +218,8 @@ impl PgStorageCaptureAdapter {
             .open_file(&ctx.storage_key)
             .await
             .map_err(|_| "reopen")?;
-        let mut opened = open_package(file, &self.master, &limits).map_err(|_| "verify")?;
+        let mut opened =
+            open_package(file, self.keys.opening_keys(), &limits).map_err(|_| "verify")?;
         opened.verify_all().map_err(|_| "verify")?;
         let manifest = serde_json::to_value(opened.manifest()).map_err(|_| "manifest")?;
         let mut file = self

@@ -16,6 +16,7 @@ use std::fmt;
 use std::sync::Arc;
 use uuid::Uuid;
 
+use super::db_package_store::insert_package;
 use super::pg_error::{classify, PgFailure};
 use crate::domain::clock::Clock;
 use crate::domain::status::BackupJobStatus;
@@ -26,6 +27,7 @@ use crate::ports::allocation_store::{
 use crate::ports::audit::{AuditError, AuditEvent, AuditEventKind, AuditOutcome, AuditSink};
 use crate::ports::fixture_storage::StorageKey;
 use crate::ports::job_store::ReasonCode;
+use crate::ports::package_store::NewPackage;
 
 const OPERATION: &str = "backup_db_slice";
 
@@ -349,6 +351,44 @@ impl AllocationStore for DbAllocationStore {
         } else {
             Err(AllocationError::Lost)
         }
+    }
+
+    async fn mark_uploaded(
+        &self,
+        id: Uuid,
+        ver: i64,
+        package: NewPackage,
+        audit: AuditEvent,
+    ) -> Result<(), AllocationError> {
+        let tx = self.begin().await?;
+        let moved = tx
+            .execute(pg(
+                "UPDATE backup_allocations SET state = 'written', \
+                 state_version = state_version + 1, updated_at = $3, \
+                 bytes_reserved = LEAST(bytes_reserved, GREATEST($4, 1)), expires_at = $5 \
+                 WHERE id = $1 AND state = 'registered' AND state_version = $2",
+                vec![
+                    id.into(),
+                    ver.into(),
+                    self.clock.now().into(),
+                    package.bytes.into(),
+                    package.expires_at.into(),
+                ],
+            ))
+            .await;
+        match moved {
+            Ok(result) if result.rows_affected() == 1 => {}
+            Ok(_) => return abort(tx, AllocationError::Lost).await,
+            Err(e) => return abort(tx, map_db(&e)).await,
+        }
+        if let Err(e) = insert_package(&tx, package).await {
+            return abort(tx, map_db(&e)).await;
+        }
+        // Whatever stopped the audit row, the answer is the same: no audit, no package.
+        if self.audit.record(Some(&tx), audit).await.is_err() {
+            return abort(tx, AllocationError::AuditUnavailable).await;
+        }
+        tx.commit().await.map_err(|e| map_db(&e))
     }
 
     async fn release(&self, id: Uuid, ver: i64) -> Result<(), AllocationError> {
