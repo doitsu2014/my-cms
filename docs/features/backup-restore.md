@@ -211,7 +211,8 @@ Các mã từ chối:
 
 | Trường hợp | Trả lời |
 | --- | --- |
-| `bytes` thiếu, âm hoặc không phải số; `sha256` sai dạng | 400 `MALFORMED_REQUEST` |
+| `bytes` thiếu, âm hoặc không phải số; số phần hoặc `sha256` sai dạng; body của một phần bị cắt | 400 `MALFORMED_REQUEST` |
+| `target_instance_id` không nằm trong allowlist | 400 `INSTANCE_NOT_ALLOWED` |
 | `bytes` bằng 0 | 400 `UPLOAD_EMPTY` |
 | `bytes` vượt `BACKUP_ALLOC_MAX_BYTES` | 413 `PAYLOAD_TOO_LARGE` |
 | Hết ngân sách staging | 503 `ALLOCATION_LIMIT` |
@@ -223,7 +224,7 @@ Các mã từ chối:
 | Gửi một phần chậm hơn `BACKUP_UPLOAD_TIMEOUT_SECS` | 408 `REQUEST_TIMEOUT` |
 | `complete` khi chưa đủ byte | 409 `UPLOAD_INCOMPLETE` |
 | Không ghi được audit khi `complete` | 503 `AUDIT_UNAVAILABLE`; không có package, các phần được giữ và có thể gọi lại |
-| Không đọc được database | 503; phiên được giữ và có thể gọi lại |
+| Không đọc được database hoặc không ghi được file | 503 `STORE_UNAVAILABLE`; phiên được giữ và có thể gọi lại |
 | Upload không tồn tại, hết hạn, đã giải phóng hoặc của administrator khác | 404 `UPLOAD_NOT_FOUND` |
 
 Một phần bị lỗi không làm thay đổi gì, nên có thể gửi lại. Mỗi administrator có một phiên upload: phiên mới kết thúc phiên cũ, trừ khi phiên cũ đang được kiểm tra. Phiên sống tối đa 2 giờ và chỉ nằm trong bộ nhớ: sau khi API khởi động lại, upload phải bắt đầu lại từ đầu. Gọi lại `complete` trong lúc đang kiểm tra sẽ chờ cùng kết quả đó; ZIP bị từ chối trả lại cùng mã 422. Trạng thái, package và audit được ghi trong một transaction, nên không có package nào thiếu dòng audit.
@@ -331,7 +332,7 @@ Trạng thái mô tả ở mục 9; các điểm dưới đây chưa được x�
 - **Image**: `apps/api/Dockerfile` và `deployments/docker-swarm/apps/Dockerfile.fast` cài `postgresql-client-15` từ PGDG; major phải khớp Postgres của Supabase (15).
 - **Mạng**: `HOST=0.0.0.0` là transport "proxied": cần `BACKUP_ALLOWED_HOSTS` và `X-Forwarded-Proto: https` từ Traefik; cổng API chỉ publish trên `127.0.0.1`. Router Traefik `api-backup` không dùng `api-buff` để giới hạn body 50 MB không chặn upload.
 - **Cục bộ không qua proxy**: bind `HOST=127.0.0.1`, request gửi `Host: localhost:8989` và không có `Origin`.
-- **CLI offline**: `my-cms-api backup decrypt <zip> <out-dir>` dùng khóa chung (`CMS_ENCRYPTION_KEY_FILE`, mặc định `/run/secrets/cms_encryption_key`), khóa backup cũ (transition only), hoặc cả hai. Để đọc package cũ chỉ với khóa cũ: để trống `CMS_ENCRYPTION_KEY_FILE` (trong container: `-e CMS_ENCRYPTION_KEY_FILE=`) và không có file nào tại đường dẫn mặc định. Mọi khóa được kiểm tra trước khi tạo `<out-dir>`; mã lỗi mới là `KEY_FILE_INSECURE_MODE` và `KEY_ID_CONFLICT`. Lệnh kiểm tra an toàn ZIP và mọi checksum rồi ghi `manifest.json` cùng các thành phần đã giải mã vào `<out-dir>` (phải chưa tồn tại, mode 0700). Không kết nối database hay mạng; lệnh con khác in hướng dẫn và thoát khác 0. Quy trình drill: `docs/development/backup-restore-drill.md`.
+- **CLI offline**: `my-cms-api backup decrypt <zip> <out-dir>` dùng khóa chung (`CMS_ENCRYPTION_KEY_FILE`, mặc định `/run/secrets/cms_encryption_key`), khóa backup cũ (transition only), hoặc cả hai. Để đọc package cũ chỉ với khóa cũ: để trống `CMS_ENCRYPTION_KEY_FILE` (trong container: `-e CMS_ENCRYPTION_KEY_FILE=`) và không có file nào tại đường dẫn mặc định. Mọi khóa được kiểm tra trước khi tạo `<out-dir>`; các mã lỗi của khóa nằm trong [README của docker-swarm](../../deployments/docker-swarm/README.md#encryption-key). Lệnh kiểm tra an toàn ZIP và mọi checksum rồi ghi `manifest.json` cùng các thành phần đã giải mã vào `<out-dir>` (phải chưa tồn tại, mode 0700). Không kết nối database hay mạng; lệnh con khác in hướng dẫn và thoát khác 0. Quy trình drill: `docs/development/backup-restore-drill.md`.
 - **Khóa mã hóa**: giữ một bản sao offline, tách khỏi backup; mất khóa thì mọi package tạo bằng khóa đó không thể giải mã. Package đã tải xuống không hết hạn: giữ khóa cũ cùng key id của nó chừng nào còn cần package cũ. Khi thay khóa chung, khai báo khóa trước đó bằng `CMS_PREVIOUS_ENCRYPTION_KEY_FILE` (chỉ để đọc).
 
 ### 14.3 Câu hỏi và hạng mục còn mở (không được coi là đã quyết)
