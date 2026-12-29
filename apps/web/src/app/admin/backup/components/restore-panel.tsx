@@ -5,14 +5,14 @@ import {
   BackupApiError,
   runBackupPreflight,
   startBackupRestore,
-  uploadBackupPackage,
   type BackupCounts,
   type BackupInstance,
   type BackupJob,
-  type BackupPackage,
   type BackupPreflight,
 } from '@/domains/backup';
+import { usePackageUpload } from '../hooks/use-package-upload';
 import InstanceSelector from './instance-selector';
+import RestoreUploadStep from './restore-upload-step';
 
 export interface RestorePanelProps {
   token: string | null;
@@ -90,14 +90,14 @@ const NONE = 'None';
 export default function RestorePanel({ token, instances, instancesState = 'ready', onRetry, onStarted }: RestorePanelProps) {
   const inFlight = useRef(false);
   const [targetId, setTargetId] = useState<string | null>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [pkg, setPkg] = useState<BackupPackage | null>(null);
   const [preflight, setPreflight] = useState<BackupPreflight | null>(null);
   const [confirmText, setConfirmText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [startedId, setStartedId] = useState<string | null>(null);
   const [viewStep, setViewStep] = useState(1);
+  const packageUpload = usePackageUpload(token, targetId);
+  const pkg = packageUpload.uploaded;
 
   const run = async (action: () => Promise<void>, kind: 'routine' | 'restore') => {
     if (inFlight.current) return;
@@ -118,20 +118,17 @@ export default function RestorePanel({ token, instances, instancesState = 'ready
 
   const selectTarget = (id: string) => {
     setTargetId(id);
-    setPkg(null);
     setPreflight(null);
     setConfirmText('');
     setStartedId(null);
   };
 
-  const upload = () => run(async () => {
-    if (!targetId || !file) return;
+  const selectFile = (file: File | null) => {
+    packageUpload.selectFile(file);
     setPreflight(null);
     setConfirmText('');
-    const uploaded = await uploadBackupPackage(token, targetId, file);
-    setPkg(uploaded);
-    toast.success(`Package uploaded. Reference: ${uploaded.id}`);
-  }, 'routine');
+    setViewStep(2);
+  };
 
   const preflightNow = () => run(async () => {
     if (!targetId || !pkg) return;
@@ -158,9 +155,11 @@ export default function RestorePanel({ token, instances, instancesState = 'ready
 
   // The stepper only gates what is shown; canStart above still gates Start inside step 4.
   const target = instances.find((instance) => instance.id === targetId);
-  const maxUnlocked = !target?.capabilities.restore ? 1 : !pkg ? 2 : preflight?.verdict !== 'passed' ? 3 : 4;
-  // Clamp, so a reset never leaves the view on a locked step.
-  const step = Math.min(viewStep, maxUnlocked);
+  // The list reloads whenever the login token is renewed. Until it is there again, the chosen target counts as before.
+  const targetRestorable = target ? target.capabilities.restore : targetId !== null && instancesState !== 'ready';
+  const maxUnlocked = !targetRestorable ? 1 : !pkg ? 2 : preflight?.verdict !== 'passed' ? 3 : 4;
+  // Clamp, so a reset never leaves the view on a locked step. A running upload stays on screen.
+  const step = packageUpload.busy ? 2 : Math.min(viewStep, maxUnlocked);
 
   return (
     <section aria-labelledby="backup-restore-heading" className="space-y-4">
@@ -179,19 +178,10 @@ export default function RestorePanel({ token, instances, instancesState = 'ready
       {step === 1 && (
         <InstanceSelector instances={instances} state={instancesState} selectedId={targetId} onSelect={selectTarget} onRetry={onRetry} name="restore-target" legend="Restore target" disabledReason={restoreBlockedReason} />
       )}
-      {step === 2 && (
-        <div className="space-y-3">
-          <div className="form-control w-full sm:max-w-md">
-            <label className="label" htmlFor="restore-package-file"><span className="label-text font-medium">Backup package (.zip)</span></label>
-            <input id="restore-package-file" type="file" accept=".zip,application/zip" className="file-input file-input-bordered w-full" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setPkg(null); setPreflight(null); setViewStep(2); }} />
-          </div>
-          <button type="button" className="btn btn-sm btn-outline min-h-11" disabled={busy || !targetId || !file} onClick={() => void upload()}>{busy && <span className="loading-spinner loading-xs" aria-hidden="true" />}Upload</button>
-          {pkg && <p className="text-sm">Package uploaded. Reference: {pkg.id}</p>}
-        </div>
-      )}
+      {step === 2 && <RestoreUploadStep upload={packageUpload} onSelectFile={selectFile} />}
       {step === 3 && (
         <div className="space-y-3">
-          <button type="button" className="btn btn-sm btn-outline min-h-11" disabled={busy || !pkg} onClick={() => void preflightNow()}>{busy && <span className="loading-spinner loading-xs" aria-hidden="true" />}Preflight</button>
+          <button type="button" className="btn btn-sm btn-outline min-h-11" disabled={busy || !pkg} onClick={() => void preflightNow()}>{busy && <span className="loading loading-spinner loading-xs" aria-hidden="true" />}Preflight</button>
           {preflight && <VerdictPanel preflight={preflight} />}
         </div>
       )}
@@ -203,18 +193,18 @@ export default function RestorePanel({ token, instances, instancesState = 'ready
             <dt className="font-medium">Preflight</dt><dd>Passed</dd>
           </dl>
           <div className="rounded-box border border-error bg-error/5 p-4 space-y-3">
-            <div className="form-control w-full sm:max-w-md">
-              <label className="label" htmlFor="restore-confirm-target"><span className="label-text font-medium">Type the target id to confirm</span></label>
-              <input id="restore-confirm-target" type="text" autoComplete="off" aria-describedby={targetId ? 'restore-target-hint' : undefined} className="input input-bordered w-full focus:input-primary" value={confirmText} onChange={(event) => setConfirmText(event.target.value)} onInput={(event) => setConfirmText((event.target as HTMLInputElement).value)} />
-              {targetId && <div id="restore-target-hint" className="label"><span className="label-text-alt">Type {targetId} to confirm.</span></div>}
+            <div className="w-full space-y-1 sm:max-w-md">
+              <label className="block text-sm font-medium" htmlFor="restore-confirm-target">Type the target id to confirm</label>
+              <input id="restore-confirm-target" type="text" autoComplete="off" aria-describedby={targetId ? 'restore-target-hint' : undefined} className="input w-full focus:input-primary" value={confirmText} onChange={(event) => setConfirmText(event.target.value)} onInput={(event) => setConfirmText((event.target as HTMLInputElement).value)} />
+              {targetId && <p id="restore-target-hint" className="text-sm text-base-content/75">Type {targetId} to confirm.</p>}
             </div>
             <button type="button" className="btn btn-error" disabled={!canStart} onClick={() => void start()}><ShieldAlert aria-hidden="true" />Start restore</button>
           </div>
         </div>
       )}
-      <div className="flex gap-2">
-        {step > 1 && <button type="button" className="btn btn-ghost" onClick={() => setViewStep(step - 1)}>Back</button>}
-        {step < 4 && <button type="button" className="btn btn-primary" disabled={step + 1 > maxUnlocked} onClick={() => setViewStep(step + 1)}>Continue</button>}
+      <div className="flex flex-wrap gap-2 border-t border-base-300 pt-4">
+        {step > 1 && <button type="button" className="btn btn-ghost min-h-11 w-full sm:w-auto" disabled={packageUpload.busy} onClick={() => setViewStep(step - 1)}>Back</button>}
+        {step < 4 && <button type="button" className="btn btn-primary min-h-11 w-full sm:w-auto" disabled={step + 1 > maxUnlocked} onClick={() => setViewStep(step + 1)}>Continue</button>}
       </div>
       {error && <div role="alert" className="alert alert-error"><span>The request failed. Reason: {error}</span></div>}
       {startedId && <div role="status" className="alert alert-success"><span>Restore started. Reference: {startedId}</span></div>}

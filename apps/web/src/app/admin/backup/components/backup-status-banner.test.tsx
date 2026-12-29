@@ -73,6 +73,7 @@ describe('BackupStatusBanner', () => {
   it.each([
     ['NOT_CONFIGURED', /not configured/i],
     ['INVALID_CONFIG', /configuration is invalid/i],
+    ['KEY_UNAVAILABLE', /The encryption key is missing or cannot be used\./],
   ] as const)('ts50_disabled_with_reason_%s_states_the_reason_and_names_the_project_owner', (reason, pattern) => {
     render(<BackupStatusBanner status={disabled(reason)} phase="ready" />);
     const banner = screen.getByRole('alert');
@@ -88,7 +89,7 @@ describe('BackupStatusBanner', () => {
 
   it('ts50_schema_rejects_a_disabled_reason_outside_the_closed_set_so_the_banner_never_sees_it', () => {
     expect(backupStatusSchema.safeParse({ ...disabled('NOT_CONFIGURED'), disabled_reason: 'SECRET_PATH' }).success).toBe(false);
-    for (const reason of ['NOT_CONFIGURED', 'INVALID_CONFIG']) {
+    for (const reason of ['NOT_CONFIGURED', 'INVALID_CONFIG', 'KEY_UNAVAILABLE']) {
       expect(backupStatusSchema.safeParse({ ...disabled('NOT_CONFIGURED'), disabled_reason: reason }).success).toBe(true);
     }
     expect(backupStatusSchema.safeParse({ ...disabled('NOT_CONFIGURED'), disabled_reason: 'NON_LOOPBACK_BIND' }).success).toBe(false);

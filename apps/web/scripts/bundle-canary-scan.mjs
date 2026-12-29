@@ -34,6 +34,13 @@ export const BUILD_CANARIES = {
   PUBLIC_BACKUP_SECRET: 'CANARY-public-backup-secret-0004',
   SUPABASE_SERVICE_ROLE_KEY: 'CANARY-service-role-key-0005',
   DATABASE_URL: 'CANARY-database-url-0006',
+  CMS_ENCRYPTION_KEY: 'CANARY-cms-encryption-key-0007',
+  CMS_ENCRYPTION_KEY_FILE: 'CANARY-cms-encryption-key-file-0008',
+  CMS_PREVIOUS_ENCRYPTION_KEY_FILE: 'CANARY-cms-previous-encryption-key-file-0009',
+  BACKUP_ENCRYPTION_KEY_FILE: 'CANARY-backup-encryption-key-file-0010',
+  AI_ENCRYPTION_KEY_FILE: 'CANARY-ai-encryption-key-file-0011',
+  AI_PROVIDER_API_KEY: 'CANARY-ai-provider-api-key-0012',
+  PUBLIC_CMS_ENCRYPTION_KEY: 'CANARY-public-cms-encryption-key-0013',
 };
 
 function* walk(dir) {

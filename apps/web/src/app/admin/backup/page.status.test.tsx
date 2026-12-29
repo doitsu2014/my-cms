@@ -3,6 +3,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AdminBackupPage from './page';
 import {
+  BackupApiError,
+  cancelBackupUpload,
   createBackupJob,
   getBackupStatus,
   listBackupInstances,
@@ -15,7 +17,8 @@ import {
   type BackupStatus,
 } from '@/domains/backup';
 
-vi.mock('@/auth/AuthContext', () => ({ useAuth: () => ({ token: 'tok', userInfo: { name: 'Admin', email: 'admin@example.com' } }) }));
+const auth = vi.hoisted(() => ({ token: 'tok' }));
+vi.mock('@/auth/AuthContext', () => ({ useAuth: () => ({ token: auth.token, userInfo: { name: 'Admin', email: 'admin@example.com' } }) }));
 vi.mock('@/domains/backup', async () => {
   const actual = await vi.importActual<typeof import('@/domains/backup')>('@/domains/backup');
   return {
@@ -25,6 +28,7 @@ vi.mock('@/domains/backup', async () => {
     listBackupJobs: vi.fn(),
     getBackupStatus: vi.fn(),
     uploadBackupPackage: vi.fn(),
+    cancelBackupUpload: vi.fn(async () => {}),
     runBackupPreflight: vi.fn(),
     startBackupRestore: vi.fn(),
   };
@@ -77,6 +81,7 @@ const renderPage = () => render(<MemoryRouter><AdminBackupPage /></MemoryRouter>
 
 describe('AdminBackupPage status wiring (WU-14)', () => {
   beforeEach(() => {
+    auth.token = 'tok';
     instancesMock.mockReset().mockResolvedValue({ instances: [instance] });
     createMock.mockReset();
     jobsMock.mockReset().mockResolvedValue({ jobs: [job('job-a'), job('job-b', { status: 'failed' })], next_cursor: null });
@@ -213,7 +218,7 @@ describe('AdminBackupPage status wiring (WU-14)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-    await screen.findByText(/package uploaded/i);
+    await screen.findByText('Reference: pkg-1');
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     fireEvent.click(screen.getByRole('button', { name: 'Preflight' }));
     await screen.findByText(/preflight passed/i);
@@ -224,5 +229,57 @@ describe('AdminBackupPage status wiring (WU-14)', () => {
     const drawer = await screen.findByRole('dialog', { name: /backup job details/i });
     expect(within(drawer).getByRole('region', { name: /backup job details/i })).toHaveTextContent('job-restore');
     expect(screen.getByText(/restore started/i)).toHaveTextContent('job-restore');
+  });
+
+  describe('while the instance list reloads after a token renewal', () => {
+    const restorable: BackupInstance = { ...instance, capabilities: { ...instance.capabilities, restore: true } };
+    const page = () => <MemoryRouter><AdminBackupPage /></MemoryRouter>;
+
+    /** Starts an upload with an open session, then renews the token while the instance list cannot load. */
+    async function uploadThenLoseTheList() {
+      let fail: ((error: unknown) => void) | undefined;
+      const signals: (AbortSignal | undefined)[] = [];
+      vi.mocked(uploadBackupPackage).mockReset().mockImplementation((_token, _target, _file, options) => {
+        signals.push(options?.signal);
+        options?.onSession?.({ id: 'up-1', target_instance_id: 'local-1', bytes: 1, received_bytes: 0, part_size: 1, expires_at: 'e' });
+        return new Promise((_resolve, reject) => { fail = reject; });
+      });
+      instancesMock.mockReset().mockResolvedValueOnce({ instances: [restorable] }).mockRejectedValue(new Error('offline'));
+      const view = render(page());
+      fireEvent.click(screen.getByRole('tab', { name: 'Restore' }));
+      fireEvent.click(await screen.findByRole('radio', { name: /Local development instance/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+      await waitFor(() => expect(signals).toHaveLength(1));
+
+      auth.token = 'renewed';
+      view.rerender(page());
+      await waitFor(() => expect(instancesMock).toHaveBeenCalledTimes(2));
+      expect(await screen.findByText('Unavailable')).toBeInTheDocument();
+      return { view, signal: signals[0], fail: (error: unknown) => fail?.(error) };
+    }
+
+    it('keeps the running upload and its step on screen', async () => {
+      const { signal } = await uploadThenLoseTheList();
+      expect(screen.getByRole('progressbar', { name: 'Package upload' })).toBeInTheDocument();
+      expect(document.querySelector('[aria-current="step"]')).toHaveTextContent('Upload package');
+      expect(signal?.aborted).toBe(false);
+      expect(cancelBackupUpload).not.toHaveBeenCalled();
+    });
+
+    it('still shows an upload error and Resume afterwards', async () => {
+      const { fail } = await uploadThenLoseTheList();
+      fail(new BackupApiError(502));
+      expect(await screen.findByRole('button', { name: 'Resume upload' })).toBeEnabled();
+      expect(screen.getByText('Reason: HTTP 502')).toBeInTheDocument();
+    });
+
+    it('leaving the Restore tab cancels the upload', async () => {
+      const { signal } = await uploadThenLoseTheList();
+      fireEvent.click(screen.getByRole('tab', { name: 'Backups' }));
+      expect(signal?.aborted).toBe(true);
+      expect(cancelBackupUpload).toHaveBeenCalledWith('renewed', 'up-1');
+    });
   });
 });

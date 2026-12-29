@@ -11,6 +11,8 @@ function disabledReasonText(reason: BackupDisabledReason | null): string {
       return 'Backup is not configured on this server.';
     case 'INVALID_CONFIG':
       return 'The backup configuration is invalid.';
+    case 'KEY_UNAVAILABLE':
+      return 'The encryption key is missing or cannot be used.';
     case null:
       return 'No reason was reported.';
     default: {

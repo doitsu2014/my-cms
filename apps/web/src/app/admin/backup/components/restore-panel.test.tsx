@@ -70,7 +70,7 @@ async function uploadAndPreflight() {
   next();
   fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
   fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-  await screen.findByText(/package uploaded/i);
+  await screen.findByText('Reference: pkg-1');
   next();
   fireEvent.click(screen.getByRole('button', { name: 'Preflight' }));
 }
@@ -112,7 +112,7 @@ describe('RestorePanel', () => {
     await waitFor(() => expect(continueBtn()).toBeEnabled());
     next();
     expect(screen.getByRole('button', { name: 'Preflight' })).toBeEnabled();
-    expect(uploadMock).toHaveBeenCalledWith('tok', 'local-1', expect.any(File));
+    expect(uploadMock).toHaveBeenCalledWith('tok', 'local-1', expect.any(File), expect.any(Object));
   });
 
   // AC26
@@ -142,7 +142,7 @@ describe('RestorePanel', () => {
     next();
     fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-    await screen.findByText(/package uploaded/i);
+    await screen.findByText('Reference: pkg-1');
     next();
     fireEvent.click(screen.getByRole('button', { name: 'Preflight' }));
     await screen.findByText(/preflight passed/i);
@@ -205,15 +205,39 @@ describe('RestorePanel', () => {
     expect(toast.error).toHaveBeenCalledWith('The request failed. Reason: INSTANCE_BUSY');
   });
 
-  it('shows the upload rejection reason in a toast without an inline routine alert', async () => {
+  it('shows an upload rejection inside the step instead of a toast', async () => {
     uploadMock.mockRejectedValue(new BackupApiError(422, 'Unprocessable', 'ZIP_CORRUPT'));
     render(<RestorePanel token="tok" instances={[local]} />);
     fireEvent.click(screen.getByRole('radio', { name: /Local instance/ }));
     next();
     fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('The request failed. Reason: ZIP_CORRUPT'));
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Reason: ZIP_CORRUPT (HTTP 422)');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  // AC22
+  const sources = import.meta.glob<string>(['./restore-panel.tsx', './restore-upload-step.tsx'], { query: '?raw', import: 'default', eager: true });
+  it('removed_classes_are_gone', () => {
+    expect(Object.keys(sources)).toHaveLength(2);
+    for (const source of Object.values(sources)) {
+      expect(source).not.toMatch(/form-control|label-text|label-text-alt|input-bordered|file-input-bordered/);
+    }
+  });
+
+  it('every_spinner_has_loading', () => {
+    const spinners = Object.values(sources).flatMap((source) => source.match(/"[^"]*loading-spinner[^"]*"/g) ?? []);
+    expect(spinners).toHaveLength(2);
+    for (const classes of spinners) expect(classes).toMatch(/^"loading /);
+  });
+
+  it('shows a spinner while preflight runs', async () => {
+    preflightMock.mockReturnValue(new Promise(() => {}));
+    render(<RestorePanel token="tok" instances={[local]} />);
+    await uploadAndPreflight();
+    const button = screen.getByRole('button', { name: 'Preflight' });
+    expect(button).toBeDisabled();
+    expect(button.querySelector('.loading.loading-spinner')).not.toBeNull();
   });
 
   describe('stepper', () => {
@@ -232,7 +256,7 @@ describe('RestorePanel', () => {
       expect(continueBtn()).toBeDisabled();
       fireEvent.change(screen.getByLabelText('Backup package (.zip)'), { target: { files: [new File(['z'], 'b.zip')] } });
       fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-      await screen.findByText(/package uploaded/i);
+      await screen.findByText('Reference: pkg-1');
       next();
       expect(currentStep()).toBe('Preflight review');
       fireEvent.click(screen.getByRole('button', { name: 'Preflight' }));

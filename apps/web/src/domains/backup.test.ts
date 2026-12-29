@@ -15,8 +15,11 @@ import {
   listBackupJobs,
   runBackupPreflight,
   startBackupRestore,
+  cancelBackupUpload,
   uploadBackupPackage,
+  type BackupUploadOptions,
 } from './backup';
+import { clearTokens, storeTokens } from '@/auth/admin-oauth';
 
 vi.mock('@/config/runtime-config', () => ({
   config: () => ({ restApiUrl: 'https://api.example.test/', graphqlApiUrl: '', supabaseUrl: '', supabaseAnonKey: '' }),
@@ -198,7 +201,7 @@ describe('TS-52 client: status object', () => {
     expect(backupStatusSchema.parse(readyStatus)).toEqual(readyStatus);
   });
 
-  it.each(['NOT_CONFIGURED', 'INVALID_CONFIG'])('accepts disabled_reason %s', (reason) => {
+  it.each(['NOT_CONFIGURED', 'INVALID_CONFIG', 'KEY_UNAVAILABLE'])('accepts disabled_reason %s', (reason) => {
     const parsed = backupStatusSchema.parse(disabledStatus(reason));
     expect(parsed.state).toBe('disabled');
     expect(parsed.disabled_reason).toBe(reason);
@@ -363,26 +366,6 @@ const passedPreflight = {
 };
 
 describe('restore client calls', () => {
-  it('uploads the zip as the raw body with the target in the query', async () => {
-    fetchMock.mockResolvedValue(json(pkgBody, { status: 201 }));
-    const file = new File(['zip'], 'b.zip', { type: 'application/zip' });
-    const pkg = await uploadBackupPackage('tok', 'local 1', file);
-    const { url, options } = lastCall();
-    expect(url).toBe('https://api.example.test/backup/packages?target=local%201');
-    expect(options.method).toBe('POST');
-    expect(options.headers['Content-Type']).toBe('application/zip');
-    expect(options.headers.Authorization).toBe('Bearer tok');
-    expect(options.body).toBe(file);
-    expect(pkg.id).toBe('pkg-1');
-  });
-
-  it('surfaces a 422 upload rejection as a typed error with its reason code', async () => {
-    fetchMock.mockResolvedValue(json({ error_code: 'Unprocessable', errors: ['x'], reason_code: 'ZIP_CORRUPT', correlation_id: 'c' }, { status: 422 }));
-    await expect(uploadBackupPackage('tok', 'local-1', new File(['z'], 'b.zip'))).rejects.toEqual(
-      expect.objectContaining({ status: 422, reasonCode: 'ZIP_CORRUPT' }),
-    );
-  });
-
   it('runs preflight with package_id and target_instance_id and parses a passed report', async () => {
     fetchMock.mockResolvedValue(json(passedPreflight));
     const result = await runBackupPreflight('tok', 'pkg-1', 'local-1');
@@ -421,6 +404,222 @@ describe('restore client calls', () => {
     await expect(startBackupRestore('tok', { package_id: 'p', target_instance_id: 't', confirm_target: 't' }, 'k')).rejects.toEqual(
       expect.objectContaining({ status, reasonCode: reason }),
     );
+  });
+});
+
+describe('uploadBackupPackage', () => {
+  const UPLOADS = 'https://api.example.test/backup/uploads';
+  const session = {
+    id: 'up-1', target_instance_id: 'local-1', bytes: 10, received_bytes: 0, part_size: 4, expires_at: '2026-12-02T02:00:00Z',
+  };
+  const file = new File(['0123456789'], 'b.zip', { type: 'application/zip' });
+  type Step = Response | Error;
+  const upload = (receivedBytes: number, over: Partial<typeof session> = {}) =>
+    json({ upload: { ...session, ...over, received_bytes: receivedBytes } });
+  const begun = () => json({ upload: session }, { status: 201 });
+  const completed = (status = 201) => json(pkgBody, { status });
+  const refused = (status: number, reason: string) =>
+    json({ error_code: 'E', errors: ['x'], reason_code: reason, correlation_id: 'c-9' }, { status });
+  const offline = () => new TypeError('Failed to fetch');
+
+  /** Answers the requests in order, honouring an abort like the browser does. */
+  const answerWith = (...steps: Step[]) => {
+    fetchMock.mockImplementation(async (_url: string, options: RequestInit) => {
+      options.signal?.throwIfAborted();
+      const step = steps.shift();
+      if (!step) throw new Error('unexpected request');
+      if (step instanceof Error) throw step;
+      return step;
+    });
+  };
+  const requests = () => fetchMock.mock.calls.map(([url, options]) => {
+    const { method = 'GET' } = options as RequestInit;
+    return `${method} ${String(url).replace(UPLOADS, '').replace(/\?.*/, '')}`;
+  });
+  const start = (options?: BackupUploadOptions) => {
+    const result = uploadBackupPackage('tok', 'local-1', file, options);
+    result.catch(() => {});
+    return result;
+  };
+  /** Moves the clock on until the upload ends. Hashing is real work, so one big jump would be too early. */
+  const finish = async (result: Promise<unknown>) => {
+    let ended = false;
+    const end = () => { ended = true; };
+    result.then(end, end);
+    while (!ended) await vi.advanceTimersByTimeAsync(100);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  });
+  afterEach(() => {
+    clearTokens();
+    vi.useRealTimers();
+  });
+
+  it('begins, sends each slice with its SHA-256 and completes', async () => {
+    answerWith(begun(), upload(4), upload(8), upload(10), completed());
+    await expect(start()).resolves.toEqual(pkgBody.package);
+
+    expect(requests()).toEqual(['POST ', 'PUT /up-1/parts/0', 'PUT /up-1/parts/1', 'PUT /up-1/parts/2', 'POST /up-1/complete']);
+    const [, beginOptions] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(beginOptions.body))).toEqual({ target_instance_id: 'local-1', bytes: 10 });
+    const parts = fetchMock.mock.calls.slice(1, 4) as [string, RequestInit & { headers: Record<string, string> }][];
+    expect(parts.map(([, options]) => new TextDecoder().decode(options.body as ArrayBuffer))).toEqual(['0123', '4567', '89']);
+    expect(parts[0][1].headers).toEqual({ 'Content-Type': 'application/octet-stream', Authorization: 'Bearer tok' });
+    // sha256sum of the texts "0123" and "89", computed outside this code.
+    expect(parts[0][0]).toContain('sha256=1be2e452b46d7a0d9656bbb1f768e8248eba1b75baed65f5d99eafa948899a6a');
+    expect(parts[2][0]).toContain('sha256=cd70bea023f752a0564abb6ed08d42c1440f2e33e29914e55e0be1595e24f45a');
+  });
+
+  it('reports the session and the bytes after each part', async () => {
+    answerWith(begun(), upload(4), upload(8), upload(10), completed());
+    const onProgress = vi.fn();
+    const onSession = vi.fn();
+    await start({ onProgress, onSession });
+    expect(onSession.mock.calls).toEqual([[session]]);
+    expect(onProgress.mock.calls.map(([progress]) => progress)).toEqual([
+      ...[0, 4, 8, 10].map((sentBytes) => ({ phase: 'uploading', sentBytes, attempt: 1 })),
+      { phase: 'checking', sentBytes: 10, attempt: 1 },
+    ]);
+  });
+
+  it('uses the renewed login token for the next part', async () => {
+    const pair = (access_token: string) => ({ access_token, refresh_token: 'r', expires_in: 3600, token_type: 'Bearer' });
+    storeTokens(pair('first'));
+    answerWith(begun(), upload(4), upload(8), upload(10), completed());
+    await start({ onProgress: ({ sentBytes }) => { if (sentBytes === 4) storeTokens(pair('second')); } });
+    const bearers = fetchMock.mock.calls.map(([, options]) => (options as { headers: Record<string, string> }).headers.Authorization);
+    expect(bearers).toEqual(['Bearer first', 'Bearer first', 'Bearer second', 'Bearer second', 'Bearer second']);
+  });
+
+  it.each([
+    ['a network error', offline],
+    ['a 408 with a reason', () => refused(408, 'REQUEST_TIMEOUT')],
+    ['a 429', () => new Response('', { status: 429 })],
+    ['a 5xx without a reason', () => new Response('<html>', { status: 502 })],
+  ])('tries a part again after %s', async (_name, problem) => {
+    answerWith(begun(), problem(), problem(), problem(), upload(4), upload(8), upload(10), completed());
+    const onProgress = vi.fn();
+    const result = start({ onProgress });
+    await finish(result);
+    await expect(result).resolves.toEqual(pkgBody.package);
+    expect(requests().filter((request) => request === 'PUT /up-1/parts/0')).toHaveLength(4);
+    expect(onProgress.mock.calls.map(([progress]) => progress).filter(({ phase }) => phase === 'retrying')).toEqual(
+      [2, 3, 4].map((attempt) => ({ phase: 'retrying', sentBytes: 0, attempt })),
+    );
+  });
+
+  it('waits 1, 2 and 4 seconds, then gives up with NETWORK_ERROR', async () => {
+    answerWith(begun(), offline(), offline(), offline(), offline());
+    const triedAt: number[] = [];
+    const answer = fetchMock.getMockImplementation() as (url: string, options: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, options: RequestInit) => {
+      if (options.method === 'PUT') triedAt.push(Date.now());
+      return answer(url, options);
+    });
+    const result = start();
+    await finish(result);
+    await expect(result).rejects.toEqual(expect.objectContaining({ reasonCode: 'NETWORK_ERROR' }));
+    expect(triedAt.map((time) => time - triedAt[0])).toEqual([0, 1000, 3000, 7000]);
+  });
+
+  it.each([
+    ['a 4xx with a reason', () => refused(409, 'PART_CONFLICT'), { status: 409, reasonCode: 'PART_CONFLICT', correlationId: 'c-9' }],
+    ['a 5xx with a reason', () => refused(503, 'ALLOCATION_LIMIT'), { status: 503, reasonCode: 'ALLOCATION_LIMIT' }],
+    ['a 413 HTML page of a proxy', () => new Response('<html>Too large</html>', { status: 413 }), { status: 413, reasonCode: undefined }],
+  ])('does not try a part again after %s', async (_name, problem, expected) => {
+    answerWith(begun(), problem());
+    await expect(start()).rejects.toEqual(expect.objectContaining(expected));
+    expect(requests()).toEqual(['POST ', 'PUT /up-1/parts/0']);
+  });
+
+  it('does not try begin again', async () => {
+    answerWith(offline());
+    await expect(start()).rejects.toEqual(expect.objectContaining({ reasonCode: 'NETWORK_ERROR' }));
+    expect(requests()).toEqual(['POST ']);
+  });
+
+  it('completes again after a 408', async () => {
+    answerWith(begun(), upload(4), upload(8), upload(10), refused(408, 'REQUEST_TIMEOUT'), completed(200));
+    const result = start();
+    await finish(result);
+    await expect(result).resolves.toEqual(pkgBody.package);
+    expect(requests().slice(-2)).toEqual(['POST /up-1/complete', 'POST /up-1/complete']);
+  });
+
+  it('stops without a retry when complete reports a reason', async () => {
+    answerWith(begun(), upload(4), upload(8), upload(10), refused(503, 'AUDIT_UNAVAILABLE'));
+    await expect(start()).rejects.toEqual(expect.objectContaining({ reasonCode: 'AUDIT_UNAVAILABLE' }));
+    expect(requests().filter((request) => request.endsWith('/complete'))).toHaveLength(1);
+  });
+
+  it('resumes from the bytes the server has', async () => {
+    answerWith(upload(8), upload(10), completed());
+    await start({ resume: 'up-1' });
+    expect(requests()).toEqual(['GET /up-1', 'PUT /up-1/parts/2', 'POST /up-1/complete']);
+  });
+
+  it.each([200, 201])('gets the package on resume when every answer to complete was lost (%i)', async (status) => {
+    answerWith(begun(), upload(4), upload(8), upload(10), offline(), offline(), offline(), offline());
+    const first = start();
+    await finish(first);
+    await expect(first).rejects.toEqual(expect.objectContaining({ reasonCode: 'NETWORK_ERROR' }));
+
+    fetchMock.mockClear();
+    answerWith(upload(10), completed(status));
+    await expect(start({ resume: 'up-1' })).resolves.toEqual(pkgBody.package);
+    expect(requests()).toEqual(['GET /up-1', 'POST /up-1/complete']);
+  });
+
+  it('starts again from 0 when the session to resume is gone', async () => {
+    const next = { ...session, id: 'up-2' };
+    answerWith(refused(404, 'UPLOAD_NOT_FOUND'), json({ upload: next }, { status: 201 }), upload(4), upload(8), upload(10), completed());
+    const onSession = vi.fn();
+    await start({ resume: 'up-1', onSession });
+    expect(requests()).toEqual(['GET /up-1', 'POST ', 'PUT /up-2/parts/0', 'PUT /up-2/parts/1', 'PUT /up-2/parts/2', 'POST /up-2/complete']);
+    expect(onSession.mock.calls).toEqual([[null], [next]]);
+  });
+
+  it('stops after an abort, also while it waits for the next try', async () => {
+    answerWith(begun(), offline());
+    const controller = new AbortController();
+    const result = start({
+      signal: controller.signal,
+      onProgress: ({ phase }) => { if (phase === 'retrying') setTimeout(() => controller.abort(), 500); },
+    });
+    await finish(result);
+    await expect(result).rejects.toEqual(expect.objectContaining({ name: 'AbortError' }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(requests()).toEqual(['POST ', 'PUT /up-1/parts/0']);
+  });
+
+  it('still reports a session that was opened during the abort', async () => {
+    answerWith(begun());
+    const controller = new AbortController();
+    const onSession = vi.fn();
+    fetchMock.mockImplementationOnce(async () => { controller.abort(); return begun(); });
+    await expect(start({ signal: controller.signal, onSession })).rejects.toEqual(expect.objectContaining({ name: 'AbortError' }));
+    expect(onSession).toHaveBeenCalledWith(session);
+    expect(requests()).toEqual(['POST ']);
+  });
+
+  it('reports a file that can no longer be read', async () => {
+    answerWith(begun());
+    const changed = new File(['0123456789'], 'b.zip');
+    vi.spyOn(changed, 'slice').mockReturnValue({ arrayBuffer: () => Promise.reject(new DOMException('gone', 'NotReadableError')) } as unknown as Blob);
+    await expect(uploadBackupPackage('tok', 'local-1', changed)).rejects.toEqual(expect.objectContaining({ reasonCode: 'FILE_UNREADABLE' }));
+  });
+
+  it('cancels a session with DELETE', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await cancelBackupUpload('tok', 'up 1');
+    const { url, options } = lastCall();
+    expect(url).toBe(`${UPLOADS}/up%201`);
+    expect(options.method).toBe('DELETE');
+
+    fetchMock.mockResolvedValue(refused(409, 'UPLOAD_BUSY'));
+    await expect(cancelBackupUpload('tok', 'up-1')).rejects.toEqual(expect.objectContaining({ reasonCode: 'UPLOAD_BUSY' }));
   });
 });
 
