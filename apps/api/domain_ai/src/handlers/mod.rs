@@ -150,10 +150,7 @@ pub(crate) mod test_support {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
         }
         let path = path.to_string_lossy().into_owned();
-        let map = HashMap::from([
-            ("AI_ENCRYPTION_KEY_ID".to_owned(), TEST_KEY_ID.to_owned()),
-            ("AI_ENCRYPTION_KEY_FILE".to_owned(), path),
-        ]);
+        let map = HashMap::from([("CMS_ENCRYPTION_KEY_FILE".to_owned(), path)]);
         AiConfigState::load(move |key| map.get(key).cloned(), "127.0.0.1")
     }
 
