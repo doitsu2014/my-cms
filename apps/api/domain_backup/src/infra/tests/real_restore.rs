@@ -17,7 +17,7 @@ use crate::infra::fs_fixture_storage::FsFixtureStorage;
 use crate::infra::supabase::pg_capture::PgStorageCaptureAdapter;
 use crate::infra::supabase::pg_restore::SupabaseRestoreAdapter;
 use crate::infra::supabase::storage_url;
-use crate::package::crypto::MasterKey;
+use crate::package::testkit::ring_of;
 use crate::package::Limits;
 use crate::ports::allocation_store::AllocationState;
 use crate::ports::capture::{CaptureAdapter, CaptureContext, PackageInfo};
@@ -48,11 +48,11 @@ async fn rig(s: Stack) -> Rig {
     );
     let storage: Arc<dyn FixtureStorage> =
         Arc::new(FsFixtureStorage::open(&files.root(), ledger).unwrap());
-    let master = MasterKey::from_base64("it-key", MASTER_B64).unwrap();
+    let keys = ring_of("it-key", MASTER_B64);
     let http = reqwest::Client::new();
     let capture = PgStorageCaptureAdapter::new(
         registry(&s),
-        master.clone(),
+        keys.clone(),
         storage.clone(),
         http.clone(),
         Arc::new(SystemClock),
@@ -61,7 +61,7 @@ async fn rig(s: Stack) -> Rig {
     let work_root = work.root().join("w");
     let restore = SupabaseRestoreAdapter::new(
         registry(&s),
-        master,
+        keys,
         storage,
         http.clone(),
         work_root.clone(),

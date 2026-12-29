@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use reqwest::Method;
+use secret_crypto::KeyRing;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -22,7 +23,6 @@ use super::{
     OBJECTS_ENTRY,
 };
 use crate::domain::instance::{InstanceRegistry, InstanceSecrets};
-use crate::package::crypto::MasterKey;
 use crate::package::manifest::Manifest;
 use crate::package::{create_dir_private, decrypt_opened, open_package, Limits};
 use crate::ports::fixture_storage::{FixtureStorage, StorageKey};
@@ -80,7 +80,7 @@ fn restore_script(tables: &[String], dumps: Vec<Vec<u8>>) -> Vec<u8> {
 
 pub struct SupabaseRestoreAdapter {
     registry: InstanceRegistry,
-    master: MasterKey,
+    keys: KeyRing,
     storage: Arc<dyn FixtureStorage>,
     http: reqwest::Client,
     work_root: PathBuf,
@@ -147,7 +147,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 impl SupabaseRestoreAdapter {
     pub fn new(
         registry: InstanceRegistry,
-        master: MasterKey,
+        keys: KeyRing,
         storage: Arc<dyn FixtureStorage>,
         http: reqwest::Client,
         work_root: PathBuf,
@@ -155,7 +155,7 @@ impl SupabaseRestoreAdapter {
     ) -> Self {
         Self {
             registry,
-            master,
+            keys,
             storage,
             http,
             work_root,
@@ -366,7 +366,7 @@ impl RestoreAdapter for SupabaseRestoreAdapter {
             .map_err(|_| RestoreError::Failed)?;
         let dir = self.dir(work);
         create_dir_private(&self.work_root, true).map_err(|_| RestoreError::Failed)?;
-        let (master, limits, expected) = (self.master.clone(), self.limits, sha256.to_owned());
+        let (keys, limits, expected) = (self.keys.clone(), self.limits, sha256.to_owned());
         let decrypted = tokio::task::spawn_blocking({
             let dir = dir.clone();
             move || -> Result<(), RestoreError> {
@@ -385,7 +385,7 @@ impl RestoreAdapter for SupabaseRestoreAdapter {
                     return Err(RestoreError::ChecksumMismatch);
                 }
                 file.rewind().map_err(|_| RestoreError::Failed)?;
-                let mut opened = open_package(file, &master, &limits)
+                let mut opened = open_package(file, keys.opening_keys(), &limits)
                     .map_err(|_| RestoreError::PackageRejected)?;
                 opened
                     .verify_all()

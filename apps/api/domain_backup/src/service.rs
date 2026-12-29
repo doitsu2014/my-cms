@@ -29,7 +29,6 @@ use crate::lifecycle::reconciler::{Reconciler, ReconcilerConfig};
 use crate::lifecycle::runtime::{Runtime, RuntimeConfig, RuntimeState};
 use crate::lifecycle::sweeper::{Sweeper, SweeperConfig};
 use crate::lifecycle::worker::{RunOutcome, Worker, WorkerConfig};
-use crate::package::crypto::MasterKey;
 use crate::package::Limits;
 use crate::ports::allocation_store::{AllocationLimits, AllocationStore};
 use crate::ports::audit::{AuditSink, SYSTEM_SCOPE};
@@ -84,14 +83,6 @@ fn build_stores(
     })
 }
 
-fn master_key(config: &BackupConfig) -> Result<MasterKey, StorageError> {
-    MasterKey::from_base64(
-        config.encryption_key_id(),
-        config.encryption_key().expose().trim_end(),
-    )
-    .map_err(|_| StorageError::Unavailable)
-}
-
 fn http_client() -> Result<reqwest::Client, StorageError> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
@@ -110,7 +101,7 @@ fn restore_adapter(
 ) -> Result<Arc<dyn RestoreAdapter>, StorageError> {
     Ok(Arc::new(SupabaseRestoreAdapter::new(
         InstanceRegistry::from_config(config),
-        master_key(config)?,
+        config.encryption_keys().clone(),
         storage,
         http_client()?,
         work_root(config),
@@ -197,7 +188,7 @@ pub fn build_worker(
     let registry = InstanceRegistry::from_config(config);
     let adapter = PgStorageCaptureAdapter::new(
         registry.clone(),
-        master_key(config)?,
+        config.encryption_keys().clone(),
         storage.clone(),
         http_client()?,
         clock.clone(),
@@ -234,7 +225,7 @@ fn build_files(conn: &DatabaseConnection, config: &BackupConfig) -> Result<Files
         storage,
         allocs,
         packages,
-        master: master_key(config)?,
+        keys: config.encryption_keys().clone(),
     })
 }
 

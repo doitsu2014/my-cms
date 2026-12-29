@@ -10,10 +10,11 @@ pub mod crypto;
 pub mod manifest;
 pub mod zip_safety;
 
-use crypto::{CryptoError, DataKey, MasterKey};
+use crypto::{CryptoError, DataKey};
 pub use manifest::{
     ComponentEntry, Counts, Encryption, FlaggedObject, Manifest, ManifestMeta, SourceInfo, Versions,
 };
+use secret_crypto::{KeyRing, KeySet};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -81,8 +82,10 @@ impl<W: Write + Seek> std::fmt::Debug for PackageWriter<W> {
 }
 
 impl<W: Write + Seek> PackageWriter<W> {
-    /// Generates the package's data key and wraps it under `master`.
-    pub fn new(out: W, package_id: Uuid, master: &MasterKey) -> Result<Self, PackageError> {
+    /// Generates the package's data key and wraps it under the active key of the ring. Taking
+    /// the ring, not a key, means that a read-only key can never encrypt a package.
+    pub fn new(out: W, package_id: Uuid, keys: &KeyRing) -> Result<Self, PackageError> {
+        let master = keys.active();
         let key = DataKey::generate()?;
         let wrapped_key = crypto::wrap_key(master, package_id, &key)?;
         Ok(Self {
@@ -176,11 +179,11 @@ impl<R: Read + Seek> std::fmt::Debug for OpenedPackage<R> {
     }
 }
 
-/// Structural inspection, then key unwrap (`UnknownKeyId` when the manifest names another key
-/// id) and manifest-tag verification (`ChecksumMismatch` on any authentication failure).
+/// Structural inspection, then key unwrap (`UnknownKeyId` when the manifest names a key that is
+/// not loaded) and manifest-tag verification (`ChecksumMismatch` on any authentication failure).
 pub fn open_package<R: Read + Seek>(
     file: R,
-    master: &MasterKey,
+    keys: &KeySet,
     limits: &Limits,
 ) -> Result<OpenedPackage<R>, Reject> {
     let mut file = file;
@@ -195,7 +198,7 @@ pub fn open_package<R: Read + Seek>(
         .collect();
     let m = &inspected.manifest;
     let key = crypto::unwrap_key(
-        master,
+        keys,
         m.package_id,
         &m.encryption.key_id,
         &m.encryption.wrapped_key,
@@ -316,11 +319,11 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub fn decrypt_to_dir(
     zip_path: &Path,
     out_dir: &Path,
-    master: &MasterKey,
+    keys: &KeySet,
     limits: &Limits,
 ) -> Result<(), DecryptError> {
     let file = File::open(zip_path).map_err(|_| PackageError::Io)?;
-    let mut pkg = open_package(file, master, limits)?;
+    let mut pkg = open_package(file, keys, limits)?;
     pkg.verify_all()?;
     decrypt_opened(&mut pkg, out_dir)
 }
@@ -360,14 +363,19 @@ pub fn decrypt_opened<R: Read + Seek>(
 #[cfg(test)]
 pub(crate) mod testkit {
     use super::*;
+    use secret_crypto::MasterKey;
     use std::io::Cursor;
 
     pub const CANARY: &str = "CANARY-PLAINTEXT-7f3a9c";
     pub const MASTER_B64: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM="; // 32 x 0x03
     pub const KEY_ID: &str = "test-key-1";
 
-    pub fn master() -> MasterKey {
-        MasterKey::from_base64(KEY_ID, MASTER_B64).unwrap()
+    pub fn ring_of(key_id: &str, b64: &str) -> KeyRing {
+        KeyRing::new(MasterKey::from_base64(key_id, b64).unwrap(), None).unwrap()
+    }
+
+    pub fn ring() -> KeyRing {
+        ring_of(KEY_ID, MASTER_B64)
     }
 
     pub fn limits() -> Limits {
@@ -423,7 +431,11 @@ pub(crate) mod testkit {
     }
 
     pub fn sample_package() -> Vec<u8> {
-        let mut w = PackageWriter::new(Cursor::new(Vec::new()), PACKAGE_ID, &master()).unwrap();
+        sample_package_with(&ring())
+    }
+
+    pub fn sample_package_with(keys: &KeyRing) -> Vec<u8> {
+        let mut w = PackageWriter::new(Cursor::new(Vec::new()), PACKAGE_ID, keys).unwrap();
         for (name, entry, data) in components() {
             w.add_component(name, entry, &data).unwrap();
         }
@@ -527,7 +539,7 @@ mod tests {
     }
 
     fn open(zip: &[u8]) -> Result<OpenedPackage<Cursor<Vec<u8>>>, Reject> {
-        open_package(Cursor::new(zip.to_vec()), &master(), &limits())
+        open_package(Cursor::new(zip.to_vec()), ring().opening_keys(), &limits())
     }
 
     #[test]
@@ -588,8 +600,13 @@ mod tests {
         // the data key is only present wrapped
         let pkg = open(&zip).unwrap();
         let m = pkg.manifest();
-        let data_key =
-            crypto::unwrap_key(&master(), m.package_id, KEY_ID, &m.encryption.wrapped_key).unwrap();
+        let data_key = crypto::unwrap_key(
+            ring().opening_keys(),
+            m.package_id,
+            KEY_ID,
+            &m.encryption.wrapped_key,
+        )
+        .unwrap();
         let dk = format!("{data_key:?}");
         assert!(!dk.contains("0x"));
         let manifest = String::from_utf8(pkg.manifest_bytes().to_vec()).unwrap();
@@ -625,24 +642,69 @@ mod tests {
     }
 
     #[test]
-    fn unknown_key_id_is_rejected() {
+    fn unloaded_id_is_unknown_key_id() {
         let zip = sample_package();
-        let other = MasterKey::from_base64("other-key", MASTER_B64).unwrap();
+        let other = ring_of("other-key", MASTER_B64);
         assert_eq!(
-            open_package(Cursor::new(zip), &other, &limits()).unwrap_err(),
+            open_package(Cursor::new(zip), other.opening_keys(), &limits()).unwrap_err(),
             Reject::UnknownKeyId
         );
     }
 
     #[test]
-    fn wrong_master_key_same_id_is_checksum_mismatch() {
+    fn same_id_other_bytes_is_checksum_mismatch() {
         let zip = sample_package();
-        let wrong =
-            MasterKey::from_base64(KEY_ID, "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=").unwrap();
+        let wrong = ring_of(KEY_ID, "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=");
         assert_eq!(
-            open_package(Cursor::new(zip), &wrong, &limits()).unwrap_err(),
+            open_package(Cursor::new(zip), wrong.opening_keys(), &limits()).unwrap_err(),
             Reject::ChecksumMismatch
         );
+    }
+
+    /// `package-before-one-key.zip` was written by the code before the one-key change (commit
+    /// 29868c1), under a throwaway key.
+    const OLD_PACKAGE: &[u8] = include_bytes!("testdata/package-before-one-key.zip");
+    const OLD_KEY_ID: &str = "old-backup-key";
+    const OLD_KEY_B64: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+
+    fn old_and_new_ring() -> KeyRing {
+        use secret_crypto::MasterKey;
+        KeyRing::new(
+            MasterKey::from_key_material(MASTER_B64).unwrap(),
+            MasterKey::from_base64(OLD_KEY_ID, OLD_KEY_B64),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn package_made_by_the_old_format_still_opens() {
+        let old_only = ring_of(OLD_KEY_ID, OLD_KEY_B64);
+        for keys in [old_only, old_and_new_ring()] {
+            let mut pkg =
+                open_package(Cursor::new(OLD_PACKAGE), keys.opening_keys(), &limits()).unwrap();
+            let entries = pkg.manifest().components.clone();
+            for (entry, (_, _, data)) in entries.iter().zip(components()) {
+                assert_eq!(pkg.read_component(entry).unwrap(), data);
+            }
+        }
+    }
+
+    #[test]
+    fn old_and_new_packages_open_new_data_has_only_new_id() {
+        let keys = old_and_new_ring();
+        let new_package = sample_package_with(&keys);
+        let opened = open_package(
+            Cursor::new(new_package.clone()),
+            keys.opening_keys(),
+            &limits(),
+        )
+        .unwrap();
+        assert_eq!(opened.manifest().encryption.key_id, keys.active_key_id());
+        assert!(opened.manifest().encryption.key_id.starts_with("cms-"));
+        assert!(!contains(&new_package, OLD_KEY_ID.as_bytes()));
+
+        let old = open_package(Cursor::new(OLD_PACKAGE), keys.opening_keys(), &limits()).unwrap();
+        assert_eq!(old.manifest().encryption.key_id, OLD_KEY_ID);
     }
 
     #[test]
@@ -717,8 +779,13 @@ mod tests {
         let zip = sample_package();
         let pkg = open(&zip).unwrap();
         let m = pkg.manifest().clone();
-        let key =
-            crypto::unwrap_key(&master(), m.package_id, KEY_ID, &m.encryption.wrapped_key).unwrap();
+        let key = crypto::unwrap_key(
+            ring().opening_keys(),
+            m.package_id,
+            KEY_ID,
+            &m.encryption.wrapped_key,
+        )
+        .unwrap();
         let good = &m.components[0].plain_sha256;
         let bad = "0".repeat(64);
         let forged = rewrite(
@@ -755,8 +822,13 @@ mod tests {
         let zip = sample_package();
         let pkg = open(&zip).unwrap();
         let m = pkg.manifest().clone();
-        let key =
-            crypto::unwrap_key(&master(), m.package_id, KEY_ID, &m.encryption.wrapped_key).unwrap();
+        let key = crypto::unwrap_key(
+            ring().opening_keys(),
+            m.package_id,
+            KEY_ID,
+            &m.encryption.wrapped_key,
+        )
+        .unwrap();
         let good = m.components[1].cipher_sha256.clone();
         let manifest = replace(pkg.manifest_bytes(), &good, &"1".repeat(64));
         let tag = crypto::manifest_tag(&key, &manifest).unwrap();
@@ -775,7 +847,7 @@ mod tests {
 
     #[test]
     fn writer_rejects_bad_components() {
-        let mut w = PackageWriter::new(Cursor::new(Vec::new()), PACKAGE_ID, &master()).unwrap();
+        let mut w = PackageWriter::new(Cursor::new(Vec::new()), PACKAGE_ID, &ring()).unwrap();
         let bad = [
             ("weird", "x.enc"),
             ("database", "../x.enc"),
@@ -798,7 +870,7 @@ mod tests {
 
     #[test]
     fn empty_package_with_no_components_round_trips() {
-        let w = PackageWriter::new(Cursor::new(Vec::new()), PACKAGE_ID, &master()).unwrap();
+        let w = PackageWriter::new(Cursor::new(Vec::new()), PACKAGE_ID, &ring()).unwrap();
         let zip = w.finish(meta()).unwrap().into_inner();
         let mut pkg = open(&zip).unwrap();
         assert!(pkg.manifest().components.is_empty());
@@ -822,7 +894,7 @@ mod tests {
         let zip_path = tmp.path().join("b.zip");
         fs::write(&zip_path, sample_package()).unwrap();
         let out = tmp.path().join("out");
-        decrypt_to_dir(&zip_path, &out, &master(), &limits()).unwrap();
+        decrypt_to_dir(&zip_path, &out, ring().opening_keys(), &limits()).unwrap();
         for (_, entry, data) in components() {
             let p = out.join(entry.strip_suffix(".enc").unwrap());
             assert_eq!(fs::read(&p).unwrap(), data);
@@ -840,7 +912,7 @@ mod tests {
             );
         }
         // must not already exist
-        let again = decrypt_to_dir(&zip_path, &out, &master(), &limits()).unwrap_err();
+        let again = decrypt_to_dir(&zip_path, &out, ring().opening_keys(), &limits()).unwrap_err();
         assert_eq!(again.reason_code(), "IO_ERROR");
     }
 
@@ -853,13 +925,13 @@ mod tests {
         bad.truncate(n / 2);
         fs::write(&zip_path, bad).unwrap();
         let out = tmp.path().join("out");
-        let err = decrypt_to_dir(&zip_path, &out, &master(), &limits()).unwrap_err();
+        let err = decrypt_to_dir(&zip_path, &out, ring().opening_keys(), &limits()).unwrap_err();
         assert_eq!(err.reason_code(), "ZIP_CORRUPT");
         assert!(!out.exists());
-        let wrong = MasterKey::from_base64("nope", MASTER_B64).unwrap();
+        let wrong = ring_of("nope", MASTER_B64);
         fs::write(&zip_path, sample_package()).unwrap();
         assert_eq!(
-            decrypt_to_dir(&zip_path, &out, &wrong, &limits())
+            decrypt_to_dir(&zip_path, &out, wrong.opening_keys(), &limits())
                 .unwrap_err()
                 .reason_code(),
             "UNKNOWN_KEY_ID"

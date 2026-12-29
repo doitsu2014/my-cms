@@ -1175,7 +1175,7 @@ mod tests {
             r#"[{"id":"local-1","label":"Local instance","environment":"local","db_url":"postgres://postgres:pw@127.0.0.1:5432/postgres","storage_url":"http://127.0.0.1:5000","service_role_key":"k","app_schemas":["public"]}]"#,
         );
         let key = write_private(
-            "backup_encryption_key",
+            "cms_encryption_key",
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
         );
         let root = root.to_string_lossy().into_owned();
@@ -1183,8 +1183,7 @@ mod tests {
             Some(match name {
                 "BACKUP_ENABLED" => "true".to_string(),
                 "BACKUP_INSTANCES_FILE" => instances.clone(),
-                "BACKUP_ENCRYPTION_KEY_FILE" => key.clone(),
-                "BACKUP_ENCRYPTION_KEY_ID" => "test-key-1".to_string(),
+                "CMS_ENCRYPTION_KEY_FILE" => key.clone(),
                 "BACKUP_STORAGE_ROOT" => root.clone(),
                 "BACKUP_ALLOWED_ORIGINS" => "http://localhost:3002".to_string(),
                 "BACKUP_REQUEST_TIMEOUT_SECS" => "30".to_string(),

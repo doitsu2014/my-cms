@@ -14,6 +14,7 @@ use base64::Engine;
 use chrono::{DateTime, Utc};
 use domain_interface::{AuthenticatedActor, DomainContext};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use secret_crypto::KeyRing;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -33,7 +34,6 @@ use crate::handlers::{download, packages, preflight, restore};
 use crate::infra::db_audit_sink::DbAuditSink;
 use crate::infra::db_job_store::DbJobStore;
 use crate::lifecycle::runtime::{Runtime, RuntimeState};
-use crate::package::crypto::MasterKey;
 use crate::ports::allocation_store::AllocationStore;
 use crate::ports::audit::AuditSink;
 use crate::ports::fixture_storage::FixtureStorage;
@@ -45,14 +45,14 @@ pub const DEFAULT_PAGE_SIZE: u32 = 20;
 pub const MAX_PAGE_SIZE: u32 = 100;
 
 /// What the package routes need beyond the job store: staged files, the package index, the
-/// restore adapter (read-only preflight) and the master key (to verify a package).
+/// restore adapter (read-only preflight) and the encryption keys (to verify a package).
 #[derive(Clone)]
 pub(crate) struct Files {
     pub storage: Arc<dyn FixtureStorage>,
     pub allocs: Arc<dyn AllocationStore>,
     pub packages: Arc<dyn PackageStore>,
     pub restore: Arc<dyn RestoreAdapter>,
-    pub master: MasterKey,
+    pub keys: KeyRing,
 }
 
 #[derive(Clone)]

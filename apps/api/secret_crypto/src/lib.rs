@@ -74,6 +74,8 @@ pub enum CryptoError {
 }
 
 /// A 32-byte AES-256-GCM master key with its identifier. Never serialized or logged.
+// ponytail: key bytes are not zeroized on drop (no unsafe, no zeroize dep); add `zeroize` if
+// the threat model includes memory disclosure of the running process.
 #[derive(Clone, Eq)]
 pub struct MasterKey {
     key_id: String,

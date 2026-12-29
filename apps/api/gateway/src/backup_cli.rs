@@ -4,7 +4,8 @@
 //! `/run/secrets/backup_encryption_key`, base64 of 32 bytes) and the key id from
 //! `BACKUP_ENCRYPTION_KEY_ID`. It never contacts a database or the network and never executes
 //! anything found in the package. Failures print only a stable reason code.
-use domain_backup::package::{crypto::MasterKey, decrypt_to_dir, Limits};
+use domain_backup::package::{decrypt_to_dir, Limits};
+use secret_crypto::{KeySet, MasterKey};
 use std::{env, fs, path::Path, process::ExitCode};
 
 const DEFAULT_KEY_FILE: &str = "/run/secrets/backup_encryption_key";
@@ -26,13 +27,15 @@ enum CliError {
     Failed(&'static str),
 }
 
-fn master_key(env: &impl Fn(&str) -> Option<String>) -> Result<MasterKey, CliError> {
+fn master_key(env: &impl Fn(&str) -> Option<String>) -> Result<KeySet, CliError> {
     let key_id = env("BACKUP_ENCRYPTION_KEY_ID")
         .filter(|v| !v.is_empty())
         .ok_or(CliError::Failed("KEY_ID_MISSING"))?;
     let key_file = env("BACKUP_ENCRYPTION_KEY_FILE").unwrap_or_else(|| DEFAULT_KEY_FILE.to_owned());
     let b64 = fs::read_to_string(key_file).map_err(|_| CliError::Failed("KEY_FILE_UNREADABLE"))?;
-    MasterKey::from_base64(&key_id, b64.trim_end()).map_err(|_| CliError::Failed("INVALID_KEY"))
+    MasterKey::from_base64(&key_id, b64.trim_end())
+        .and_then(|key| KeySet::new([key]))
+        .map_err(|_| CliError::Failed("INVALID_KEY"))
 }
 
 fn run(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<(), CliError> {
@@ -42,8 +45,8 @@ fn run(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<(), CliE
     if cmd != "decrypt" {
         return Err(CliError::Usage);
     }
-    let master = master_key(&env)?;
-    decrypt_to_dir(Path::new(zip), Path::new(out), &master, &LIMITS)
+    let keys = master_key(&env)?;
+    decrypt_to_dir(Path::new(zip), Path::new(out), &keys, &LIMITS)
         .map_err(|e| CliError::Failed(e.reason_code()))
 }
 
@@ -88,9 +91,11 @@ mod tests {
     }
 
     fn package() -> Vec<u8> {
-        let master = MasterKey::from_base64("k1", KEY_B64).unwrap();
+        let keys =
+            secret_crypto::KeyRing::new(MasterKey::from_base64("k1", KEY_B64).unwrap(), None)
+                .unwrap();
         let mut w =
-            PackageWriter::new(Cursor::new(Vec::new()), uuid::Uuid::from_u128(1), &master).unwrap();
+            PackageWriter::new(Cursor::new(Vec::new()), uuid::Uuid::from_u128(1), &keys).unwrap();
         w.add_component("database", "database.dump.enc", b"dump bytes")
             .unwrap();
         w.add_component("storage_blob", "storage/blobs/0.enc", b"blob")

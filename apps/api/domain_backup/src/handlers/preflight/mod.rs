@@ -59,7 +59,8 @@ fn verify_file(
         return Err(CHECKSUM_MISMATCH);
     }
     std::io::Seek::rewind(&mut file).map_err(|_| "IO_ERROR")?;
-    let mut opened = open_package(file, &files.master, &limits).map_err(|e| e.reason_code())?;
+    let mut opened =
+        open_package(file, files.keys.opening_keys(), &limits).map_err(|e| e.reason_code())?;
     opened.verify_all().map_err(|e| e.reason_code())
 }
 
