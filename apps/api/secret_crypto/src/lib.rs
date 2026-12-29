@@ -14,6 +14,7 @@ use std::path::Path;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ring::{
     aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN},
+    digest,
     rand::{SecureRandom, SystemRandom},
 };
 
@@ -21,6 +22,10 @@ const KEY_LEN: usize = 32;
 const TAG_LEN: usize = 16;
 const MAX_KEY_ID_BYTES: usize = 128;
 const MAX_KEY_FILE_BYTES: u64 = 4096;
+/// Domain separator of the derived key id. Changing it changes the id of every deployed key.
+const KEY_ID_DOMAIN: &[u8] = b"my-cms encryption key id v1\0";
+const DERIVED_KEY_ID_PREFIX: &str = "cms-";
+const DERIVED_KEY_ID_BYTES: usize = 8;
 
 /// Version of the sealing format. Recorded with every sealed secret and bound in the AAD.
 pub const ALG_VERSION: u16 = 1;
@@ -43,7 +48,13 @@ pub enum CryptoError {
     /// The operating system random source failed.
     #[error("random source failure")]
     Random,
-    /// The key file is missing or unreadable.
+    /// Two keys in one ring have the same identifier but different bytes.
+    #[error("key id used by two different keys")]
+    KeyIdConflict,
+    /// The key file does not exist.
+    #[error("key file missing")]
+    KeyFileMissing,
+    /// The key file exists but cannot be read.
     #[error("key file unreadable")]
     KeyFileUnreadable,
     /// The key file is not a regular file or is a symlink.
@@ -61,7 +72,7 @@ pub enum CryptoError {
 }
 
 /// A 32-byte AES-256-GCM master key with its identifier. Never serialized or logged.
-#[derive(Clone)]
+#[derive(Clone, Eq)]
 pub struct MasterKey {
     key_id: String,
     bytes: [u8; KEY_LEN],
@@ -74,6 +85,33 @@ impl std::fmt::Debug for MasterKey {
             .field("bytes", &"<redacted>")
             .finish()
     }
+}
+
+/// Compares the key bytes without a data-dependent early exit.
+impl PartialEq for MasterKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.key_id == other.key_id && self.has_same_bytes(other)
+    }
+}
+
+fn decode_key(b64: &str) -> Result<[u8; KEY_LEN], CryptoError> {
+    STANDARD
+        .decode(b64.trim().as_bytes())
+        .map_err(|_| CryptoError::InvalidKey)?
+        .try_into()
+        .map_err(|_| CryptoError::InvalidKey)
+}
+
+/// A one-way fingerprint of the key bytes, so one id can never stand for two keys.
+fn derived_key_id(bytes: &[u8; KEY_LEN]) -> String {
+    let mut hasher = digest::Context::new(&digest::SHA256);
+    hasher.update(KEY_ID_DOMAIN);
+    hasher.update(bytes);
+    hasher.finish().as_ref()[..DERIVED_KEY_ID_BYTES]
+        .iter()
+        .fold(DERIVED_KEY_ID_PREFIX.to_owned(), |id, byte| {
+            format!("{id}{byte:02x}")
+        })
 }
 
 fn validate_key_id(key_id: &str) -> Result<(), CryptoError> {
@@ -92,12 +130,18 @@ impl MasterKey {
     /// Builds a key from standard base64 of exactly 32 bytes.
     pub fn from_base64(key_id: &str, b64: &str) -> Result<Self, CryptoError> {
         validate_key_id(key_id)?;
-        let raw = STANDARD
-            .decode(b64.trim().as_bytes())
-            .map_err(|_| CryptoError::InvalidKey)?;
-        let bytes: [u8; KEY_LEN] = raw.try_into().map_err(|_| CryptoError::InvalidKey)?;
         Ok(Self {
             key_id: key_id.to_owned(),
+            bytes: decode_key(b64)?,
+        })
+    }
+
+    /// Builds a key from standard base64 of exactly 32 bytes. Its identifier is `cms-` plus 16
+    /// hex characters derived from the bytes; it is not secret and cannot be reversed.
+    pub fn from_key_material(b64: &str) -> Result<Self, CryptoError> {
+        let bytes = decode_key(b64)?;
+        Ok(Self {
+            key_id: derived_key_id(&bytes),
             bytes,
         })
     }
@@ -105,6 +149,21 @@ impl MasterKey {
     /// The identifier stored alongside sealed values.
     pub fn key_id(&self) -> &str {
         &self.key_id
+    }
+
+    /// Lends the raw key to `domain_backup`, whose package format has its own AEAD framing.
+    /// Never log, store or copy the result.
+    pub fn expose_bytes(&self) -> &[u8; KEY_LEN] {
+        &self.bytes
+    }
+
+    fn has_same_bytes(&self, other: &Self) -> bool {
+        let difference = self
+            .bytes
+            .iter()
+            .zip(&other.bytes)
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b));
+        std::hint::black_box(difference) == 0
     }
 }
 
@@ -215,13 +274,10 @@ pub fn open(key: &MasterKey, context: &str, sealed: &SealedSecret) -> Result<Vec
     open_bytes(key, context, sealed.alg_version, &sealed.ciphertext_base64)
 }
 
-/// Loads a base64 32-byte key from a regular, private file.
-///
-/// On Unix the file must not be a symlink and must have mode 0600 or 0400. Files over 4 KiB are
-/// rejected before reading. On every platform the content must decode to exactly 32 bytes.
-pub fn load_key_file(key_id: &str, path: &Path) -> Result<MasterKey, CryptoError> {
-    validate_key_id(key_id)?;
-    let link_meta = std::fs::symlink_metadata(path).map_err(|_| CryptoError::KeyFileUnreadable)?;
+/// Reads a bounded key file. It must be a regular file, not a symlink, and on Unix must have
+/// mode 0600 or 0400. Files over 4 KiB are rejected before reading.
+fn read_key_file(path: &Path) -> Result<String, CryptoError> {
+    let link_meta = std::fs::symlink_metadata(path).map_err(|e| read_error(&e))?;
     if link_meta.file_type().is_symlink() || !link_meta.file_type().is_file() {
         return Err(CryptoError::KeyFileNotRegular);
     }
@@ -236,40 +292,115 @@ pub fn load_key_file(key_id: &str, path: &Path) -> Result<MasterKey, CryptoError
     if link_meta.len() > MAX_KEY_FILE_BYTES {
         return Err(CryptoError::KeyFileTooLarge);
     }
-    let content = std::fs::read_to_string(path).map_err(|_| CryptoError::KeyFileUnreadable)?;
+    let content = std::fs::read_to_string(path).map_err(|e| read_error(&e))?;
     if content.len() as u64 > MAX_KEY_FILE_BYTES {
         return Err(CryptoError::KeyFileTooLarge);
     }
-    MasterKey::from_base64(key_id, content.trim()).map_err(|_| CryptoError::InvalidKeyFile)
+    Ok(content)
 }
 
-/// A bounded set of keys: one active key for sealing plus an optional previous key for opening
-/// values sealed before rotation.
-#[derive(Clone)]
+fn read_error(error: &std::io::Error) -> CryptoError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => CryptoError::KeyFileMissing,
+        // Not UTF-8, so it cannot be base64 either.
+        std::io::ErrorKind::InvalidData => CryptoError::InvalidKeyFile,
+        _ => CryptoError::KeyFileUnreadable,
+    }
+}
+
+/// Loads a base64 32-byte key with a chosen id from a regular, private file.
+pub fn load_key_file(key_id: &str, path: &Path) -> Result<MasterKey, CryptoError> {
+    validate_key_id(key_id)?;
+    MasterKey::from_base64(key_id, &read_key_file(path)?).map_err(|_| CryptoError::InvalidKeyFile)
+}
+
+/// Loads a base64 32-byte key from a regular, private file; its id is derived from its bytes.
+pub fn load_key_material_file(path: &Path) -> Result<MasterKey, CryptoError> {
+    MasterKey::from_key_material(&read_key_file(path)?).map_err(|_| CryptoError::InvalidKeyFile)
+}
+
+/// Keys that can only open existing data. An identifier stands for exactly one key.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct KeySet {
+    keys: Vec<MasterKey>,
+}
+
+impl std::fmt::Debug for KeySet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeySet")
+            .field("keys", &"<redacted>")
+            .finish()
+    }
+}
+
+impl KeySet {
+    /// The same id with the same bytes is kept once; with other bytes it is `KeyIdConflict`.
+    pub fn new(keys: impl IntoIterator<Item = MasterKey>) -> Result<Self, CryptoError> {
+        let mut set = Self::default();
+        for key in keys {
+            set.insert(key)?;
+        }
+        Ok(set)
+    }
+
+    fn insert(&mut self, key: MasterKey) -> Result<(), CryptoError> {
+        match self.get(&key.key_id) {
+            None => {
+                self.keys.push(key);
+                Ok(())
+            }
+            Some(known) if known.has_same_bytes(&key) => Ok(()),
+            Some(_) => Err(CryptoError::KeyIdConflict),
+        }
+    }
+
+    /// The key with this identifier.
+    pub fn get(&self, key_id: &str) -> Option<&MasterKey> {
+        self.keys.iter().find(|key| key.key_id == key_id)
+    }
+
+    /// Opens with the key matching the stored key id.
+    pub fn open(&self, context: &str, sealed: &SealedSecret) -> Result<Vec<u8>, CryptoError> {
+        let key = self.get(&sealed.key_id).ok_or(CryptoError::UnknownKeyId)?;
+        open(key, context, sealed)
+    }
+}
+
+/// One active key that seals all new data, plus the keys that open data sealed before it.
+#[derive(Clone, PartialEq, Eq)]
 pub struct KeyRing {
     active: MasterKey,
-    previous: Option<MasterKey>,
+    /// Includes the active key.
+    opening: KeySet,
 }
 
 impl std::fmt::Debug for KeyRing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KeyRing")
             .field("active", &"<redacted>")
-            .field("previous", &"<redacted>")
+            .field("opening", &"<redacted>")
             .finish()
     }
 }
 
 impl KeyRing {
-    /// Builds a ring from an active key and an optional previous key. Their ids must differ.
-    pub fn new(active: MasterKey, previous: Option<MasterKey>) -> Result<Self, CryptoError> {
-        if previous
-            .as_ref()
-            .is_some_and(|key| key.key_id == active.key_id)
-        {
-            return Err(CryptoError::InvalidKey);
-        }
-        Ok(Self { active, previous })
+    /// Builds a ring from an active key and any number of read-only keys.
+    pub fn new(
+        active: MasterKey,
+        read_only: impl IntoIterator<Item = MasterKey>,
+    ) -> Result<Self, CryptoError> {
+        let opening = KeySet::new(std::iter::once(active.clone()).chain(read_only))?;
+        Ok(Self { active, opening })
+    }
+
+    /// The only key that may seal new data.
+    pub fn active(&self) -> &MasterKey {
+        &self.active
+    }
+
+    /// Every key that may open existing data, the active one included.
+    pub fn opening_keys(&self) -> &KeySet {
+        &self.opening
     }
 
     /// Identifier of the active key.
@@ -277,13 +408,9 @@ impl KeyRing {
         &self.active.key_id
     }
 
-    /// Whether `key_id` is the active key or the previous key.
+    /// Whether data sealed under `key_id` can be opened.
     pub fn contains_key_id(&self, key_id: &str) -> bool {
-        self.active.key_id == key_id
-            || self
-                .previous
-                .as_ref()
-                .is_some_and(|key| key.key_id == key_id)
+        self.opening.get(key_id).is_some()
     }
 
     /// Seals with the active key.
@@ -291,20 +418,9 @@ impl KeyRing {
         seal(&self.active, context, plaintext)
     }
 
-    /// Opens with the key matching the stored key id (active or previous).
+    /// Opens with the key matching the stored key id (active or read-only).
     pub fn open(&self, context: &str, sealed: &SealedSecret) -> Result<Vec<u8>, CryptoError> {
-        let key = if sealed.key_id == self.active.key_id {
-            &self.active
-        } else if self
-            .previous
-            .as_ref()
-            .is_some_and(|key| key.key_id == sealed.key_id)
-        {
-            self.previous.as_ref().expect("checked above")
-        } else {
-            return Err(CryptoError::UnknownKeyId);
-        };
-        open(key, context, sealed)
+        self.opening.open(context, sealed)
     }
 }
 
@@ -428,12 +544,87 @@ mod tests {
         );
     }
 
+    /// Vector computed outside this code:
+    /// `{ printf 'my-cms encryption key id v1\0'; base64 -d <<<KEY_A_B64; } | openssl dgst -sha256`
     #[test]
-    fn key_ring_rejects_duplicate_key_ids() {
-        assert_eq!(
-            KeyRing::new(key_a(), Some(key_a())).expect_err("duplicate ids"),
-            CryptoError::InvalidKey
+    fn key_id_matches_known_vector() {
+        let key = MasterKey::from_key_material(KEY_A_B64).expect("key");
+        assert_eq!(key.key_id(), "cms-5403074f696d681c");
+        assert_ne!(
+            MasterKey::from_key_material(KEY_B_B64)
+                .expect("key b")
+                .key_id(),
+            key.key_id()
         );
+    }
+
+    /// The previous image accepts 1 to 64 of letters, digits, `.`, `_`, `-`; going back needs it.
+    #[test]
+    fn key_id_is_valid_for_the_previous_image() {
+        let id = MasterKey::from_key_material(KEY_B_B64)
+            .expect("key")
+            .key_id()
+            .to_owned();
+        assert_eq!(id.len(), 20);
+        assert!(id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')));
+        assert!(MasterKey::from_base64(&id, KEY_B_B64).is_ok());
+    }
+
+    #[test]
+    fn key_material_must_be_base64_of_32_bytes() {
+        for bad in ["", "not base64!", "AAAA"] {
+            assert_eq!(
+                MasterKey::from_key_material(bad).expect_err(bad),
+                CryptoError::InvalidKey
+            );
+        }
+    }
+
+    #[test]
+    fn same_id_same_bytes_is_kept_once() {
+        let ring = KeyRing::new(key_a(), [key_a(), key_b(), key_b()]).expect("ring");
+        assert_eq!(ring.opening.keys, [key_a(), key_b()]);
+    }
+
+    #[test]
+    fn same_id_other_bytes_is_a_conflict() {
+        let other = || MasterKey::from_base64("key-a", KEY_B_B64).expect("other bytes");
+        assert_eq!(
+            KeyRing::new(key_a(), Some(other())).expect_err("active and previous"),
+            CryptoError::KeyIdConflict
+        );
+        assert_eq!(
+            KeySet::new([key_a(), other()]).expect_err("two read-only keys"),
+            CryptoError::KeyIdConflict
+        );
+    }
+
+    #[test]
+    fn read_only_key_opens_but_never_seals() {
+        let old_sealed = seal(&key_b(), "ctx", b"old").expect("seal old");
+        let ring = KeyRing::new(key_a(), [key_b()]).expect("ring");
+        assert_eq!(ring.open("ctx", &old_sealed).expect("open"), b"old");
+        assert_eq!(ring.seal("ctx", b"new").expect("seal").key_id, "key-a");
+        assert_eq!(ring.active().key_id(), "key-a");
+        assert_eq!(
+            ring.opening_keys().get("key-b").expect("listed").key_id(),
+            "key-b"
+        );
+    }
+
+    #[test]
+    fn debug_output_has_no_key_bytes() {
+        let ring = KeyRing::new(key_a(), [key_b()]).expect("ring");
+        let shown = format!("{:?} {:?} {:?}", ring, ring.opening_keys(), ring.active());
+        for key in [key_a(), key_b()] {
+            let hex: String = key.bytes.iter().map(|b| format!("{b:02x}")).collect();
+            for secret in [format!("{:?}", key.bytes), hex, STANDARD.encode(key.bytes)] {
+                assert!(!shown.contains(&secret), "{shown}");
+            }
+        }
+        assert!(shown.contains("<redacted>"));
     }
 
     #[test]
@@ -532,7 +723,7 @@ mod tests {
         let missing = dir.path().join("missing");
         assert_eq!(
             load_key_file("key-a", &missing).expect_err("missing"),
-            CryptoError::KeyFileUnreadable
+            CryptoError::KeyFileMissing
         );
         assert_eq!(
             load_key_file("key-a", dir.path()).expect_err("directory"),
@@ -563,6 +754,14 @@ mod tests {
         write_key(&short, "AAAA", 0o600);
         assert_eq!(
             load_key_file("key-a", &short).expect_err("short key"),
+            CryptoError::InvalidKeyFile
+        );
+
+        let binary = dir.path().join("binary");
+        write_key(&binary, "", 0o600);
+        std::fs::write(&binary, [0xFF; 32]).expect("raw bytes");
+        assert_eq!(
+            load_key_material_file(&binary).expect_err("raw key bytes"),
             CryptoError::InvalidKeyFile
         );
 
