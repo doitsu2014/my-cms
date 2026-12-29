@@ -467,6 +467,8 @@ fn wire(s: BackupJobStatus) -> &'static str {
 
 // ---------------------------------------------------------------- allocation double
 
+type UploadSinks = (Arc<MemPackageStore>, Arc<dyn AuditSink>);
+
 /// In-memory `AllocationStore` with budget checks and version compare-and-set.
 pub(crate) struct MemAllocStore {
     log: Log,
@@ -476,7 +478,7 @@ pub(crate) struct MemAllocStore {
     register_error: Mutex<Option<AllocationError>>,
     mark_written_error: Mutex<Option<AllocationError>>,
     register_delay: Mutex<Option<(Arc<FakeClock>, Duration)>>,
-    uploads: Mutex<Option<(Arc<MemPackageStore>, Arc<dyn AuditSink>)>>,
+    uploads: Mutex<Option<UploadSinks>>,
 }
 
 impl std::fmt::Debug for MemAllocStore {
@@ -754,7 +756,9 @@ impl AllocationStore for MemAllocStore {
         &self,
         _now: DateTime<Utc>,
     ) -> Result<Vec<Allocation>, AllocationError> {
-        Err(AllocationError::Persistence)
+        let mut due = self.all();
+        due.retain(|a| a.state == AllocationState::ReleasePending);
+        Ok(due)
     }
     async fn totals(&self) -> Result<AllocationTotals, AllocationError> {
         Err(AllocationError::Persistence)

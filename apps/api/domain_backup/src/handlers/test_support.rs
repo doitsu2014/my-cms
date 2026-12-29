@@ -182,7 +182,7 @@ pub(crate) fn assert_error(
 }
 
 /// Allocation ledger with no rows. Every call is logged, so a test can prove the preview and
-/// denial paths never reach the ledger (`MemAllocStore` fails its cleanup scan).
+/// denial paths never reach the ledger.
 #[derive(Debug)]
 struct IdleAllocs(Log);
 

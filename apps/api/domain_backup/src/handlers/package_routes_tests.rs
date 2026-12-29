@@ -50,6 +50,7 @@ async fn harness_with(tag: &str, audit: Arc<SpyAudit>, instances: &[(&str, &str)
         packages: packages.clone(),
         restore: restore.clone(),
         keys: testkit::ring(),
+        uploads: Arc::default(),
     };
     let app = app_from_state(ready.state.clone().with_files(files));
     H {

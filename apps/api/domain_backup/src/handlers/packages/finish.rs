@@ -1,17 +1,14 @@
 //! The end of every upload, for the one-request route and for uploads in parts: inspect the
 //! ZIP, then store the written state, the package and its audit row in one transaction.
 
-use axum::response::Response;
 use chrono::Duration as ChronoDuration;
 use domain_interface::AuthenticatedActor;
 use uuid::Uuid;
 
 use crate::domain::clock::{Clock, SystemClock};
 use crate::domain::config::BackupConfig;
-use crate::domain::error::CoarseErrorCode;
-use crate::domain::metrics::{MetricErrorCode, MetricOutcome};
 use crate::handlers::http::{BackupApiState, Files};
-use crate::handlers::support::{audit_attempt, audit_event, fail, unavailable, Audit};
+use crate::handlers::support::{audit_attempt, audit_event, Audit};
 use crate::lifecycle::cleaner::Cleaner;
 use crate::package::{inspect, Limits};
 use crate::ports::allocation_store::{Allocation, AllocationError};
@@ -44,36 +41,6 @@ pub(crate) enum FinishError {
     AuditUnavailable,
     /// Nothing was stored, or the commit answer was lost.
     StoreUnavailable,
-}
-
-impl FinishError {
-    pub(crate) fn reason_code(self) -> &'static str {
-        match self {
-            Self::Rejected(reason) => reason,
-            Self::Lost => "UPLOAD_NOT_FOUND",
-            Self::AuditUnavailable => "AUDIT_UNAVAILABLE",
-            Self::StoreUnavailable => "STORE_UNAVAILABLE",
-        }
-    }
-
-    pub(crate) fn into_response(self, state: &BackupApiState, correlation_id: &str) -> Response {
-        match self {
-            Self::Rejected(reason) => {
-                state.record_metric(MetricOutcome::Refused, MetricErrorCode::ValidationError);
-                fail(
-                    CoarseErrorCode::Unprocessable,
-                    reason,
-                    "The package was rejected.",
-                    correlation_id,
-                )
-            }
-            Self::AuditUnavailable => {
-                state.record_metric(MetricOutcome::Refused, MetricErrorCode::AuditUnavailable);
-                unavailable("AUDIT_UNAVAILABLE", correlation_id)
-            }
-            Self::Lost | Self::StoreUnavailable => unavailable("STORE_UNAVAILABLE", correlation_id),
-        }
-    }
 }
 
 /// Inspect and store one received upload. On an error no package exists, except after

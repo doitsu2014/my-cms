@@ -15,6 +15,7 @@ use crate::domain::config::{BackupConfig, BackupConfigState};
 use crate::domain::instance::InstanceRegistry;
 use crate::domain::policy::BackupPolicy;
 use crate::handlers::http::{routes, BackupApiState, Files};
+use crate::handlers::uploads::{close_ended_sessions, session::UploadSessions};
 use crate::infra::db_allocation_store::DbAllocationStore;
 use crate::infra::db_audit_sink::DbAuditSink;
 use crate::infra::db_job_store::DbJobStore;
@@ -212,7 +213,11 @@ pub fn build_worker(
 }
 
 /// What the package routes need (upload, preflight, restore, download).
-fn build_files(conn: &DatabaseConnection, config: &BackupConfig) -> Result<Files, StorageError> {
+fn build_files(
+    conn: &DatabaseConnection,
+    config: &BackupConfig,
+    uploads: Arc<UploadSessions>,
+) -> Result<Files, StorageError> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let Stores {
         allocs,
@@ -226,6 +231,7 @@ fn build_files(conn: &DatabaseConnection, config: &BackupConfig) -> Result<Files
         allocs,
         packages,
         keys: config.encryption_keys().clone(),
+        uploads,
     })
 }
 
@@ -236,6 +242,9 @@ pub struct DomainBackupService {
     config: BackupConfigState,
     runtime: Arc<OnceLock<Arc<Runtime>>>,
     worker: Arc<OnceLock<Arc<Worker>>>,
+    uploads: Arc<UploadSessions>,
+    /// What the routes use, so that the scheduler can close their ended upload sessions.
+    files: Arc<OnceLock<Files>>,
 }
 
 impl DomainBackupService {
@@ -248,6 +257,8 @@ impl DomainBackupService {
             config,
             runtime: Arc::new(OnceLock::new()),
             worker: Arc::new(OnceLock::new()),
+            uploads: Arc::default(),
+            files: Arc::new(OnceLock::new()),
         }
     }
 
@@ -285,8 +296,11 @@ impl DomainBackupService {
 
     /// One scheduler iteration, driven by the gateway: a closed runtime (an outage) runs the
     /// recovery order, an open one runs its due tick. A runtime that never started does
-    /// nothing. Failures are logged and leave the runtime's own outage rules in charge.
+    /// nothing. Failures are logged and leave the runtime's own outage rules in charge. Ended
+    /// upload sessions are closed in every state, and again after a recovery, which releases
+    /// their reservations.
     pub async fn scheduler_step(&self) {
+        self.close_ended_uploads().await;
         let Some(runtime) = self.runtime.get() else {
             return;
         };
@@ -300,8 +314,17 @@ impl DomainBackupService {
                     "backup recovery attempt failed; admissions stay closed"
                 );
             }
+            self.close_ended_uploads().await;
         } else if let Err(error) = runtime.run_tick().await {
             tracing::warn!(?error, "backup scheduler tick failed");
+        }
+    }
+}
+
+impl DomainBackupService {
+    async fn close_ended_uploads(&self) {
+        if let Some(files) = self.files.get() {
+            close_ended_sessions(files).await;
         }
     }
 }
@@ -333,8 +356,11 @@ impl DomainService for DomainBackupService {
             state = state.with_runtime(runtime.clone());
         }
         if let BackupConfigState::Enabled(config) = &self.config {
-            match build_files(ctx.conn.as_ref(), config) {
-                Ok(files) => state = state.with_files(files),
+            match build_files(ctx.conn.as_ref(), config, self.uploads.clone()) {
+                Ok(files) => {
+                    let _ = self.files.set(files.clone());
+                    state = state.with_files(files);
+                }
                 Err(error) => tracing::warn!(?error, "backup package routes unavailable"),
             }
         }
@@ -404,5 +430,59 @@ impl DomainService for DomainBackupService {
         crate::migrations_cli::run(conn)
             .await
             .map_err(|error| DomainConfigError::MigrationExecution(error.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handlers::test_support::{
+        enabled_config_with, json_of, post_json, send, test_domain_context, unique_root,
+    };
+    use crate::test_db::backup_test_db;
+    use sea_orm::ConnectionTrait;
+
+    async fn begin_upload(app: &axum::Router) {
+        let body = r#"{"target_instance_id":"local-1","bytes":10}"#;
+        let answer = json_of(send(app, post_json("/backup/uploads", body)).await).await;
+        assert_eq!(answer.0, axum::http::StatusCode::CREATED, "{}", answer.1);
+    }
+
+    /// The recovery after an outage releases every unfinished upload, and the same step closes
+    /// its session. Without a runtime, sessions are closed too.
+    #[tokio::test]
+    #[ignore = "requires Docker for PostgreSQL testcontainer"]
+    async fn scheduler_step_closes_upload_sessions_in_every_runtime_state() {
+        let db = backup_test_db().await;
+        let root = unique_root("scheduler-uploads");
+        let config = enabled_config_with(&root, &[("local-1", "local")]);
+        let service = DomainBackupService::new(config);
+        let ctx = test_domain_context(db.conn.clone());
+        service.startup_health(&ctx).await.unwrap();
+        let app = service
+            .register_routes(&ctx)
+            .remove(0)
+            .router
+            .with_state(ctx.clone());
+
+        begin_upload(&app).await;
+        service.scheduler_step().await;
+        assert_eq!(service.uploads.all().len(), 1, "a running upload stays");
+        service.runtime().unwrap().database_outage().await;
+        service.scheduler_step().await;
+        assert!(service.uploads.all().is_empty(), "after the recovery");
+
+        begin_upload(&app).await;
+        db.conn
+            .execute_unprepared("UPDATE backup_allocations SET state = 'release_pending'")
+            .await
+            .unwrap();
+        let not_started = DomainBackupService {
+            runtime: Arc::default(),
+            ..service.clone()
+        };
+        not_started.scheduler_step().await;
+        assert!(service.uploads.all().is_empty(), "before the early return");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

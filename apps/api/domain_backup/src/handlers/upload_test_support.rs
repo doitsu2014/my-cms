@@ -319,6 +319,7 @@ impl Rig {
             packages: packages.clone(),
             restore: ScriptedRestore::new(vec![]),
             keys: testkit::ring(),
+            uploads: Arc::default(),
         };
         let reconciler = Arc::new(Reconciler::new(
             jobs.clone(),
@@ -355,6 +356,10 @@ impl Rig {
 
     pub(crate) fn conn(&self) -> &DatabaseConnection {
         &self.db.as_ref().expect("a database rig").conn
+    }
+
+    pub(crate) fn root(&self) -> &std::path::Path {
+        &self.ready.root
     }
 
     pub(crate) async fn send(&self, request: Request<Body>) -> (StatusCode, Value) {

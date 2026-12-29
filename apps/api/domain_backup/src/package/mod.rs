@@ -442,6 +442,41 @@ pub(crate) mod testkit {
         w.finish(meta()).unwrap().into_inner()
     }
 
+    /// A valid package of exactly `total` bytes, written to a temporary file that is deleted
+    /// when it is closed. No blob is larger than 8 MiB, so little memory is needed.
+    pub fn package_of_size(total: u64) -> File {
+        const BLOB: u64 = 8 << 20;
+        let digits = |n: u64| n.to_string().len() as u64;
+        let build = |sizes: &[u64]| {
+            let file = tempfile::tempfile().unwrap();
+            let mut w = PackageWriter::new(file, PACKAGE_ID, &ring()).unwrap();
+            for (i, size) in sizes.iter().enumerate() {
+                let entry = format!("storage/blobs/{i:03}.enc");
+                let data = vec![i as u8; *size as usize];
+                w.add_component("storage_blob", &entry, &data).unwrap();
+            }
+            w.finish(meta()).unwrap()
+        };
+        // A blob of `n` bytes adds `n` bytes and its decimal length in the manifest; the rest
+        // depends only on the number of blobs.
+        for blobs in (1..=total.div_ceil(BLOB)).rev() {
+            let mut sizes = vec![1; blobs as usize];
+            let fixed = build(&sizes).metadata().unwrap().len() - 2 * blobs;
+            sizes.fill(BLOB);
+            let full = (blobs - 1) * (BLOB + digits(BLOB));
+            let Some(rest) = total.checked_sub(fixed + full) else {
+                continue;
+            };
+            let last = (1..=8).map(|d| rest.saturating_sub(d));
+            let last = last.into_iter().find(|n| n + digits(*n) == rest);
+            sizes[blobs as usize - 1] = last.expect("a size with this number of digits");
+            let file = build(&sizes);
+            assert_eq!(file.metadata().unwrap().len(), total);
+            return file;
+        }
+        panic!("{total} bytes are too few for a package");
+    }
+
     /// Hand-built ZIP of Stored entries `(name, data, unix mode)`; no manifest is added.
     pub fn raw_zip(entries: &[(&str, &[u8], Option<u32>)]) -> Vec<u8> {
         let mut z = ZipWriter::new(Cursor::new(Vec::new()));

@@ -56,6 +56,16 @@ pub(crate) fn unavailable(reason: &'static str, correlation_id: &str) -> Respons
     .into_response()
 }
 
+/// One line for a failed upload. It never names the file or a token.
+pub(crate) fn log_failed_upload(reason: &str, correlation_id: &str, bytes_received: u64) {
+    tracing::warn!(
+        reason,
+        correlation_id,
+        bytes_received,
+        "backup upload failed"
+    );
+}
+
 /// What an audit row says; everything else comes from the actor and the request.
 #[derive(Clone, Copy)]
 pub(crate) struct Audit<'a> {
